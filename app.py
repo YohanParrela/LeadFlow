@@ -1,0 +1,510 @@
+"""LeadFlow: busca empresas sem site (ou com site ruim) no Google Maps. Rode: python app.py e abra http://127.0.0.1:8000"""
+import csv
+import http.client
+import io
+import json
+import math
+import os
+import re
+import sqlite3
+import ssl
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+LIMITE_MENSAL = 900  # requisições ao Google por mês; ajuste conforme sua cota grátis
+PORTA = 8000
+PASTA = Path(__file__).parent
+DB = PASTA / "leads.db"
+PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
+CAMPOS = ",".join([
+    "places.id", "places.displayName", "places.formattedAddress", "places.nationalPhoneNumber",
+    "places.websiteUri", "places.rating", "places.userRatingCount", "places.googleMapsUri",
+    "places.businessStatus", "nextPageToken",
+])
+REDES_SOCIAIS = ("instagram.com", "facebook.com", "fb.com", "wa.me", "whatsapp.com", "linktr.ee",
+                 "linkin.bio", "beacons.ai", "business.site", "tiktok.com", "bio.link", "taplink.cc", "taplink.at")
+PLATAFORMAS_GRATIS = ("wixsite.com", "sites.google.com", "negocio.site", "blogspot.com", "wordpress.com",
+                      "webnode.page", "webnode.com.br", "godaddysites.com", "ueniweb.com", "site123.me", "jimdosite.com",
+                      "weebly.com", "yolasite.com", "webflow.io", "netlify.app", "vercel.app")
+NAVEGADOR = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                           "Chrome/130.0 Safari/537.36", "Accept-Language": "pt-BR,pt;q=0.9"}
+STATUS = ("novo", "contatado", "negociando", "vendido", "sem interesse")
+DIAS_FOLLOWUP = 3  # ao abrir o WhatsApp, o próximo contato fica para daqui a N dias
+IA_URL = "https://api.river.ai/v1/chat/completions"
+IA_MODELO = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+SITUACAO = {"sem_site": "não tem site", "so_rede_social": "só tem rede social, sem site próprio",
+            "site_ruim": "tem site, mas com problemas"}
+SISTEMA_IA = """Você é um redator de vendas experiente. Escreve mensagens de WhatsApp para um profissional brasileiro que \
+cria sites profissionais (páginas de apresentação) para pequenos negócios locais. O leitor é o dono do negócio: ocupado, \
+desconfiado de vendedor e recebendo a mensagem de um número que não conhece.
+
+Tom: profissional, cordial e seguro, como um consultor local falando com um empresário. Sem bajulação ("fiquei \
+impressionado", "trabalho incrível"), sem gírias ("rapidinho", "show"), sem pressão ou urgência falsa e sem promessas \
+de resultado garantido.
+
+Regras:
+- Português do Brasil correto, frases curtas, parágrafos de 1 a 2 frases. Nada de markdown, asteriscos ou listas.
+- No máximo um emoji, e só se fizer sentido. Na dúvida, nenhum.
+- Linguagem do dono, não do programador: diga "site profissional" ou "página da barbearia", nunca "landing page", \
+"HTTPS", "responsivo", "SEO" ou "conversão". Traduza: sem HTTPS = "o navegador avisa que o site não é seguro"; \
+não adaptado ao celular = "o site fica difícil de usar no celular".
+- Use só os fatos fornecidos. Nunca invente dados, nomes, preços, prazos ou que um exemplo já foi feito.
+- Se o perfil do profissional tiver nome, apresente-se por ele; se não tiver, não invente um nome.
+- Fale de preço ou prazo só se estiverem no perfil do profissional.
+- Responda só com o texto pedido, sem comentários antes ou depois."""
+
+
+def chave(nome):
+    """Lê a variável; no Windows também pega a salva com setx, sem precisar reabrir o terminal."""
+    valor = os.environ.get(nome)
+    if not valor and os.name == "nt":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+                valor = winreg.QueryValueEx(k, nome)[0]
+        except OSError:
+            pass
+    return valor or None
+
+
+def classificar(website):
+    if not website:
+        return "sem_site"
+    return "so_rede_social" if no_dominio(website, REDES_SOCIAIS) else "tem_site"
+
+
+def no_dominio(url, dominios):
+    host = urllib.parse.urlparse(url if "//" in url else "//" + url).netloc.lower()
+    return any(host == d or host.endswith("." + d) for d in dominios)
+
+
+def analisar_html(url_final, html):
+    """Problemas visíveis de um site já baixado."""
+    problemas = []
+    if url_final.lower().startswith("http://"):
+        problemas.append("sem HTTPS")
+    if not re.search(r"<meta[^>]+name=[\"']?viewport", html, re.I):
+        problemas.append("não funciona bem no celular")
+    anos = [int(a) for trecho in re.findall(r"(?:©|&copy;|&#169;|copyright)(.{0,40})", html, re.I | re.S)
+            for a in re.findall(r"\b(?:19|20)\d\d\b", trecho)]
+    if anos and max(anos) <= datetime.now().year - 3:
+        problemas.append(f"desatualizado (© {max(anos)})")
+    if no_dominio(url_final, PLATAFORMAS_GRATIS):
+        problemas.append("site gratuito/amador")
+    return problemas
+
+
+def baixar(url, timeout=10):
+    """(url_final, html) do site. Levanta erro se não abrir."""
+    url = url if "//" in url else "http://" + url
+    sem_verificar = ssl.create_default_context()
+    sem_verificar.check_hostname = False
+    sem_verificar.verify_mode = ssl.CERT_NONE
+    for ctx in (None, sem_verificar):  # erro de certificado: o Python falha onde o navegador abre; tenta de novo
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=NAVEGADOR), timeout=timeout, context=ctx) as r:
+                return r.geturl(), r.read(300_000).decode("utf-8", "replace")
+        except urllib.error.URLError as e:
+            if ctx or isinstance(e, urllib.error.HTTPError) or not isinstance(e.reason, ssl.SSLError):
+                raise
+
+
+def checar_site(url, timeout=10):
+    """Lista de problemas do site; vazia = site ok ou inconclusivo."""
+    try:
+        return analisar_html(*baixar(url, timeout))
+    except urllib.error.HTTPError as e:
+        e.close()
+        # 401/403/429/503 costumam ser bloqueio anti-robô, não site quebrado
+        return [] if e.code in (401, 403, 429, 503) else [f"fora do ar (erro {e.code})"]
+    except (OSError, http.client.HTTPException):
+        return ["fora do ar"]
+
+
+def texto_do_site(url):
+    """Texto visível do site (para a IA analisar)."""
+    try:
+        html = baixar(url)[1]
+    except (OSError, http.client.HTTPException):
+        return "(o site não abriu: está fora do ar ou muito lento)"
+    html = re.sub(r"<(script|style|noscript)\b.*?</\1>", " ", html, flags=re.S | re.I)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).strip()[:4000]
+
+
+def prioridade(l):
+    """0 a 100: empresa ativa, bem avaliada e fácil de contatar vem primeiro."""
+    p = min(math.log10((l["avaliacoes"] or 0) + 1) / math.log10(301), 1) * 40  # 300+ avaliações = máximo
+    nota = l["nota"] or 0
+    p += 15 if nota >= 4.5 else 8 if nota >= 4 else 0
+    p += 25 if whatsapp(l["telefone"]) else 0
+    # quem já investe em Instagram valoriza presença online; site quebrado é dor concreta
+    p += {"so_rede_social": 20, "site_ruim": 15, "sem_site": 10}.get(l["tipo"], 0)
+    return round(p)
+
+
+def montar_prompt(l, acao, extra="", vendedor=""):
+    ficha = (f"Perfil do profissional: {vendedor.strip() or 'não informado'}\n\n"
+             f"Empresa: {l['nome']}\nSegmento: {l['segmento']}\nCidade: {l['cidade']} - {l['uf']}\n"
+             f"Nota no Google: {l['nota'] or 'sem nota'} ({l['avaliacoes'] or 0} avaliações)\n"
+             f"Situação online: {SITUACAO.get(l['tipo'], l['tipo'])}" + (f" ({l['site_atual']})" if l["site_atual"] else ""))
+    if l["problemas"]:
+        ficha += f"\nProblemas encontrados no site: {l['problemas']}"
+    if l["observacao"]:
+        ficha += f"\nAnotações do vendedor: {l['observacao']}"
+    if acao == "mensagem":
+        pedido = """Escreva a primeira mensagem para essa empresa, com até 600 caracteres, nesta ordem:
+1. Cumprimento com o nome do negócio (use o nome curto, sem descrições do Google) e apresentação em uma frase.
+2. Um motivo concreto do contato, tirado dos fatos: a boa reputação no Google (cite nota e avaliações só se forem \
+boas) e a situação online (sem site, só rede social ou os problemas do site atual).
+3. O custo disso em uma frase: quem pesquisa no Google e não encontra um site acaba escolhendo um concorrente que tem.
+4. O que você faz, com um benefício específico desse segmento (ex.: barbearia e salão = agendar pelo WhatsApp; \
+restaurante = cardápio e pedidos; clínica e consultório = passar confiança e marcar consulta).
+5. Termine com uma pergunta simples de sim ou não, de baixo compromisso, oferecendo montar um exemplo gratuito \
+com a cara do negócio.
+Não cite preço nem prazo nesta primeira mensagem, mesmo que estejam no perfil: primeiro desperte o interesse."""
+    elif acao == "analise":
+        pedido = ("Abaixo está o texto do site atual. Para o profissional usar na conversa, liste de 3 a 5 pontos que "
+                  "podem estar fazendo a empresa perder clientes, cada um com como um site novo resolveria. Linguagem "
+                  "simples, um ponto por linha começando com hífen.\n\n"
+                  f"Texto do site:\n{extra}")
+    else:
+        pedido = f"""O cliente respondeu no WhatsApp:
+"{extra}"
+
+Escreva a próxima mensagem do profissional, curta, que responda exatamente o que o cliente disse e avance um passo \
+na venda. A conversa já começou: não cumprimente de novo nem se apresente outra vez. Orientações:
+- Pergunta de preço: se o perfil tiver preço, informe com o que está incluído; se não tiver, diga que depende do que \
+o negócio precisa, explique em uma frase o que normalmente entra e ofereça mandar um exemplo e o valor exato.
+- "Já tenho Instagram": concorde que é importante e mostre que o site complementa (aparece no Google, passa \
+confiança e leva direto ao WhatsApp).
+- Sem interesse: no máximo 2 frases. Agradeça e diga que fica à disposição se mudarem de ideia. Não repita a \
+oferta, não cite preço e não argumente.
+- Interesse: proponha o próximo passo concreto (ex.: mandar o exemplo, pedir logo e fotos ou marcar uma ligação)."""
+    return [{"role": "system", "content": SISTEMA_IA}, {"role": "user", "content": ficha + "\n\n" + pedido}]
+
+
+def perguntar_ia(mensagens):
+    req = urllib.request.Request(IA_URL, data=json.dumps({"model": IA_MODELO, "messages": mensagens}).encode(),
+                                 method="POST", headers={"Content-Type": "application/json",
+                                                         "Authorization": "Bearer " + chave("RIVER_API_KEY")})
+    with urllib.request.urlopen(req, timeout=90) as r:
+        texto = json.load(r)["choices"][0]["message"]["content"] or ""
+    return re.sub(r"<think>.*?</think>", "", texto, flags=re.S).strip()  # alguns modelos devolvem o raciocínio junto
+
+
+def whatsapp(telefone):
+    """Número para wa.me (55 + DDD + 9xxxxxxxx) ou None se não for celular."""
+    d = re.sub(r"\D", "", telefone or "")
+    if d.startswith("55") and len(d) in (12, 13):
+        d = d[2:]
+    d = d.lstrip("0")
+    if len(d) == 11 and d[2] == "9":
+        return "55" + d
+    return None
+
+
+def extrair_leads(resposta, checar=checar_site):
+    """Da resposta do Google, devolve empresas abertas sem site, só com rede social ou com site ruim."""
+    abertos = [p for p in resposta.get("places", []) if p.get("businessStatus", "OPERATIONAL") == "OPERATIONAL"]
+    com_site = [p for p in abertos if classificar(p.get("websiteUri")) == "tem_site"]
+    with ThreadPoolExecutor(8) as ex:
+        problemas = dict(zip([p["id"] for p in com_site], ex.map(lambda p: checar(p["websiteUri"]), com_site)))
+    leads = []
+    for p in abertos:
+        tipo = classificar(p.get("websiteUri"))
+        if tipo == "tem_site":
+            if not problemas[p["id"]]:
+                continue
+            tipo = "site_ruim"
+        leads.append({
+            "place_id": p["id"],
+            "nome": p.get("displayName", {}).get("text", ""),
+            "endereco": p.get("formattedAddress", ""),
+            "telefone": p.get("nationalPhoneNumber", ""),
+            "site_atual": p.get("websiteUri", ""),
+            "tipo": tipo,
+            "nota": p.get("rating"),
+            "avaliacoes": p.get("userRatingCount", 0),
+            "maps_url": p.get("googleMapsUri", ""),
+            "problemas": ", ".join(problemas.get(p["id"], [])),
+        })
+    return leads
+
+
+def conectar():
+    con = sqlite3.connect(DB)
+    con.row_factory = sqlite3.Row
+    con.executescript("""
+        CREATE TABLE IF NOT EXISTS leads (
+            place_id TEXT PRIMARY KEY, nome TEXT, segmento TEXT, cidade TEXT, uf TEXT, endereco TEXT,
+            telefone TEXT, site_atual TEXT, tipo TEXT, nota REAL, avaliacoes INTEGER, maps_url TEXT,
+            status TEXT DEFAULT 'novo', observacao TEXT DEFAULT '', criado_em TEXT);
+        CREATE TABLE IF NOT EXISTS buscas (
+            segmento TEXT, cidade TEXT, uf TEXT, quando TEXT, qtd INTEGER, PRIMARY KEY (segmento, cidade, uf));
+        CREATE TABLE IF NOT EXISTS uso (mes TEXT PRIMARY KEY, requisicoes INTEGER);
+    """)
+    existentes = [c[1] for c in con.execute("PRAGMA table_info(leads)")]
+    for coluna in ("problemas", "proximo_contato", "ultimo_contato"):  # colunas novas em bancos antigos
+        if coluna not in existentes:
+            con.execute(f"ALTER TABLE leads ADD COLUMN {coluna} TEXT DEFAULT ''")
+    return con
+
+
+def mes_atual():
+    return datetime.now().strftime("%Y-%m")
+
+
+def uso_mes(con):
+    r = con.execute("SELECT requisicoes FROM uso WHERE mes=?", (mes_atual(),)).fetchone()
+    return r[0] if r else 0
+
+
+def chamar_google(chave, texto, page_token=None):
+    corpo = {"textQuery": texto, "languageCode": "pt-BR", "regionCode": "BR", "pageSize": 20}
+    if page_token:
+        corpo["pageToken"] = page_token
+    req = urllib.request.Request(PLACES_URL, data=json.dumps(corpo).encode(), method="POST", headers={
+        "Content-Type": "application/json", "X-Goog-Api-Key": chave, "X-Goog-FieldMask": CAMPOS})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+_cidades = {}
+
+
+def cidades(uf):
+    uf = uf.upper()
+    if not re.fullmatch(r"[A-Z]{2}", uf):
+        raise ValueError("UF inválida")
+    if uf not in _cidades:
+        url = f"https://servicodados.ibge.gov.br/api/v1/localidades/estados/{uf}/municipios"
+        with urllib.request.urlopen(url, timeout=30) as r:
+            _cidades[uf] = sorted(m["nome"] for m in json.load(r))
+    return _cidades[uf]
+
+
+progresso = {"rodando": False, "feitas": 0, "total": 0, "novos": 0, "pulados": 0, "mensagem": ""}
+trava = threading.Lock()
+
+
+def executar_busca(segmentos, uf, lista_cidades, refazer=False):
+    chave_google = chave("GOOGLE_MAPS_API_KEY")
+    con = conectar()
+    try:
+        for seg in segmentos:
+            for cidade in lista_cidades:
+                progresso["mensagem"] = f"{seg} em {cidade} - {uf}"
+                if not refazer and con.execute("SELECT 1 FROM buscas WHERE segmento=? AND cidade=? AND uf=?",
+                               (seg, cidade, uf)).fetchone():
+                    progresso["pulados"] += 1
+                    progresso["feitas"] += 1
+                    continue
+                token, achados = None, 0
+                for _ in range(3):  # Google entrega no máximo 3 páginas de 20
+                    if uso_mes(con) >= LIMITE_MENSAL:
+                        progresso["mensagem"] = f"Parado: limite de {LIMITE_MENSAL} requisições do mês atingido."
+                        return
+                    resp = chamar_google(chave_google, f"{seg} em {cidade} - {uf}", token)
+                    con.execute("INSERT INTO uso VALUES (?,1) ON CONFLICT(mes) DO UPDATE SET requisicoes=requisicoes+1",
+                                (mes_atual(),))
+                    for l in extrair_leads(resp):
+                        cur = con.execute(
+                            "INSERT OR IGNORE INTO leads (place_id,nome,segmento,cidade,uf,endereco,telefone,site_atual,"
+                            "tipo,nota,avaliacoes,maps_url,problemas,criado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (l["place_id"], l["nome"], seg, cidade, uf, l["endereco"], l["telefone"], l["site_atual"],
+                             l["tipo"], l["nota"], l["avaliacoes"], l["maps_url"], l["problemas"], datetime.now().isoformat(" ", "seconds")))
+                        progresso["novos"] += cur.rowcount
+                        achados += cur.rowcount
+                    con.commit()
+                    token = resp.get("nextPageToken")
+                    if not token:
+                        break
+                con.execute("INSERT OR REPLACE INTO buscas VALUES (?,?,?,?,?)",
+                            (seg, cidade, uf, datetime.now().isoformat(" ", "seconds"), achados))
+                con.commit()
+                progresso["feitas"] += 1
+        progresso["mensagem"] = "Concluído."
+    except urllib.error.HTTPError as e:
+        progresso["mensagem"] = f"Erro do Google ({e.code}): {e.read().decode(errors='replace')[:300]}"
+    except Exception as e:  # mostra na página em vez de morrer calado
+        progresso["mensagem"] = f"Erro: {e}"
+    finally:
+        con.commit()
+        con.close()
+        progresso["rodando"] = False
+
+
+def filtrar_leads(con, q):
+    sql, args = "SELECT * FROM leads WHERE 1=1", []
+    for campo in ("status", "uf", "cidade", "segmento", "tipo"):
+        if q.get(campo):
+            sql += f" AND {campo}=?"  # campo vem da tupla fixa acima, não do usuário
+            args.append(q[campo])
+    if q.get("texto"):
+        sql += " AND (nome LIKE ? OR endereco LIKE ? OR observacao LIKE ?)"
+        args += [f"%{q['texto']}%"] * 3
+    if q.get("hoje"):
+        sql += " AND " + PARA_HOJE
+        args.append(date.today().isoformat())
+    leads = [dict(r) | {"whatsapp": whatsapp(r["telefone"]), "prioridade": prioridade(r)} for r in con.execute(sql, args)]
+    leads.sort(key=lambda l: (l["segmento"] or "", -l["prioridade"], l["nome"] or ""))
+    return leads[:2000]
+
+
+PARA_HOJE = "proximo_contato<>'' AND proximo_contato<=? AND status NOT IN ('vendido','sem interesse')"
+
+
+def resumo(con):
+    contar = lambda campo: {r[0]: r[1] for r in con.execute(
+        f"SELECT {campo}, COUNT(*) FROM leads GROUP BY {campo} ORDER BY COUNT(*) DESC, {campo}")}
+    porstatus = contar("status")
+    hoje = con.execute("SELECT COUNT(*) FROM leads WHERE " + PARA_HOJE, (date.today().isoformat(),)).fetchone()[0]
+    return {"total": sum(porstatus.values()), "status": porstatus, "tipo": contar("tipo"), "segmento": contar("segmento"),
+            "hoje": hoje}
+
+
+def atualizar_lead(con, place_id, d):
+    if d.get("status") in STATUS:
+        con.execute("UPDATE leads SET status=? WHERE place_id=?", (d["status"], place_id))
+    if "observacao" in d:
+        con.execute("UPDATE leads SET observacao=? WHERE place_id=?", (str(d["observacao"])[:2000], place_id))
+    if "proximo_contato" in d and re.fullmatch(r"(\d{4}-\d\d-\d\d)?", str(d["proximo_contato"])):
+        con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (d["proximo_contato"], place_id))
+    if d.get("contatou"):  # abriu o WhatsApp: registra o contato e agenda o próximo
+        hoje = date.today().isoformat()
+        con.execute("UPDATE leads SET ultimo_contato=?, status=CASE status WHEN 'novo' THEN 'contatado' ELSE status END, "
+                    "proximo_contato=CASE WHEN proximo_contato='' OR proximo_contato<=? THEN ? ELSE proximo_contato END "
+                    "WHERE place_id=?", (hoje, hoje, (date.today() + timedelta(DIAS_FOLLOWUP)).isoformat(), place_id))
+    con.commit()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def responder(self, codigo, corpo, tipo="application/json; charset=utf-8", extra=None):
+        dados = corpo if isinstance(corpo, bytes) else json.dumps(corpo, ensure_ascii=False).encode()
+        self.send_response(codigo)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(dados)))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(dados)
+
+    def ler_json(self):
+        return json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+        if url.path == "/":
+            return self.responder(200, (PASTA / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if url.path == "/api/cidades":
+            try:
+                return self.responder(200, cidades(q.get("uf", "")))
+            except Exception as e:
+                return self.responder(400, {"erro": str(e)})
+        if url.path == "/api/progresso":
+            con = conectar()
+            dados = progresso | {"uso_mes": uso_mes(con), "limite": LIMITE_MENSAL,
+                                 "tem_chave": bool(chave("GOOGLE_MAPS_API_KEY")),
+                                 "tem_ia": bool(chave("RIVER_API_KEY"))}
+            con.close()
+            return self.responder(200, dados)
+        if url.path == "/api/leads":
+            con = conectar()
+            dados = filtrar_leads(con, q)
+            con.close()
+            return self.responder(200, dados)
+        if url.path == "/api/resumo":
+            con = conectar()
+            dados = resumo(con)
+            con.close()
+            return self.responder(200, dados)
+        if url.path == "/api/export.csv":
+            con = conectar()
+            linhas = filtrar_leads(con, q)
+            con.close()
+            buf = io.StringIO()
+            if linhas:
+                w = csv.DictWriter(buf, fieldnames=list(linhas[0]), delimiter=";")
+                w.writeheader()
+                w.writerows(linhas)
+            # BOM para o Excel abrir os acentos certo
+            return self.responder(200, ("﻿" + buf.getvalue()).encode(), "text/csv; charset=utf-8",
+                                  {"Content-Disposition": "attachment; filename=leads.csv"})
+        self.responder(404, {"erro": "não encontrado"})
+
+    def do_POST(self):
+        url = urllib.parse.urlparse(self.path)
+        if url.path == "/api/buscar":
+            d = self.ler_json()
+            segmentos = [s.strip() for s in d.get("segmentos", []) if s.strip()]
+            uf = str(d.get("uf", "")).upper()
+            if not chave("GOOGLE_MAPS_API_KEY"):
+                return self.responder(400, {"erro": "Configure a variável GOOGLE_MAPS_API_KEY (veja o README)."})
+            try:
+                todas = cidades(uf)
+            except Exception as e:
+                return self.responder(400, {"erro": str(e)})
+            lista = todas if d.get("cidade") == "*" else [c for c in todas if c == d.get("cidade")]
+            if not segmentos or not lista:
+                return self.responder(400, {"erro": "Escolha ao menos um segmento e uma cidade."})
+            with trava:
+                if progresso["rodando"]:
+                    return self.responder(409, {"erro": "Já tem uma busca rodando."})
+                progresso.update(rodando=True, feitas=0, total=len(segmentos) * len(lista), novos=0, pulados=0,
+                                 mensagem="Iniciando...")
+            threading.Thread(target=executar_busca, args=(segmentos, uf, lista, bool(d.get("refazer"))), daemon=True).start()
+            return self.responder(200, {"ok": True})
+        m = re.fullmatch(r"/api/leads/([^/]+)", url.path)
+        if m:
+            d = self.ler_json()
+            place_id = urllib.parse.unquote(m.group(1))
+            con = conectar()
+            atualizar_lead(con, place_id, d)
+            con.close()
+            return self.responder(200, {"ok": True})
+        if url.path == "/api/ia":
+            d = self.ler_json()
+            if not chave("RIVER_API_KEY"):
+                return self.responder(400, {"erro": "Configure a variável RIVER_API_KEY (veja o README)."})
+            acao = d.get("acao")
+            if acao not in ("mensagem", "analise", "resposta"):
+                return self.responder(400, {"erro": "Ação inválida."})
+            con = conectar()
+            lead = con.execute("SELECT * FROM leads WHERE place_id=?", (str(d.get("place_id")),)).fetchone()
+            con.close()
+            if not lead:
+                return self.responder(404, {"erro": "Lead não encontrado."})
+            if acao == "analise":
+                if not lead["site_atual"]:
+                    return self.responder(400, {"erro": "Essa empresa não tem site para analisar."})
+                extra = texto_do_site(lead["site_atual"])
+            else:
+                extra = str(d.get("texto", ""))[:2000].strip()
+                if acao == "resposta" and not extra:
+                    return self.responder(400, {"erro": "Cole a mensagem que o cliente mandou."})
+            try:
+                return self.responder(200, {"texto": perguntar_ia(montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600]))})
+            except urllib.error.HTTPError as e:
+                return self.responder(502, {"erro": f"Erro da IA ({e.code}): {e.read().decode(errors='replace')[:300]}"})
+            except Exception as e:
+                return self.responder(502, {"erro": f"Erro da IA: {e}"})
+        self.responder(404, {"erro": "não encontrado"})
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    conectar().close()
+    print(f"LeadFlow rodando em http://127.0.0.1:{PORTA}  (Ctrl+C para sair)")
+    try:
+        ThreadingHTTPServer(("127.0.0.1", PORTA), Handler).serve_forever()
+    except KeyboardInterrupt:
+        print("LeadFlow parado.")

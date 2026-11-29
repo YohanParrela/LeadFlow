@@ -1,0 +1,9 @@
+# Dados dos leads (pessoais, ficam só no PC)
+leads.db
+leads.db.*
+*.db-journal
+
+__pycache__/
+*.pyc
+
+.claude/settings.local.json

@@ -1,0 +1,204 @@
+import unittest
+
+from app import analisar_html, checar_site, classificar, extrair_leads, whatsapp
+
+
+class Testes(unittest.TestCase):
+    def test_classificar(self):
+        self.assertEqual(classificar(None), "sem_site")
+        self.assertEqual(classificar(""), "sem_site")
+        self.assertEqual(classificar("https://www.instagram.com/padaria"), "so_rede_social")
+        self.assertEqual(classificar("http://m.facebook.com/x"), "so_rede_social")
+        self.assertEqual(classificar("https://wa.me/5511999999999"), "so_rede_social")
+        self.assertEqual(classificar("https://linktr.ee/x"), "so_rede_social")
+        self.assertEqual(classificar("https://padaria.business.site/"), "so_rede_social")
+        self.assertEqual(classificar("instagram.com/x"), "so_rede_social")
+        self.assertEqual(classificar("https://www.padariadoze.com.br"), "tem_site")
+        self.assertEqual(classificar("https://notinstagram.com.br"), "tem_site")
+
+    def test_whatsapp(self):
+        self.assertEqual(whatsapp("(11) 98765-4321"), "5511987654321")
+        self.assertEqual(whatsapp("+55 21 99876-5432"), "5521998765432")
+        self.assertEqual(whatsapp("011 98765-4321"), "5511987654321")
+        self.assertIsNone(whatsapp("(11) 3333-4444"))  # fixo
+        self.assertIsNone(whatsapp(""))
+        self.assertIsNone(whatsapp(None))
+
+    def test_extrair_leads(self):
+        resposta = {"places": [
+            {"id": "a", "displayName": {"text": "Sem Site"}, "nationalPhoneNumber": "(11) 98765-4321",
+             "userRatingCount": 10, "businessStatus": "OPERATIONAL"},
+            {"id": "b", "displayName": {"text": "Insta"}, "websiteUri": "https://instagram.com/b"},
+            {"id": "c", "displayName": {"text": "Com Site"}, "websiteUri": "https://c.com.br"},
+            {"id": "d", "displayName": {"text": "Fechada"}, "businessStatus": "CLOSED_PERMANENTLY"},
+        ]}
+        leads = extrair_leads(resposta, checar=lambda url: [])
+        self.assertEqual([l["place_id"] for l in leads], ["a", "b"])
+        self.assertEqual(leads[0]["tipo"], "sem_site")
+        self.assertEqual(leads[1]["tipo"], "so_rede_social")
+        self.assertEqual(extrair_leads({}), [])
+        ruins = extrair_leads(resposta, checar=lambda url: ["fora do ar"])
+        self.assertEqual([(l["place_id"], l["tipo"]) for l in ruins], [("a", "sem_site"), ("b", "so_rede_social"), ("c", "site_ruim")])
+        self.assertEqual(ruins[2]["problemas"], "fora do ar")
+
+    def test_analisar_html(self):
+        bom = '<html><head><meta name="viewport" content="width=device-width"></head><footer>© 2026</footer></html>'
+        self.assertEqual(analisar_html("https://padaria.com.br/", bom), [])
+        self.assertEqual(analisar_html("http://padaria.com.br/", bom), ["sem HTTPS"])
+        self.assertEqual(analisar_html("https://padaria.com.br/", "<html><p>oi</p></html>"), ["não funciona bem no celular"])
+        velho = bom.replace("© 2026", "Copyright &copy; 2012 - 2018 Padaria")
+        self.assertEqual(analisar_html("https://padaria.com.br/", velho), ["desatualizado (© 2018)"])
+        self.assertEqual(analisar_html("https://padaria.wixsite.com/inicio", bom), ["site gratuito/amador"])
+
+
+class TesteChecarSite(unittest.TestCase):
+    def test_checar_site(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                codigo = {"/sumiu": 404, "/robo": 403}.get(self.path, 200)
+                self.send_response(codigo)
+                self.end_headers()
+                self.wfile.write(b'<meta name="viewport" content="x">')
+
+            def log_message(self, *a):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_port}"
+        try:
+            self.assertEqual(checar_site(base + "/"), ["sem HTTPS"])
+            self.assertEqual(checar_site(base + "/sumiu"), ["fora do ar (erro 404)"])
+            self.assertEqual(checar_site(base + "/robo"), [])
+            self.assertEqual(checar_site("http://127.0.0.1:1/", timeout=3), ["fora do ar"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
+class TesteBusca(unittest.TestCase):
+    def test_busca_nao_repete_e_respeita_limite(self):
+        import os, tempfile
+        from pathlib import Path
+        from unittest import mock
+        import app
+        chamadas = []
+
+        def falso(chave, texto, token=None):
+            chamadas.append((texto, token))
+            if token is None:
+                return {"places": [{"id": texto + "1", "displayName": {"text": "A"}}], "nextPageToken": "p2"}
+            return {"places": [{"id": texto + "2", "displayName": {"text": "B"}}]}
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"), \
+                mock.patch.object(app, "chamar_google", falso), mock.patch.dict(os.environ, {"GOOGLE_MAPS_API_KEY": "x"}):
+            app.executar_busca(["dentista"], "SP", ["Campinas"])
+            self.assertEqual(len(chamadas), 2)  # 2 páginas
+            app.executar_busca(["dentista"], "SP", ["Campinas"])
+            self.assertEqual(len(chamadas), 2)  # repetida: não chama o Google
+            con = app.conectar()
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM leads").fetchone()[0], 2)
+            self.assertEqual(app.uso_mes(con), 2)
+            con.execute("UPDATE leads SET status='vendido'")
+            con.commit()
+            app.executar_busca(["dentista"], "SP", ["Campinas"], refazer=True)
+            self.assertEqual(len(chamadas), 4)  # refazer chama o Google de novo
+            self.assertEqual({r[0] for r in con.execute("SELECT status FROM leads")}, {"vendido"})  # status mantido
+            con.close()
+            with mock.patch.object(app, "LIMITE_MENSAL", 4):
+                app.executar_busca(["advogado"], "SP", ["Campinas"])
+            self.assertEqual(len(chamadas), 4)  # limite já atingido: nem chama
+            self.assertIn("limite", app.progresso["mensagem"])
+
+
+class TesteFollowupPrioridadeIA(unittest.TestCase):
+    def lead(self, **kw):
+        base = {"nome": "Barbearia X", "segmento": "barbearia", "cidade": "Bauru", "uf": "SP", "nota": 4.8,
+                "avaliacoes": 300, "telefone": "(14) 99999-0000", "tipo": "so_rede_social",
+                "site_atual": "https://instagram.com/x", "problemas": "", "observacao": ""}
+        return base | kw
+
+    def test_prioridade(self):
+        from app import prioridade
+        self.assertEqual(prioridade(self.lead()), 100)
+        self.assertEqual(prioridade(self.lead(avaliacoes=0, nota=None, telefone="(14) 3333-4444", tipo="sem_site")), 10)
+        self.assertGreater(prioridade(self.lead()), prioridade(self.lead(avaliacoes=5)))
+
+    def test_followup_e_migracao(self):
+        import sqlite3, tempfile
+        from datetime import date, timedelta
+        from pathlib import Path
+        from unittest import mock
+        import app
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
+            velho = sqlite3.connect(app.DB)  # banco no formato antigo, sem as colunas novas
+            velho.execute("CREATE TABLE leads (place_id TEXT PRIMARY KEY, nome TEXT, segmento TEXT, cidade TEXT, uf TEXT,"
+                          " endereco TEXT, telefone TEXT, site_atual TEXT, tipo TEXT, nota REAL, avaliacoes INTEGER,"
+                          " maps_url TEXT, status TEXT DEFAULT 'novo', observacao TEXT DEFAULT '', criado_em TEXT)")
+            velho.execute("INSERT INTO leads (place_id, nome, segmento, tipo, avaliacoes, telefone) VALUES ('a','A','x','sem_site',3,'')")
+            velho.commit()
+            velho.close()
+            con = app.conectar()
+            self.assertEqual(app.resumo(con)["hoje"], 0)
+            app.atualizar_lead(con, "a", {"contatou": True})
+            l = con.execute("SELECT * FROM leads").fetchone()
+            self.assertEqual(l["status"], "contatado")
+            self.assertEqual(l["ultimo_contato"], date.today().isoformat())
+            self.assertEqual(l["proximo_contato"], (date.today() + timedelta(app.DIAS_FOLLOWUP)).isoformat())
+            app.atualizar_lead(con, "a", {"proximo_contato": date.today().isoformat()})
+            self.assertEqual(app.resumo(con)["hoje"], 1)
+            self.assertEqual(len(app.filtrar_leads(con, {"hoje": "1"})), 1)
+            app.atualizar_lead(con, "a", {"proximo_contato": "amanhã"})  # inválido: ignorado
+            app.atualizar_lead(con, "a", {"status": "vendido"})
+            self.assertEqual(app.resumo(con)["hoje"], 0)  # vendido sai do follow-up
+            con.close()
+
+    def test_montar_prompt(self):
+        from app import montar_prompt
+        m = montar_prompt(self.lead(observacao="dono se chama Zé"), "resposta", "quanto custa?")
+        self.assertEqual(m[0]["role"], "system")
+        self.assertIn("Barbearia X", m[1]["content"])
+        self.assertIn("quanto custa?", m[1]["content"])
+        self.assertIn("dono se chama Zé", m[1]["content"])
+        self.assertIn("Perfil do profissional: não informado", m[1]["content"])
+        self.assertIn("Perfil do profissional: Sou o Lucas", montar_prompt(self.lead(), "mensagem", "", " Sou o Lucas ")[1]["content"])
+        self.assertIn("Texto do site:\nolá", montar_prompt(self.lead(tipo="site_ruim"), "analise", "olá")[1]["content"])
+
+    def test_perguntar_ia(self):
+        import json, os, threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from unittest import mock
+        import app
+        recebido = {}
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                recebido["auth"] = self.headers["Authorization"]
+                recebido["corpo"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                resp = json.dumps({"choices": [{"message": {"content": "<think>pensando</think>\nOlá, tudo bem?"}}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+            def log_message(self, *a):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with mock.patch.object(app, "IA_URL", f"http://127.0.0.1:{srv.server_port}/v1/chat/completions"), \
+                    mock.patch.dict(os.environ, {"RIVER_API_KEY": "chave-teste"}):
+                self.assertEqual(app.perguntar_ia([{"role": "user", "content": "oi"}]), "Olá, tudo bem?")
+            self.assertEqual(recebido["auth"], "Bearer chave-teste")
+            self.assertEqual(recebido["corpo"]["model"], app.IA_MODELO)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

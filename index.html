@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeadFlow</title>
+<style>
+  :root {
+    --fundo:#EEF2F6; --papel:#FFFFFF; --tinta:#16233B; --suave:#5A6A80; --linha:#D9E0E8;
+    --sem:#B4321F; --rede:#A86200; --ruim:#5B3CC4; --zap:#127A43;
+    --st-novo:#8A97A8; --st-contatado:#2F6FD6; --st-negociando:#0F8B8D; --st-vendido:#127A43; --st-sem:#C9D0D9;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; color:var(--tinta); background:var(--fundo);
+         display:grid; grid-template-columns:300px 1fr; min-height:100vh; font-variant-numeric:tabular-nums; }
+  :focus-visible { outline:2px solid var(--st-contatado); outline-offset:2px; }
+  select, input, textarea, button { font:inherit; color:inherit; }
+  input[type=text], input:not([type]), select, textarea { padding:6px 9px; border:1px solid var(--linha); border-radius:6px; background:var(--papel); }
+
+  /* barra lateral */
+  aside { background:var(--tinta); color:#E6ECF4; padding:20px 18px; display:flex; flex-direction:column; gap:14px;
+          position:sticky; top:0; height:100vh; overflow:auto; }
+  aside h1 { font-size:20px; margin:0; letter-spacing:-.01em; }
+  aside h1 span { display:block; font-size:12.5px; font-weight:400; color:#9FB0C6; letter-spacing:0; }
+  aside h2 { font-size:14px; margin:6px 0 -4px; }
+  aside label { font-size:12.5px; color:#B8C6D8; display:block; margin-bottom:4px; }
+  aside input, aside select, aside textarea { width:100%; background:#22324E; border-color:#33476A; color:#fff; }
+  aside input::placeholder { color:#8597AF; }
+  #segs { max-height:210px; overflow:auto; background:#1C2B44; border:1px solid #33476A; border-radius:6px; padding:6px 8px; }
+  #segs label { display:flex; gap:8px; align-items:center; color:#E6ECF4; font-size:13px; margin:0; padding:2px 0; }
+  #segs input { width:auto; accent-color:#7FA6E8; }
+  .dupla { display:grid; grid-template-columns:72px 1fr; gap:8px; }
+  .marcar { display:flex !important; gap:8px; align-items:flex-start; color:#E6ECF4 !important; }
+  .marcar input { width:auto; margin-top:3px; }
+  #buscar { background:#7FA6E8; color:var(--tinta); border:0; border-radius:6px; padding:9px; font-weight:600; cursor:pointer; }
+  #buscar:disabled { opacity:.5; cursor:default; }
+  #estimativa, #prog, #uso { font-size:12.5px; color:#B8C6D8; margin:0; }
+  #prog .erro { color:#FFB4A8; }
+  .barra { height:4px; background:#33476A; border-radius:2px; margin-top:6px; overflow:hidden; }
+  .barra div { height:100%; background:#7FA6E8; }
+  details summary { cursor:pointer; font-weight:600; font-size:14px; }
+  details textarea { height:110px; margin-bottom:8px; font-size:12.5px; }
+  #uso { margin-top:auto; border-top:1px solid #2C3E5E; padding-top:12px; }
+
+  /* área principal */
+  main { padding:22px 26px; min-width:0; }
+  .funil { display:flex; height:14px; border-radius:7px; overflow:hidden; background:var(--linha); }
+  .funil div { transition:flex-grow .4s; }
+  .legenda { display:flex; flex-wrap:wrap; gap:4px 18px; margin:10px 0 20px; }
+  .legenda button { background:none; border:0; padding:2px 0; cursor:pointer; display:flex; gap:7px; align-items:baseline; color:var(--suave); }
+  .legenda button b { font-size:22px; color:var(--tinta); font-weight:650; }
+  .legenda button i { width:9px; height:9px; border-radius:50%; display:inline-block; align-self:center; }
+  .legenda button[aria-pressed=true] { color:var(--tinta); box-shadow:inset 0 -2px 0 var(--tinta); }
+
+  .abas { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; }
+  .abas button { border:1px solid var(--linha); background:var(--papel); border-radius:16px; padding:4px 12px; cursor:pointer; }
+  .abas button span { color:var(--suave); margin-left:4px; }
+  .abas button[aria-pressed=true] { background:var(--tinta); color:#fff; border-color:var(--tinta); }
+  .abas button[aria-pressed=true] span { color:#B8C6D8; }
+
+  .filtros { display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin-bottom:12px; }
+  .filtros label { font-size:12px; color:var(--suave); display:block; margin-bottom:3px; }
+  #total { margin-left:auto; color:var(--suave); }
+  #exportar { background:var(--papel); border:1px solid var(--tinta); border-radius:6px; padding:6px 12px; cursor:pointer; }
+
+  .tabela { background:var(--papel); border:1px solid var(--linha); border-radius:8px; overflow:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:9px 10px; vertical-align:top; }
+  thead th { font-size:12px; font-weight:600; color:var(--suave); border-bottom:1px solid var(--linha); position:sticky; top:0; background:var(--papel); }
+  tbody td { border-bottom:1px solid #EDF1F5; }
+  tr.grupo th { background:#F5F7FA; font-size:15px; padding-top:14px; border-bottom:1px solid var(--linha); }
+  tr.grupo th span { font-weight:400; color:var(--suave); font-size:13px; margin-left:8px; }
+  .nome { font-weight:600; }
+  .sub { display:block; font-size:12.5px; color:var(--suave); font-weight:400; }
+  .probs { display:block; font-size:12.5px; color:var(--ruim); margin-top:2px; }
+  .tag { font-size:12px; font-weight:600; white-space:nowrap; padding-left:10px; position:relative; }
+  .tag::before { content:""; position:absolute; left:0; top:.35em; width:6px; height:6px; border-radius:50%; background:currentColor; }
+  .tag.sem_site { color:var(--sem); } .tag.so_rede_social { color:var(--rede); } .tag.site_ruim { color:var(--ruim); }
+  td.contato { white-space:nowrap; }
+  a.wa { display:inline-block; background:var(--zap); color:#fff; padding:3px 10px; border-radius:5px; text-decoration:none; font-size:12.5px; font-weight:600; margin-top:3px; }
+  td a { color:var(--st-contatado); }
+  select.status { border-left:4px solid var(--st-novo); }
+  select.status[data-v=contatado] { border-left-color:var(--st-contatado); }
+  select.status[data-v=negociando] { border-left-color:var(--st-negociando); }
+  select.status[data-v=vendido] { border-left-color:var(--st-vendido); }
+  select.status[data-v="sem interesse"] { border-left-color:var(--st-sem); color:var(--suave); }
+  textarea.obs { width:190px; height:34px; resize:vertical; font-size:12.5px; }
+  .vazio { padding:40px; text-align:center; color:var(--suave); }
+  td.prio b { display:inline-block; min-width:34px; text-align:center; padding:2px 6px; border-radius:5px; font-size:13px; }
+  td.prio b.alta { background:var(--st-contatado); color:#fff; }
+  td.prio b.media { background:#DCE7F8; color:#1D4FA3; }
+  td.prio b.baixa { background:#EEF1F5; color:var(--suave); }
+  .agenda { display:block; margin-top:6px; font-size:12px; color:var(--suave); }
+  .agenda input { font-size:12px; padding:3px 6px; margin-top:2px; }
+  .agenda.atrasado input { border-color:var(--sem); color:var(--sem); }
+  .legenda button.hoje { border:1px solid var(--st-contatado); border-radius:16px; padding:2px 12px; color:var(--st-contatado); }
+  .legenda button.hoje b { color:var(--st-contatado); }
+  .legenda button.hoje[aria-pressed=true] { background:var(--st-contatado); color:#fff; box-shadow:none; }
+  .legenda button.hoje[aria-pressed=true] b { color:#fff; }
+  button.ia { margin-top:4px; background:var(--papel); border:1px solid var(--ruim); color:var(--ruim); border-radius:5px; padding:2px 9px; font-size:12.5px; cursor:pointer; }
+  dialog { border:0; border-radius:10px; padding:22px; width:min(640px, 94vw); box-shadow:0 20px 60px rgba(22,35,59,.35); color:var(--tinta); }
+  dialog::backdrop { background:rgba(22,35,59,.45); }
+  dialog h2 { margin:0 0 2px; font-size:18px; }
+  dialog .sub { margin-bottom:14px; }
+  dialog label { display:block; font-size:12.5px; color:var(--suave); margin:12px 0 4px; }
+  dialog textarea { width:100%; }
+  #iaCliente { height:60px; }
+  #iaTexto { height:170px; }
+  .botoes { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; }
+  .botoes button { border:1px solid var(--tinta); background:var(--papel); border-radius:6px; padding:6px 12px; cursor:pointer; }
+  .botoes button.forte { background:var(--tinta); color:#fff; }
+  .botoes button:disabled { opacity:.5; cursor:default; }
+  #iaStatus { font-size:12.5px; color:var(--suave); min-height:1.2em; margin:8px 0 0; }
+  #iaStatus.erro { color:var(--sem); }
+
+  @media (max-width:900px) {
+    body { grid-template-columns:1fr; }
+    aside { position:static; height:auto; }
+    main { padding:16px; }
+  }
+  @media (prefers-reduced-motion:reduce) { .funil div { transition:none; } }
+</style>
+</head>
+<body>
+<aside>
+  <h1>LeadFlow <span>empresas sem site, só com rede social ou com site ruim</span></h1>
+
+  <h2>Nova busca</h2>
+  <div>
+    <label for="filtroSeg">Segmentos</label>
+    <input id="filtroSeg" placeholder="Filtrar a lista…" style="margin-bottom:6px">
+    <div id="segs"></div>
+  </div>
+  <div>
+    <label for="segExtra">Outros segmentos, separados por vírgula</label>
+    <input id="segExtra" placeholder="chaveiro, marmoraria">
+  </div>
+  <div class="dupla">
+    <div><label for="uf">Estado</label><select id="uf"></select></div>
+    <div><label for="cidade">Cidade</label><select id="cidade"></select></div>
+  </div>
+  <label class="marcar"><input type="checkbox" id="refazer"> Refazer buscas já feitas (gasta consultas de novo; status dos leads é mantido)</label>
+  <button id="buscar">Buscar empresas</button>
+  <p id="estimativa"></p>
+  <div id="prog"></div>
+
+  <details>
+    <summary>Seu perfil para a IA</summary>
+    <label for="vendedor" style="margin-top:8px">Seu nome, cidade e o que você oferece. Se quiser, preço e prazo. A IA usa isso para se apresentar e responder sobre valores.</label>
+    <textarea id="vendedor" placeholder="Ex.: Sou o Lucas, faço sites para pequenos negócios aqui em Bauru. Site com botão de WhatsApp e agendamento, a partir de R$ 600, pronto em 7 dias."></textarea>
+  </details>
+
+  <details>
+    <summary>Mensagens do WhatsApp</summary>
+    <p style="font-size:12.5px;color:#B8C6D8">Use {nome} e, na de site ruim, {problemas}. Ficam salvas neste navegador.</p>
+    <label for="msg">Sem site ou só rede social</label>
+    <textarea id="msg"></textarea>
+    <label for="msgRuim">Site ruim</label>
+    <textarea id="msgRuim"></textarea>
+  </details>
+
+  <p id="uso"></p>
+</aside>
+
+<main>
+  <div class="funil" id="funil" aria-hidden="true"></div>
+  <div class="legenda" id="legenda" role="group" aria-label="Filtrar por status"></div>
+
+  <div class="abas" id="abas" role="group" aria-label="Filtrar por segmento"></div>
+
+  <div class="filtros">
+    <div><label for="fTipo">Tipo</label><select id="fTipo"><option value="">Todos</option><option value="sem_site">Sem site</option><option value="so_rede_social">Só rede social</option><option value="site_ruim">Site ruim</option></select></div>
+    <div><label for="fCidade">Cidade</label><input id="fCidade" size="14"></div>
+    <div><label for="fTexto">Buscar nome, endereço ou observação</label><input id="fTexto" size="24"></div>
+    <span id="total"></span>
+    <button id="exportar">Exportar CSV</button>
+  </div>
+
+  <div class="tabela"><table>
+    <thead><tr><th title="0 a 100: avaliações, nota, celular e tipo de lead">Prioridade</th><th>Empresa</th><th>Tipo</th><th>Contato</th><th>Nota</th><th>Links</th><th>Status e follow-up</th><th>Observação</th></tr></thead>
+    <tbody id="lista"></tbody>
+  </table></div>
+</main>
+
+<dialog id="ia" aria-labelledby="iaTitulo">
+  <h2 id="iaTitulo"></h2>
+  <span class="sub" id="iaSub"></span>
+  <div class="botoes">
+    <button class="forte" data-acao="mensagem">Escrever primeira mensagem</button>
+    <button data-acao="analise" id="iaAnalise">Analisar o site atual</button>
+  </div>
+  <label for="iaCliente">O cliente respondeu? Cole aqui a mensagem dele</label>
+  <textarea id="iaCliente" placeholder="Ex.: Quanto custa? Já tenho Instagram, preciso de site?"></textarea>
+  <div class="botoes"><button data-acao="resposta">Sugerir resposta</button></div>
+  <label for="iaTexto">Texto da IA (pode editar antes de mandar)</label>
+  <textarea id="iaTexto"></textarea>
+  <p id="iaStatus" role="status"></p>
+  <div class="botoes">
+    <button id="iaCopiar">Copiar</button>
+    <a id="iaZap" class="wa" target="_blank" rel="noopener">Abrir no WhatsApp com este texto</a>
+    <button id="iaFechar" style="margin-left:auto">Fechar</button>
+  </div>
+</dialog>
+
+<script>
+const SEGMENTOS = ["dentista","advogado","clínica estética","academia","pet shop","clínica veterinária","oficina mecânica",
+  "salão de beleza","barbearia","nutricionista","psicólogo","fisioterapeuta","contador","imobiliária","restaurante",
+  "hamburgueria","pizzaria","padaria","confeitaria","escola de idiomas","autoescola","clínica médica","dermatologista",
+  "ortopedista","pediatra","esteticista","manicure","estúdio de tatuagem","loja de roupas","floricultura","marcenaria",
+  "vidraçaria","serralheria","eletricista","encanador","dedetizadora","lava jato","borracharia","auto elétrica",
+  "chaveiro","gráfica","fotógrafo","buffet","espaço de eventos","personal trainer","estúdio de pilates","ótica",
+  "despachante","arquiteto","engenheiro civil","estética automotiva","assistência técnica celular","móveis planejados"];
+const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
+const STATUS = [["novo","Novos","--st-novo"],["contatado","Contatados","--st-contatado"],["negociando","Negociando","--st-negociando"],
+                ["vendido","Vendidos","--st-vendido"],["sem interesse","Sem interesse","--st-sem"]];
+const TIPOS = {sem_site:"Sem site", so_rede_social:"Só rede social", site_ruim:"Site ruim"};
+const MSG = "Olá, {nome}! Tudo bem? Vi vocês no Google Maps e notei que ainda não têm um site próprio. Eu crio landing pages profissionais que ajudam a receber mais clientes pelo Google e pelo WhatsApp. Posso te mostrar um exemplo feito para vocês, sem compromisso?";
+const MSG_RUIM = "Olá, {nome}! Tudo bem? Entrei no site de vocês pelo Google Maps e notei alguns pontos que podem estar afastando clientes: {problemas}. Eu faço landing pages modernas, rápidas e que funcionam bem no celular. Posso te mostrar um exemplo de como ficaria o de vocês, sem compromisso?";
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...filhos) => { const e = Object.assign(document.createElement(tag), props); e.append(...filhos); return e; };
+let statusAtual = "", segAtual = "", hojeAtual = false;
+const HOJE = new Date().toLocaleDateString("sv");  // AAAA-MM-DD no fuso local
+const dataBr = s => s ? s.split("-").reverse().join("/") : "";
+
+// formulário de busca
+SEGMENTOS.forEach(s => $("segs").append(el("label", {}, el("input", {type:"checkbox", value:s}), s)));
+$("filtroSeg").oninput = () => { const t = $("filtroSeg").value.toLowerCase();
+  $("segs").querySelectorAll("label").forEach(l => l.hidden = !l.textContent.includes(t)); };
+UFS.forEach(u => $("uf").append(el("option", {value:u, textContent:u})));
+$("uf").value = "SP";
+for (const [id, padrao] of [["msg", MSG], ["msgRuim", MSG_RUIM], ["vendedor", ""]]) {
+  $(id).value = localStorage.getItem(id) || padrao;
+  $(id).oninput = () => localStorage.setItem(id, $(id).value);
+}
+
+async function carregarCidades() {
+  $("cidade").replaceChildren(el("option", {textContent:"carregando…"}));
+  const r = await fetch("/api/cidades?uf=" + $("uf").value);
+  const lista = await r.json();
+  if (!r.ok) { $("cidade").replaceChildren(el("option", {textContent:"erro: " + lista.erro})); return; }
+  $("cidade").replaceChildren(el("option", {value:"*", textContent:`Todas (${lista.length})`}), ...lista.map(c => el("option", {value:c, textContent:c})));
+  $("cidade").selectedIndex = 1;
+  estimar();
+}
+$("uf").onchange = carregarCidades;
+
+function segmentosEscolhidos() {
+  const marcados = [...document.querySelectorAll("#segs input:checked")].map(i => i.value);
+  return [...new Set([...marcados, ...$("segExtra").value.split(",").map(s => s.trim().toLowerCase()).filter(Boolean)])];
+}
+function estimar() {
+  const nCid = $("cidade").value === "*" ? $("cidade").options.length - 1 : 1;
+  const combos = segmentosEscolhidos().length * nCid;
+  $("estimativa").textContent = !combos ? "" : `${combos} busca(s), até ${combos * 3} consultas ao Google.` +
+    ($("refazer").checked ? " Buscas já feitas serão repetidas." : " Buscas já feitas não gastam nada.");
+}
+["segs","segExtra","cidade","refazer"].forEach(id => $(id).addEventListener("input", estimar));
+$("segs").addEventListener("change", estimar);
+
+$("buscar").onclick = async () => {
+  const corpo = {segmentos: segmentosEscolhidos(), uf: $("uf").value, cidade: $("cidade").value, refazer: $("refazer").checked};
+  if (corpo.cidade === "*" && !confirm("Buscar em todas as cidades do estado? " + $("estimativa").textContent)) return;
+  const r = await fetch("/api/buscar", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(corpo)});
+  const d = await r.json();
+  if (!r.ok) { $("prog").replaceChildren(el("p", {className:"erro", textContent:d.erro})); return; }
+  $("refazer").checked = false;
+  acompanhar();
+};
+
+let rodava = false;
+async function acompanhar() {
+  const p = await (await fetch("/api/progresso")).json();
+  $("uso").textContent = `Google este mês: ${p.uso_mes} de ${p.limite} consultas.` + (p.tem_chave ? "" : " Chave GOOGLE_MAPS_API_KEY não configurada.")
+    + (p.tem_ia ? "" : " IA desligada: configure RIVER_API_KEY.");
+  $("buscar").disabled = p.rodando;
+  if (p.total) {
+    $("prog").replaceChildren(
+      el("p", {textContent:`${p.feitas} de ${p.total} buscas, ${p.novos} leads novos, ${p.pulados} já feitas antes. ${p.mensagem}`,
+               className: /^(Erro|Parado)/.test(p.mensagem) ? "erro" : ""}),
+      el("div", {className:"barra"}, el("div", {style:`width:${Math.round(100 * p.feitas / p.total)}%`})));
+  }
+  if (p.rodando) { rodava = true; atualizar(); setTimeout(acompanhar, 2500); }
+  else if (rodava) { rodava = false; atualizar(); }
+}
+
+// funil e abas
+async function carregarResumo() {
+  const r = await (await fetch("/api/resumo")).json();
+  $("funil").replaceChildren(...STATUS.map(([s,, cor]) => el("div", {style:`flex-grow:${r.status[s] || 0};background:var(${cor})`})));
+  const botao = (valor, rotulo, n, cor) => {
+    const b = el("button", {onclick: () => { statusAtual = statusAtual === valor ? "" : valor; carregarResumo(); carregarLeads(); }},
+      ...(cor ? [el("i", {style:`background:var(${cor})`})] : []), el("b", {textContent:n}), rotulo);
+    b.setAttribute("aria-pressed", statusAtual === valor);
+    return b;
+  };
+  const hoje = el("button", {className:"hoje", onclick: () => { hojeAtual = !hojeAtual; carregarResumo(); carregarLeads(); }},
+    el("b", {textContent:r.hoje}), "Para hoje");
+  hoje.setAttribute("aria-pressed", hojeAtual);
+  $("legenda").replaceChildren(hoje, botao("", "Leads", r.total), ...STATUS.map(([s, rot, cor]) => botao(s, rot, r.status[s] || 0, cor)));
+  const aba = (valor, rotulo, n) => {
+    const b = el("button", {onclick: () => { segAtual = valor; carregarResumo(); carregarLeads(); }}, rotulo, el("span", {textContent:n}));
+    b.setAttribute("aria-pressed", segAtual === valor);
+    return b;
+  };
+  $("abas").replaceChildren(aba("", "Todos", r.total), ...Object.entries(r.segmento).map(([s, n]) => aba(s, s, n)));
+}
+
+// lista
+function filtros() {
+  const q = new URLSearchParams();
+  if (statusAtual) q.set("status", statusAtual);
+  if (segAtual) q.set("segmento", segAtual);
+  if (hojeAtual) q.set("hoje", "1");
+  [["tipo","fTipo"],["cidade","fCidade"],["texto","fTexto"]].forEach(([k, id]) => { const v = $(id).value.trim(); if (v) q.set(k, v); });
+  return q;
+}
+async function salvar(id, dados) {
+  await fetch("/api/leads/" + encodeURIComponent(id), {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(dados)});
+}
+function linkZap(l, texto) {
+  texto ??= $(l.tipo === "site_ruim" ? "msgRuim" : "msg").value.replaceAll("{nome}", l.nome).replaceAll("{problemas}", l.problemas || "");
+  return `https://wa.me/${l.whatsapp}?text=${encodeURIComponent(texto)}`;
+}
+// abrir o WhatsApp conta como contato: status vira "contatado" e o follow-up é agendado
+async function contatou(l) { await salvar(l.place_id, {contatou: true}); atualizar(); }
+function linha(l) {
+  const st = el("select", {className:"status", ariaLabel:"Status de " + l.nome}, ...STATUS.map(([s, rot]) => el("option", {value:s, textContent:s})));
+  st.value = st.dataset.v = l.status;
+  st.onchange = async () => { st.dataset.v = st.value; await salvar(l.place_id, {status: st.value}); carregarResumo(); };
+  const ativo = !["vendido", "sem interesse"].includes(l.status);
+  const prox = el("input", {type:"date", value:l.proximo_contato || "", ariaLabel:"Próximo contato com " + l.nome});
+  prox.onchange = async () => { await salvar(l.place_id, {proximo_contato: prox.value}); carregarResumo(); };
+  const agenda = el("label", {className:"agenda" + (ativo && l.proximo_contato && l.proximo_contato <= HOJE ? " atrasado" : "")},
+    "Próximo contato", prox, ...(l.ultimo_contato ? [el("br"), `Último: ${dataBr(l.ultimo_contato)}`] : []));
+  const contato = el("td", {className:"contato"}, l.telefone || "Sem telefone");
+  if (l.whatsapp) contato.append(el("br"), el("a", {className:"wa", href:linkZap(l), target:"_blank", rel:"noopener", textContent:"WhatsApp", onclick: () => contatou(l)}));
+  contato.append(el("br"), el("button", {className:"ia", textContent:"Assistente IA", onclick: () => abrirIA(l)}));
+  const prio = el("b", {textContent:l.prioridade, title:"Prioridade de 0 a 100",
+    className: l.prioridade >= 80 ? "alta" : l.prioridade >= 50 ? "media" : "baixa"});
+  const obs = el("textarea", {className:"obs", value:l.observacao || "", ariaLabel:"Observação sobre " + l.nome});
+  obs.onchange = () => salvar(l.place_id, {observacao: obs.value});
+  const links = el("td");
+  if (l.maps_url) links.append(el("a", {href:l.maps_url, target:"_blank", rel:"noopener", textContent:"Maps"}));
+  if (/^https?:\/\//i.test(l.site_atual)) links.append(el("br"), el("a", {href:l.site_atual, target:"_blank", rel:"noopener",
+    textContent: l.tipo === "site_ruim" ? "Site atual" : "Rede social"}));
+  const empresa = el("td", {}, el("span", {className:"nome", textContent:l.nome}), el("span", {className:"sub", textContent:`${l.cidade} - ${l.uf}`}));
+  if (l.problemas) empresa.append(el("span", {className:"probs", textContent:l.problemas}));
+  return el("tr", {}, el("td", {className:"prio"}, prio), empresa,
+    el("td", {}, el("span", {className:"tag " + l.tipo, textContent:TIPOS[l.tipo] || l.tipo})),
+    contato,
+    el("td", {textContent: l.nota ? `${String(l.nota).replace(".", ",")} (${l.avaliacoes})` : "–"}),
+    links, el("td", {}, st, agenda), el("td", {}, obs));
+}
+
+// assistente de IA
+let leadIA = null;
+function abrirIA(l) {
+  leadIA = l;
+  $("iaTitulo").textContent = l.nome;
+  $("iaSub").textContent = `${l.segmento}, ${l.cidade} - ${l.uf}. ${TIPOS[l.tipo] || ""}`;
+  $("iaAnalise").hidden = l.tipo !== "site_ruim";
+  $("iaCliente").value = ""; $("iaTexto").value = ""; $("iaStatus").className = "";
+  $("iaStatus").textContent = $("vendedor").value.trim() ? "" : "Dica: preencha \"Seu perfil para a IA\" na barra lateral para a mensagem se apresentar com seu nome.";
+  $("iaZap").hidden = !l.whatsapp;
+  atualizarZapIA();
+  $("ia").showModal();
+}
+function atualizarZapIA() { if (leadIA?.whatsapp) $("iaZap").href = linkZap(leadIA, $("iaTexto").value); }
+$("iaTexto").oninput = atualizarZapIA;
+$("iaZap").onclick = () => contatou(leadIA);
+$("iaFechar").onclick = () => $("ia").close();
+$("iaCopiar").onclick = async () => { await navigator.clipboard.writeText($("iaTexto").value); $("iaStatus").textContent = "Copiado."; };
+document.querySelectorAll("#ia [data-acao]").forEach(b => b.onclick = async () => {
+  const botoes = document.querySelectorAll("#ia [data-acao]");
+  botoes.forEach(x => x.disabled = true);
+  $("iaStatus").className = ""; $("iaStatus").textContent = "A IA está escrevendo…";
+  try {
+    const r = await fetch("/api/ia", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({place_id: leadIA.place_id, acao: b.dataset.acao, texto: $("iaCliente").value, vendedor: $("vendedor").value})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.erro);
+    $("iaTexto").value = d.texto; $("iaStatus").textContent = ""; atualizarZapIA();
+  } catch (e) {
+    $("iaStatus").className = "erro"; $("iaStatus").textContent = e.message;
+  } finally { botoes.forEach(x => x.disabled = false); }
+});
+async function carregarLeads() {
+  const leads = await (await fetch("/api/leads?" + filtros())).json();
+  $("total").textContent = `${leads.length} lead(s)` + (leads.length >= 2000 ? ", mostrando os 2000 primeiros" : "");
+  if (!leads.length) { $("lista").replaceChildren(el("tr", {}, el("td", {colSpan:8, className:"vazio",
+    textContent:"Nenhum lead com esses filtros. Faça uma busca na barra ao lado ou limpe os filtros."}))); return; }
+  const grupos = Object.groupBy(leads, l => l.segmento);
+  $("lista").replaceChildren(...Object.entries(grupos).flatMap(([seg, ls]) => [
+    ...(segAtual ? [] : [el("tr", {className:"grupo"}, el("th", {colSpan:8}, seg.charAt(0).toUpperCase() + seg.slice(1), el("span", {textContent:`${ls.length} leads`})))]),
+    ...ls.map(linha)]));
+}
+function atualizar() { carregarResumo(); carregarLeads(); }
+
+let atraso;
+["fTipo","fCidade","fTexto"].forEach(id => $(id).addEventListener("input", () => { clearTimeout(atraso); atraso = setTimeout(carregarLeads, 300); }));
+$("exportar").onclick = () => location.href = "/api/export.csv?" + filtros();
+
+carregarCidades(); atualizar(); acompanhar();
+</script>
+</body>
+</html>
