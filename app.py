@@ -366,7 +366,7 @@ def resumo(con):
     porstatus = contar("status")
     hoje = con.execute("SELECT COUNT(*) FROM leads WHERE " + PARA_HOJE, (date.today().isoformat(),)).fetchone()[0]
     return {"total": sum(porstatus.values()), "status": porstatus, "tipo": contar("tipo"), "segmento": contar("segmento"),
-            "hoje": hoje}
+            "cidade": contar("cidade"), "hoje": hoje}
 
 
 def atualizar_lead(con, place_id, d):
