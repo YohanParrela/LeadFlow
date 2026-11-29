@@ -1,84 +1,77 @@
 # LeadFlow
 
-Busca no Google Maps empresas **sem site**, **só com Instagram/Facebook/WhatsApp/Linktree** ou com **site ruim**, em qualquer cidade do Brasil, para oferecer landing pages. Uso pessoal, roda só no seu PC.
+Ferramenta para quem faz sites e procura clientes. Ela busca no Google Maps empresas de qualquer cidade do Brasil que:
 
-Só precisa do Python (sem instalar pacotes).
+- **não têm site**;
+- têm **só Instagram, Facebook, WhatsApp ou Linktree**;
+- têm um **site ruim** (fora do ar, sem HTTPS, que não funciona no celular, desatualizado ou feito em plataforma grátis).
 
-## 1. Pegar a chave do Google (uma vez)
+Essas empresas aparecem numa lista organizada por segmento e por prioridade. Na lista dá para chamar a empresa no WhatsApp com uma mensagem pronta, marcar o andamento da negociação (novo, contatado, negociando, vendido) e agendar o próximo contato. Uma IA opcional escreve mensagens sob medida para cada empresa.
 
-1. Entre em <https://console.cloud.google.com/>, crie um projeto e ative o faturamento (pede cartão).
-2. Em **APIs e serviços → Biblioteca**, ative **Places API (New)**.
-3. Em **APIs e serviços → Credenciais**, crie uma **chave de API**. Restrinja a chave à *Places API (New)*.
-4. **Limite o gasto** (importante): em **APIs e serviços → Places API (New) → Cotas**, defina um limite diário de requisições de *Text Search* (ex.: 30/dia). Em **Faturamento → Orçamentos e alertas**, crie um alerta de orçamento.
-5. Confira na página de preços do Google quantas requisições gratuitas por mês o seu plano tem e ajuste `LIMITE_MENSAL` no topo do `app.py` (padrão: 900).
+Tudo roda no seu computador. Os dados ficam no arquivo `leads.db`, na pasta do projeto.
 
-Cada busca "segmento + cidade" gasta de 1 a 3 requisições (até 60 empresas). Repetir uma busca já feita não gasta nada.
+## Como deixar funcionando
 
-## 2. Configurar a chave no Windows (uma vez)
+### 1. Instale o Python
 
-No PowerShell (troque pelo valor da sua chave), depois feche e abra o terminal:
+Baixe em <https://www.python.org/downloads/> (versão 3.10 ou mais nova). Na instalação, marque **"Add Python to PATH"**. Não precisa instalar mais nada.
+
+### 2. Baixe o projeto
+
+```powershell
+git clone https://github.com/YohanParrela/LeadFlow.git
+cd LeadFlow
+```
+
+Ou clique em **Code → Download ZIP** aqui no GitHub e extraia a pasta.
+
+### 3. Pegue uma chave do Google
+
+1. Entre em <https://console.cloud.google.com/>, crie um projeto e ative o faturamento. O Google pede cartão, mas tem uma cota grátis por mês.
+2. Em **APIs e serviços → Biblioteca**, ative a **Places API (New)**.
+3. Em **APIs e serviços → Credenciais**, clique em **Criar credenciais → Chave de API**.
+4. Para não ter surpresa na fatura, crie um alerta em **Faturamento → Orçamentos e alertas**.
+
+O app para sozinho ao chegar em 900 consultas no mês. Esse número fica em `LIMITE_MENSAL`, no começo do `app.py`.
+
+### 4. Guarde a chave no Windows
+
+No PowerShell, troque pelo valor da sua chave:
 
 ```powershell
 setx GOOGLE_MAPS_API_KEY "SUA_CHAVE_AQUI"
 ```
 
-## 3. Rodar
+### 5. Rode
+
+Dentro da pasta do projeto:
 
 ```powershell
 python app.py
 ```
 
-Abra <http://127.0.0.1:8000>.
+Abra <http://127.0.0.1:8000> no navegador. Escolha os segmentos, o estado e a cidade e clique em **Buscar**.
 
-- Marque os segmentos, escolha o estado e a cidade (ou "todas") e clique **Buscar**.
-- Na lista: botão **WhatsApp** abre a conversa com a mensagem pronta (só aparece para celular), mude o **status** e anote observações; salva sozinho.
-- **Exportar CSV** abre no Excel com os filtros atuais.
+Para fechar o app, aperte **Ctrl+C** no terminal.
 
-Os dados ficam em `leads.db` nesta pasta. Faça cópia dele de vez em quando.
+## IA (opcional)
 
-## Tipos de lead
+O botão **Assistente IA** de cada empresa escreve a primeira mensagem, analisa o site ruim e sugere respostas para o cliente. Ele usa a API da River, que é compatível com a da OpenAI.
 
-- **Sem site**: não tem site no Google.
-- **Só rede social**: o "site" é Instagram, Facebook, WhatsApp, Linktree etc.
-- **Site ruim**: o app abre o site e marca o que encontra: fora do ar, sem HTTPS, não funciona bem no celular, desatualizado (copyright antigo) ou feito em plataforma gratuita. Sites sem problema são descartados. Confira o site antes de falar com o cliente: às vezes o site bloqueia robôs ou o ano de copyright só ficou esquecido.
-
-A mensagem do WhatsApp é diferente para site ruim e pode usar `{problemas}`.
-
-## Prioridade
-
-Cada lead recebe uma nota de 0 a 100. Ela é maior quando a empresa tem muitas avaliações no Google, nota alta e celular para WhatsApp. Também conta o tipo: só rede social vale mais (já investe em presença online), depois site ruim, depois sem site. Dentro de cada segmento, a lista começa pelos de maior prioridade.
-
-## Follow-up
-
-- Ao clicar em **WhatsApp**, o lead vira "contatado", registra a data do último contato e agenda o próximo para daqui a 3 dias. Para mudar os 3 dias, altere `DIAS_FOLLOWUP` no topo do `app.py`.
-- A data do próximo contato pode ser mudada em cada lead. Quando chega o dia, a data fica vermelha.
-- O botão **Para hoje** mostra quem precisa de contato hoje ou está atrasado. Leads vendidos ou sem interesse saem da lista.
-
-## Assistente de IA (opcional)
-
-O botão **Assistente IA** em cada lead escreve uma primeira mensagem sob medida, analisa o site atual (só para site ruim) ou sugere uma resposta quando você cola o que o cliente mandou. Você sempre revisa o texto antes de mandar.
-
-Usa a API da River (`IA_URL` e `IA_MODELO` no topo do `app.py`). Cada clique é uma chamada paga à API. Configure a chave uma vez, como fez com a do Google:
+Para ativar, guarde a chave:
 
 ```powershell
 setx RIVER_API_KEY "SUA_CHAVE_AQUI"
 ```
 
-Os dados públicos da empresa (nome, segmento, cidade, nota, site e suas observações sobre ela) são enviados para a API. Não escreva nas observações nada que não queira mandar para lá.
+Depois preencha **"Seu perfil para a IA"** na barra lateral: seu nome, cidade, o que você oferece e, se quiser, preço e prazo. Cada clique no botão é uma chamada paga à API. Leia o texto antes de enviar.
 
-## Refazer buscas
+## Bom saber
 
-Buscas já feitas são puladas para não gastar consultas. Para repetir uma (achar empresas novas ou sites ruins), marque **Refazer buscas já feitas**. Leads que você já tem mantêm status e observações.
+- Cada busca de "segmento + cidade" traz até 60 empresas e gasta de 1 a 3 consultas. Repetir uma busca já feita não gasta nada. Para buscar de novo, marque **Refazer buscas já feitas**.
+- Antes de falar com uma empresa marcada como "site ruim", abra o site: às vezes ele só bloqueia robôs.
+- Mande as mensagens uma por vez. Disparo em massa pode bloquear seu WhatsApp.
+- Faça cópia do `leads.db` de vez em quando. Ele não vai para o GitHub.
+- Nunca escreva suas chaves dentro dos arquivos do projeto.
 
-Depois de atualizar o código, pare o app (Ctrl+C) e rode `python app.py` de novo.
-
-## Testes
-
-```powershell
-python -m unittest test_app.py
-```
-
-## Limites conhecidos
-
-- O Google devolve no máximo 60 empresas por segmento + cidade. Em capitais é só uma parte; dá para buscar segmentos mais específicos (ex.: "dentista implante", "dentista infantil").
-- Mande mensagens uma a uma. Disparo em massa pode bloquear seu WhatsApp.
+Testes: `python -m unittest test_app.py`
