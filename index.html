@@ -155,6 +155,7 @@
   .links { display:flex; gap:18px; flex-wrap:wrap; margin-top:12px; font-size:14px; }
   .links a { color:var(--azul); font-weight:500; }
   #detObs { height:90px; }
+  #msg { height:170px; }
   #iaCliente { height:64px; }
   #iaTexto { height:170px; }
   .versoes { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
@@ -270,11 +271,16 @@
 
 <section id="telaConfig" hidden>
   <h1>Configurações</h1>
-  <p class="lead-sub">O perfil fica salvo neste navegador.</p>
+  <p class="lead-sub">O perfil e a mensagem fixa ficam salvos neste navegador.</p>
   <div class="cartao">
     <h2>Seu perfil para a IA</h2>
     <label for="vendedor">Seu nome, cidade e o que você oferece. Se quiser, preço e prazo. A IA usa isso para se apresentar e responder sobre valores.</label>
     <textarea id="vendedor" placeholder="Ex.: Sou o Lucas, faço sites para pequenos negócios aqui em Bauru. Site com botão de WhatsApp e agendamento, a partir de R$ 600, pronto em 7 dias."></textarea>
+  </div>
+  <div class="cartao">
+    <h2>Mensagem fixa do WhatsApp (sem IA)</h2>
+    <label for="msg">Enviada pelo botão WhatsApp de cada empresa. Se quiser, use {nome} para o nome da empresa.</label>
+    <textarea id="msg"></textarea>
   </div>
   <div class="cartao">
     <h2>Uso das integrações</h2>
@@ -340,6 +346,11 @@ const SEGMENTOS = ["dentista","advogado","clínica estética","academia","pet sh
 const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
 const STATUS = {"novo":"Novo", "contatado":"Contatado", "negociando":"Negociando", "vendido":"Vendido", "sem interesse":"Sem interesse"};
 const TIPOS = {sem_site:"Sem site", so_rede_social:"Só rede social", site_ruim:"Site ruim"};
+const MSG = `Olá, tudo bem? Me chamo Yohan Parrela, sou desenvolvedor de sites aqui de Bauru.
+
+Conheci a barbearia de vocês pelo Google e tive uma ideia de site profissional que valorizaria o trabalho de vocês, apresentando os serviços e facilitando os agendamentos pelo WhatsApp.
+
+Posso preparar uma demonstração gratuita e enviar aqui para vocês conhecerem, sem compromisso?`;
 const SUBTITULOS = {leads:"Encontre empresas que precisam de um site melhor e acompanhe suas vendas pelo WhatsApp.",
                     hoje:"Retornos marcados para hoje ou atrasados."};
 const ICO = {
@@ -413,8 +424,11 @@ function marcarKpis() {
 }
 
 // configurações
-$("vendedor").value = localStorage.getItem("vendedor") || "";
-$("vendedor").oninput = () => localStorage.setItem("vendedor", $("vendedor").value);
+// chave nova para não trazer de volta o modelo antigo que possa estar salvo em "msg"
+for (const [id, chaveLocal, padrao] of [["vendedor", "vendedor", ""], ["msg", "msgFixa", MSG]]) {
+  $(id).value = localStorage.getItem(chaveLocal) || padrao;
+  $(id).oninput = () => localStorage.setItem(chaveLocal, $(id).value);
+}
 
 // nova busca
 SEGMENTOS.forEach(s => $("segs").append(el("label", {}, el("input", {type:"checkbox", value:s}), s)));
@@ -515,12 +529,12 @@ async function contatou(l) {
   await salvar(l.place_id, {contatou: true});
   atualizar();
 }
+// WhatsApp abre a conversa com a mensagem fixa; sem celular, só o assistente de IA aparece
 function botaoZap(l) {
-  // a mensagem sempre sai do assistente de IA; sem celular, o texto serve para copiar e mandar por outro canal
-  return l.whatsapp
-    ? el("button", {className:"btn zap", onclick: () => abrirIA(l)}, ico("zap"), "WhatsApp")
-    : el("button", {className:"btn ia", title: l.telefone ? "Sem WhatsApp" : "Sem telefone", onclick: () => abrirIA(l)}, ico("ia"), "Mensagem");
+  return l.whatsapp && el("a", {className:"btn zap", href:linkZap(l, $("msg").value.replaceAll("{nome}", l.nome)),
+    target:"_blank", rel:"noopener", onclick: () => contatou(l)}, ico("zap"), "WhatsApp");
 }
+const botaoIA = (l, rotulo = "IA") => el("button", {className:"btn ia", title:"Assistente de IA", onclick: () => abrirIA(l)}, ico("ia"), rotulo);
 function seletorStatus(l) {
   const st = el("select", {className:"status", ariaLabel:"Status de " + l.nome},
     ...Object.entries(STATUS).map(([v, t]) => el("option", {value:v, textContent:t})));
@@ -541,7 +555,7 @@ function linha(l) {
     el("td", {className:"t-prio c"}, el("span", {className:"prio " + nivel(l.prioridade), textContent:l.prioridade, title:"Prioridade de 0 a 100"})),
     el("td", {className:"t-st"}, seletorStatus(l)),
     el("td", {className:"t-quando quando" + atraso, textContent:quando(d), title: atraso === " atrasado" ? "Retorno atrasado" : ""}),
-    el("td", {className:"t-acoes"}, el("div", {className:"acoes"}, botaoZap(l),
+    el("td", {className:"t-acoes"}, el("div", {className:"acoes"}, botaoZap(l), botaoIA(l),
       el("button", {className:"btn icone", ariaLabel:"Detalhes de " + l.nome, title:"Detalhes", onclick: () => abrirDetalhe(l)}, ico("mais")))));
 }
 async function carregarLeads() {
@@ -586,7 +600,7 @@ function abrirDetalhe(l) {
     el("label", {htmlFor:"detStatus", textContent:"Status"}), st,
     el("label", {htmlFor:"detProx", textContent:"Próximo contato"}), prox,
     el("label", {htmlFor:"detObs", textContent:"Observação"}), obs,
-    el("div", {className:"botoes"}, botaoZap(l)));
+    el("div", {className:"botoes"}, botaoZap(l), botaoIA(l, "Assistente IA")));
   obsOriginal = obs.value;
   $("detalhe").showModal();
 }

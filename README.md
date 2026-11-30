@@ -6,7 +6,7 @@ Ferramenta para quem faz sites e procura clientes. Ela busca no Google Maps empr
 - têm **só Instagram, Facebook, WhatsApp ou Linktree**;
 - têm um **site ruim** (fora do ar, sem HTTPS, que não funciona no celular, desatualizado ou feito em plataforma grátis).
 
-Essas empresas aparecem numa lista organizada por segmento e por prioridade. Na lista dá para chamar a empresa no WhatsApp com uma mensagem escrita pela IA, marcar o andamento da negociação (novo, contatado, negociando, vendido) e agendar o próximo contato.
+Essas empresas aparecem numa lista organizada por segmento e por prioridade. Na lista dá para chamar a empresa no WhatsApp com a sua mensagem fixa ou uma escrita pela IA, marcar o andamento da negociação (novo, contatado, negociando, vendido) e agendar o próximo contato.
 
 Tudo roda no seu computador. Os dados ficam no arquivo `leads.db`, na pasta do projeto.
 
@@ -56,7 +56,7 @@ Para fechar o app, aperte **Ctrl+C** no terminal.
 
 ## IA (para escrever as mensagens)
 
-O botão **WhatsApp** de cada empresa abre o assistente de IA. Ele escreve a primeira mensagem em 3 versões para você escolher, analisa o site ruim e sugere respostas para o cliente. Sem a chave, a busca e a lista funcionam, mas o app não escreve mensagens. Ele usa a API da River, que é compatível com a da OpenAI.
+O botão **WhatsApp** abre a conversa com a sua mensagem fixa, que você edita em Configurações. O botão **IA** abre o assistente, que escreve a primeira mensagem em 3 versões para você escolher, analisa o site ruim e sugere respostas para o cliente. Sem a chave, o resto do app funciona e o botão WhatsApp continua usando a mensagem fixa. Ele usa a API da River, que é compatível com a da OpenAI.
 
 Para ativar, guarde a chave:
 
