@@ -11,3 +11,6 @@ __pycache__/
 # Notas de trabalho, só locais
 CLAUDE.md
 docs/
+
+# Cópias diárias do banco
+backups/

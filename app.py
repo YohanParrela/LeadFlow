@@ -1,5 +1,6 @@
 """LeadFlow: busca empresas sem site (ou com site ruim) no Google Maps. Rode: python app.py e abra http://127.0.0.1:8000"""
 import csv
+import html
 import http.client
 import io
 import json
@@ -147,7 +148,7 @@ def prioridade(l):
     return round(p)
 
 
-def montar_prompt(l, acao, extra="", vendedor=""):
+def montar_prompt(l, acao, extra="", vendedor="", historico=()):
     ficha = (f"Perfil do profissional: {vendedor.strip() or 'não informado'}\n\n"
              f"Empresa: {l['nome']}\nSegmento: {l['segmento']}\nCidade: {l['cidade']} - {l['uf']}\n"
              f"Nota no Google: {str(l['nota']).replace('.', ',') if l['nota'] else 'sem nota'} ({l['avaliacoes'] or 0} avaliações)\n"
@@ -156,6 +157,9 @@ def montar_prompt(l, acao, extra="", vendedor=""):
         ficha += f"\nProblemas encontrados no site: {l['problemas']}"
     if l["observacao"]:
         ficha += f"\nAnotações do vendedor: {l['observacao']}"
+    if historico and acao == "resposta":
+        ficha += "\n\nConversa até agora, da mais antiga para a mais recente:\n" + "\n".join(
+            f"{'Profissional' if m['autor'] == 'eu' else 'Cliente'}: {m['texto']}" for m in historico)
     if acao == "mensagem":
         pedido = """Escreva a primeira abordagem para essa empresa, cada versão com até 600 caracteres:
 1. Cumprimente pelo nome do negócio (use o nome curto, sem descrições do Google) e apresente o profissional em uma frase.
@@ -254,12 +258,30 @@ def conectar():
         CREATE TABLE IF NOT EXISTS buscas (
             segmento TEXT, cidade TEXT, uf TEXT, quando TEXT, qtd INTEGER, PRIMARY KEY (segmento, cidade, uf));
         CREATE TABLE IF NOT EXISTS uso (mes TEXT PRIMARY KEY, requisicoes INTEGER);
+        CREATE TABLE IF NOT EXISTS mensagens (
+            id INTEGER PRIMARY KEY, place_id TEXT, quando TEXT, autor TEXT, texto TEXT, versao TEXT DEFAULT '');
     """)
     existentes = [c[1] for c in con.execute("PRAGMA table_info(leads)")]
     for coluna in ("problemas", "proximo_contato", "ultimo_contato"):  # colunas novas em bancos antigos
         if coluna not in existentes:
             con.execute(f"ALTER TABLE leads ADD COLUMN {coluna} TEXT DEFAULT ''")
     return con
+
+
+def fazer_backup(manter=7):
+    """Uma cópia por dia do banco em backups/, guardando as últimas `manter`."""
+    if not DB.exists():
+        return
+    pasta = DB.parent / "backups"
+    pasta.mkdir(exist_ok=True)
+    destino = pasta / f"leads.db.{date.today().isoformat()}"
+    if not destino.exists():
+        origem, copia = conectar(), sqlite3.connect(destino)
+        origem.backup(copia)  # API do SQLite: cópia consistente mesmo com o banco aberto
+        copia.close()
+        origem.close()
+    for velho in sorted(pasta.glob("leads.db.*"))[:-manter]:  # nomes com AAAA-MM-DD ordenam por data
+        velho.unlink()
 
 
 def mes_atual():
@@ -372,7 +394,33 @@ def resumo(con):
     porstatus = contar("status")
     hoje = con.execute("SELECT COUNT(*) FROM leads WHERE " + PARA_HOJE, (date.today().isoformat(),)).fetchone()[0]
     return {"total": sum(porstatus.values()), "status": porstatus, "tipo": contar("tipo"), "segmento": contar("segmento"),
-            "cidade": contar("cidade"), "hoje": hoje}
+            "cidade": contar("cidade"), "hoje": hoje, "versoes": resultado_versoes(con)}
+
+
+def resultado_versoes(con):
+    """Por versão da primeira mensagem enviada: quantos leads receberam e quantos responderam ou avançaram."""
+    primeira, respondeu = {}, set()
+    for m in con.execute("SELECT place_id, autor, versao FROM mensagens ORDER BY id"):
+        pid = m["place_id"]
+        if pid not in primeira:
+            # histórico que começa pelo cliente: o primeiro contato foi antes do registro, não entra na conta
+            primeira[pid] = (m["versao"] or "Outra") if m["autor"] == "eu" else None
+        elif m["autor"] == "cliente":
+            respondeu.add(pid)
+    avancou = {r[0] for r in con.execute("SELECT place_id FROM leads WHERE status IN ('negociando','vendido')")}
+    total = {}
+    for pid, versao in primeira.items():
+        if versao:
+            t = total.setdefault(versao, {"enviadas": 0, "respostas": 0})
+            t["enviadas"] += 1
+            t["respostas"] += pid in respondeu or pid in avancou
+    return total
+
+
+def mensagens_do_lead(con, place_id, limite=50):
+    rs = con.execute("SELECT * FROM (SELECT * FROM mensagens WHERE place_id=? ORDER BY id DESC LIMIT ?) ORDER BY id",
+                     (place_id, limite))
+    return [dict(r) for r in rs]
 
 
 def atualizar_lead(con, place_id, d):
@@ -382,12 +430,72 @@ def atualizar_lead(con, place_id, d):
         con.execute("UPDATE leads SET observacao=? WHERE place_id=?", (str(d["observacao"])[:2000], place_id))
     if "proximo_contato" in d and re.fullmatch(r"(\d{4}-\d\d-\d\d)?", str(d["proximo_contato"])):
         con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (d["proximo_contato"], place_id))
+    for m in d.get("mensagens") or []:  # o que saiu pelo LeadFlow (WhatsApp ou Copiar) e o que o cliente respondeu
+        if not isinstance(m, dict) or m.get("autor") not in ("eu", "cliente") or not str(m.get("texto", "")).strip():
+            continue
+        texto = str(m["texto"]).strip()[:4000]
+        if con.execute("SELECT 1 FROM mensagens WHERE place_id=? AND autor=? AND texto=?", (place_id, m["autor"], texto)).fetchone():
+            continue  # copiar ou abrir o WhatsApp de novo não duplica
+        con.execute("INSERT INTO mensagens (place_id, quando, autor, texto, versao) VALUES (?,?,?,?,?)",
+                    (place_id, datetime.now().isoformat(" ", "seconds"), m["autor"], texto, str(m.get("versao", ""))[:40]))
     if d.get("contatou"):  # abriu o WhatsApp: registra o contato e agenda o próximo
         hoje = date.today().isoformat()
         con.execute("UPDATE leads SET ultimo_contato=?, status=CASE status WHEN 'novo' THEN 'contatado' ELSE status END, "
                     "proximo_contato=CASE WHEN proximo_contato='' OR proximo_contato<=? THEN ? ELSE proximo_contato END "
                     "WHERE place_id=?", (hoje, hoje, (date.today() + timedelta(DIAS_FOLLOWUP)).isoformat(), place_id))
     con.commit()
+
+
+CORES_EXEMPLO = ("#2557E6", "#0F766E", "#B42318", "#7C3AED", "#C2410C", "#1E293B")
+
+
+def pagina_exemplo(l):
+    """Site de demonstração com os dados reais do lead, para tirar print e mandar como "exemplo grátis"."""
+    e = lambda v: html.escape(str(v or ""))
+    zap = whatsapp(l["telefone"])
+    contato = f"https://wa.me/{zap}" if zap else "tel:" + re.sub(r"\D", "", l["telefone"] or "")
+    cor = CORES_EXEMPLO[sum(map(ord, l["segmento"] or "")) % len(CORES_EXEMPLO)]
+    nota = ""
+    if l["nota"] and l["nota"] >= 4:
+        nota = f'<p class="nota">★ {str(l["nota"]).replace(".", ",")} no Google · {l["avaliacoes"] or 0} avaliações</p>'
+    mapa = ""
+    if l["endereco"]:
+        q = urllib.parse.quote(l["endereco"])
+        mapa = f'<iframe title="Mapa" loading="lazy" src="https://maps.google.com/maps?q={q}&output=embed"></iframe>'
+    como_chegar = f'<a class="btn claro" href="{e(l["maps_url"])}">Como chegar</a>' if l["maps_url"] else ""
+    return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{e(l["nome"])}</title>
+<style>
+*{{box-sizing:border-box}} body{{margin:0;font:17px/1.5 "Segoe UI",system-ui,sans-serif;color:#111827;background:#fff}}
+header{{display:flex;justify-content:space-between;align-items:center;padding:18px 6vw;font-weight:700;font-size:20px}}
+header a{{font-size:15px;color:{cor};text-decoration:none;font-weight:600}}
+.hero{{padding:72px 6vw 88px;background:linear-gradient(135deg,{cor},#0b1220);color:#fff}}
+.hero small{{text-transform:uppercase;letter-spacing:.12em;opacity:.8;font-weight:600}}
+.hero h1{{font-size:clamp(36px,6vw,64px);line-height:1.05;margin:10px 0 12px;max-width:16ch}}
+.hero p{{margin:0 0 6px;opacity:.9}} .nota{{font-weight:600}}
+.btns{{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}}
+.btn{{display:inline-block;padding:14px 26px;border-radius:999px;background:#25D366;color:#06301a;font-weight:700;text-decoration:none}}
+.btn.claro{{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.4)}}
+.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px;padding:56px 6vw}}
+.card{{border:1px solid #e5e7eb;border-radius:16px;padding:24px}} .card b{{display:block;font-size:19px;margin-bottom:6px;color:{cor}}}
+.contato{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:28px;padding:0 6vw 64px;align-items:start}}
+.contato h2{{font-size:30px;margin:0 0 12px}} iframe{{width:100%;height:300px;border:0;border-radius:16px}}
+footer{{padding:24px 6vw;background:#f3f4f6;color:#6b7280;font-size:14px}}
+</style></head><body>
+<header>{e(l["nome"])}<a href="#contato">Contato</a></header>
+<section class="hero"><small>{e(l["segmento"])} em {e(l["cidade"])}</small><h1>{e(l["nome"])}</h1>
+<p>{e(l["cidade"])} - {e(l["uf"])}</p>{nota}
+<div class="btns"><a class="btn" href="{e(contato)}">Chamar no WhatsApp</a>{como_chegar}</div></section>
+<section class="cards">
+<div class="card"><b>Agende pelo WhatsApp</b>Um toque e o cliente já cai na conversa com vocês.</div>
+<div class="card"><b>Fácil de encontrar</b>Endereço, mapa e telefone sempre à mão, no celular ou no computador.</div>
+<div class="card"><b>Mais confiança</b>Uma página com a cara do negócio passa credibilidade para quem ainda não conhece.</div>
+</section>
+<section class="contato" id="contato"><div><h2>Fale com a gente</h2>
+<p>{e(l["telefone"]) or "Telefone a combinar"}</p><p>{e(l["endereco"])}</p>
+<a class="btn" href="{e(contato)}">Chamar no WhatsApp</a></div>{mapa}</section>
+<footer>© {date.today().year} {e(l["nome"])}</footer>
+</body></html>"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -404,7 +512,16 @@ class Handler(BaseHTTPRequestHandler):
     def ler_json(self):
         return json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
 
+    def origem_ok(self):
+        """Só aceita a própria página: barra outros sites abertos no navegador (pedido cruzado e DNS rebinding)."""
+        porta = self.server.server_address[1]
+        locais = {f"127.0.0.1:{porta}", f"localhost:{porta}"}
+        origem = self.headers.get("Origin")
+        return self.headers.get("Host") in locais and (origem is None or urllib.parse.urlparse(origem).netloc in locais)
+
     def do_GET(self):
+        if not self.origem_ok():
+            return self.responder(403, {"erro": "acesso bloqueado"})
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         if url.path == "/":
@@ -431,6 +548,20 @@ class Handler(BaseHTTPRequestHandler):
             dados = resumo(con)
             con.close()
             return self.responder(200, dados)
+        m = re.fullmatch(r"/api/leads/([^/]+)/mensagens", url.path)
+        if m:
+            con = conectar()
+            dados = mensagens_do_lead(con, urllib.parse.unquote(m.group(1)))
+            con.close()
+            return self.responder(200, dados)
+        m = re.fullmatch(r"/exemplo/([^/]+)", url.path)
+        if m:
+            con = conectar()
+            lead = con.execute("SELECT * FROM leads WHERE place_id=?", (urllib.parse.unquote(m.group(1)),)).fetchone()
+            con.close()
+            if not lead:
+                return self.responder(404, {"erro": "Lead não encontrado."})
+            return self.responder(200, pagina_exemplo(lead).encode(), "text/html; charset=utf-8")
         if url.path == "/api/export.csv":
             con = conectar()
             linhas = filtrar_leads(con, q)
@@ -446,6 +577,8 @@ class Handler(BaseHTTPRequestHandler):
         self.responder(404, {"erro": "não encontrado"})
 
     def do_POST(self):
+        if not self.origem_ok():
+            return self.responder(403, {"erro": "acesso bloqueado"})
         url = urllib.parse.urlparse(self.path)
         if url.path == "/api/buscar":
             d = self.ler_json()
@@ -484,6 +617,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.responder(400, {"erro": "Ação inválida."})
             con = conectar()
             lead = con.execute("SELECT * FROM leads WHERE place_id=?", (str(d.get("place_id")),)).fetchone()
+            historico = mensagens_do_lead(con, str(d.get("place_id")), 10) if lead else []
             con.close()
             if not lead:
                 return self.responder(404, {"erro": "Lead não encontrado."})
@@ -496,7 +630,7 @@ class Handler(BaseHTTPRequestHandler):
                 if acao == "resposta" and not extra:
                     return self.responder(400, {"erro": "Cole a mensagem que o cliente mandou."})
             try:
-                texto = perguntar_ia(montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600]))
+                texto = perguntar_ia(montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600], historico))
                 if acao == "analise":
                     return self.responder(200, {"texto": texto})
                 versoes = separar_versoes(texto)
@@ -513,6 +647,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     conectar().close()
+    fazer_backup()
     print(f"LeadFlow rodando em http://127.0.0.1:{PORTA}  (Ctrl+C para sair)")
     try:
         ThreadingHTTPServer(("127.0.0.1", PORTA), Handler).serve_forever()

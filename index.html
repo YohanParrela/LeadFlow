@@ -162,6 +162,16 @@
   .versoes:empty { display:none; }
   .versoes button { border:1px solid var(--campo); background:var(--papel); border-radius:20px; padding:5px 14px; font-size:13.5px; cursor:pointer; }
   .versoes button[aria-pressed=true] { background:var(--azul); border-color:var(--azul); color:#fff; }
+  .conversa { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:8px; max-height:260px; overflow:auto; }
+  .conversa li { padding:8px 12px; border-radius:10px; background:var(--lateral); font-size:14px; white-space:pre-wrap; }
+  .conversa li.eu { background:var(--azul-claro); margin-left:24px; }
+  .conversa li.cliente { margin-right:24px; }
+  .conversa .sub { font-size:12px; margin-bottom:2px; white-space:normal; }
+  .vazio-conv, .conversa li.vazio-conv { font-size:13.5px; color:var(--suave); margin:0; background:none; padding:0; }
+  .fila-aviso { font-size:13px; font-weight:600; color:var(--azul); margin:0 0 10px; }
+  .tab-versoes { border-collapse:collapse; margin-top:10px; font-size:14px; }
+  .tab-versoes th, .tab-versoes td { padding:6px 16px 6px 0; border:0; }
+  .tab-versoes th { font-weight:600; color:var(--suave); }
   #iaStatus { font-size:13px; color:var(--suave); min-height:1.2em; margin:8px 0 0; }
 
   @media (max-width:1100px) {
@@ -240,6 +250,7 @@
     </div>
     <div class="acoes-topo">
       <button class="btn primario" id="novaBusca" data-ico="busca">Nova busca</button>
+      <button class="btn" id="fila" data-ico="seta" title="Abre o lead novo de maior prioridade com WhatsApp; ao enviar ou pular, vem o próximo"><span class="longo">Próximo lead</span><span class="curto">Próximo</span></button>
       <button class="btn" id="exportar" data-ico="baixar" aria-label="Exportar CSV"><span class="txt">Exportar CSV</span></button>
     </div>
   </header>
@@ -279,8 +290,13 @@
   </div>
   <div class="cartao">
     <h2>Mensagem fixa do WhatsApp (sem IA)</h2>
-    <label for="msg">Enviada pelo botão WhatsApp de cada empresa. Se quiser, use {nome} para o nome da empresa.</label>
+    <label for="msg">Enviada pelo botão WhatsApp de cada empresa. Se quiser, use {nome} para o nome da empresa e {segmento} para o segmento (ex.: barbearia).</label>
     <textarea id="msg"></textarea>
+  </div>
+  <div class="cartao">
+    <h2>O que está funcionando</h2>
+    <p class="sub">Para cada primeira mensagem enviada pelo LeadFlow: quantos leads receberam e quantos responderam (mensagem do cliente colada no assistente) ou foram para Negociando ou Vendido.</p>
+    <div id="versoes"></div>
   </div>
   <div class="cartao">
     <h2>Uso das integrações</h2>
@@ -368,6 +384,7 @@ const ICO = {
   ia:'<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
   mais:'<circle cx="5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19" cy="12" r="1.2" fill="currentColor"/>',
   x:'<path d="M6 6l12 12M18 6 6 18"/>',
+  seta:'<path d="M5 12h14m-5-5 5 5-5 5"/>',
 };
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...filhos) => { const e = Object.assign(document.createElement(tag), props); e.append(...filhos.filter(Boolean)); return e; };
@@ -508,6 +525,12 @@ async function carregarResumo() {
   opcoes($("fSeg"), "Segmento", r.segmento, cap);
   opcoes($("fCidade"), "Cidade", r.cidade || {});  // servidor antigo ainda não manda cidade
   opcoes($("fStatus"), "Status", Object.fromEntries(Object.keys(STATUS).map(s => [s, r.status[s] || 0])), s => STATUS[s]);
+  const vs = Object.entries(r.versoes || {}).sort((a, b) => b[1].enviadas - a[1].enviadas);
+  $("versoes").replaceChildren(!vs.length ? el("p", {className:"vazio-conv", textContent:"Ainda não há mensagens registradas. Elas passam a contar a partir de agora."}) :
+    el("table", {className:"tab-versoes"},
+      el("thead", {}, el("tr", {}, ...["Mensagem", "Enviadas", "Responderam", "Taxa"].map(t => el("th", {textContent:t})))),
+      el("tbody", {}, ...vs.map(([v, n]) => el("tr", {}, el("td", {textContent:v}), el("td", {textContent:n.enviadas}),
+        el("td", {textContent:n.respostas}), el("td", {textContent:Math.round(100 * n.respostas / n.enviadas) + "%"}))))));
   marcarKpis();
 }
 
@@ -523,16 +546,17 @@ async function salvar(id, dados) {
   await fetch("/api/leads/" + encodeURIComponent(id), {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(dados)});
 }
 const linkZap = (l, texto) => `https://wa.me/${l.whatsapp}` + (texto.trim() ? "?text=" + encodeURIComponent(texto) : "");
-// abrir o WhatsApp conta como contato: status vira "contatado" e o follow-up é agendado
-async function contatou(l) {
-  if ($("detalhe").open) $("detalhe").close();
-  await salvar(l.place_id, {contatou: true});
+// abrir o WhatsApp conta como contato: status vira "contatado", o follow-up é agendado e a mensagem vai para o histórico
+async function contatou(l, mensagens = []) {
+  if ($("detalhe").open) { avancar = !!fila; $("detalhe").close(); }
+  await salvar(l.place_id, {contatou: true, mensagens});
   atualizar();
 }
+const textoFixo = l => $("msg").value.replaceAll("{nome}", l.nome).replaceAll("{segmento}", l.segmento || "");
 // WhatsApp abre a conversa com a mensagem fixa; sem celular, só o assistente de IA aparece
 function botaoZap(l) {
-  return l.whatsapp && el("a", {className:"btn zap", href:linkZap(l, $("msg").value.replaceAll("{nome}", l.nome)),
-    target:"_blank", rel:"noopener", onclick: () => contatou(l)}, ico("zap"), "WhatsApp");
+  return l.whatsapp && el("a", {className:"btn zap", href:linkZap(l, textoFixo(l)), target:"_blank", rel:"noopener",
+    onclick: () => contatou(l, [{autor:"eu", texto:textoFixo(l), versao:"Mensagem fixa"}])}, ico("zap"), "WhatsApp");
 }
 const botaoIA = (l, rotulo = "IA") => el("button", {className:"btn ia", title:"Assistente de IA", onclick: () => abrirIA(l)}, ico("ia"), rotulo);
 function seletorStatus(l) {
@@ -585,7 +609,11 @@ function abrirDetalhe(l) {
   if (l.maps_url) links.push(el("a", {href:l.maps_url, target:"_blank", rel:"noopener", textContent:"Ver no Google Maps"}));
   if (/^https?:\/\//i.test(l.site_atual)) links.push(el("a", {href:l.site_atual, target:"_blank", rel:"noopener",
     textContent: l.tipo === "site_ruim" ? "Abrir site atual" : "Abrir rede social"}));
+  links.push(el("a", {href:"/exemplo/" + encodeURIComponent(l.place_id), target:"_blank", rel:"noopener",
+    title:"Site de demonstração com os dados desta empresa, para tirar print e mandar", textContent:"Exemplo grátis"}));
+  const conversa = el("ul", {className:"conversa", id:"detConversa"});
   $("detCorpo").replaceChildren(
+    fila && el("p", {className:"fila-aviso", textContent:`Fila: lead ${fila.size}. Mande a mensagem ou pule para o próximo.`}),
     el("div", {className:"emp"}, avatar(l), el("div", {},
       el("h2", {id:"detTitulo", textContent:l.nome}),
       el("span", {className:"sub", textContent:`${cap(l.segmento)} · ${l.cidade}, ${l.uf}`}))),
@@ -600,20 +628,52 @@ function abrirDetalhe(l) {
     el("label", {htmlFor:"detStatus", textContent:"Status"}), st,
     el("label", {htmlFor:"detProx", textContent:"Próximo contato"}), prox,
     el("label", {htmlFor:"detObs", textContent:"Observação"}), obs,
-    el("div", {className:"botoes"}, botaoZap(l), botaoIA(l, "Assistente IA")));
+    el("label", {htmlFor:"detConversa", textContent:"Conversa"}), conversa,
+    el("div", {className:"botoes"}, botaoZap(l), botaoIA(l, "Assistente IA"),
+      fila && el("button", {className:"btn", style:"margin-left:auto", textContent:"Pular",
+        onclick: () => { avancar = true; $("detalhe").close(); }})));
   obsOriginal = obs.value;
   $("detalhe").showModal();
+  carregarConversa(l, conversa);
+}
+async function carregarConversa(l, lista) {
+  const ms = await (await fetch(`/api/leads/${encodeURIComponent(l.place_id)}/mensagens`)).json();
+  lista.replaceChildren(...ms.map(m => el("li", {className:m.autor},
+    el("span", {className:"sub", textContent:`${dataBr(m.quando.slice(0, 10))} ${m.quando.slice(11, 16)} · ${m.autor === "eu" ? "Você" : "Cliente"}${m.versao ? " (" + m.versao + ")" : ""}`}),
+    m.texto)));
+  if (!ms.length) lista.append(el("li", {className:"vazio-conv",
+    textContent:"Nenhuma mensagem registrada. O que você mandar pelo WhatsApp ou copiar do assistente aparece aqui."}));
 }
 $("detalhe").addEventListener("close", async () => {
   const obs = $("detObs").value;
   if (obs !== obsOriginal) { detLead.observacao = obsOriginal = obs; await salvar(detLead.place_id, {observacao: obs}); }
+  if (fila && avancar) proximoDaFila(); else fila = null;  // fechar sem mandar nem pular encerra a fila
+  avancar = false;
   atualizar();
 });
 
+// modo fila: abre o lead novo de maior prioridade com WhatsApp; mandar ou pular leva ao próximo
+let fila = null, avancar = false;
+async function proximoDaFila() {
+  const leads = await (await fetch("/api/leads?status=novo")).json();
+  const l = leads.filter(x => x.whatsapp && !fila.has(x.place_id)).sort((a, b) => b.prioridade - a.prioridade)[0];
+  if (!l) { fila = null; alert("Fila vazia: nenhum lead novo com WhatsApp."); return; }
+  fila.add(l.place_id);
+  abrirDetalhe(l);
+}
+$("fila").onclick = () => { fila = new Set(); proximoDaFila(); };
+
 // assistente de IA
-let leadIA = null;
+let leadIA = null, iaVersao = "";
+// o que sai do assistente vai para o histórico: a mensagem colada do cliente e o texto enviado (análise não é mensagem)
+function mensagensIA() {
+  const ms = [];
+  if ($("iaCliente").value.trim()) ms.push({autor:"cliente", texto:$("iaCliente").value});
+  if (iaVersao !== "Análise" && $("iaTexto").value.trim()) ms.push({autor:"eu", texto:$("iaTexto").value, versao:iaVersao || "Escrita à mão"});
+  return ms;
+}
 function abrirIA(l) {
-  leadIA = l;
+  leadIA = l; iaVersao = "";
   $("iaTitulo").textContent = l.nome;
   $("iaSub").textContent = `${cap(l.segmento)}, ${l.cidade} - ${l.uf}. ${TIPOS[l.tipo] || ""}`;
   $("iaAnalise").hidden = l.tipo !== "site_ruim";
@@ -629,15 +689,20 @@ function mostrarVersoes(versoes = []) {
   const botoes = versoes.length > 1 ? versoes.map((v, i) => el("button", {textContent: NOMES_VERSOES[i] || `Versão ${i + 1}`})) : [];
   botoes.forEach((b, i) => {
     b.setAttribute("aria-pressed", i === 0);
-    b.onclick = () => { $("iaTexto").value = versoes[i]; atualizarZapIA(); botoes.forEach((x, j) => x.setAttribute("aria-pressed", j === i)); };
+    b.onclick = () => { $("iaTexto").value = versoes[i]; if (iaVersao !== "Resposta") iaVersao = NOMES_VERSOES[i] || ""; atualizarZapIA(); botoes.forEach((x, j) => x.setAttribute("aria-pressed", j === i)); };
   });
   $("iaVersoes").replaceChildren(...botoes);
 }
 function atualizarZapIA() { if (leadIA?.whatsapp) $("iaZap").href = linkZap(leadIA, $("iaTexto").value); }
 $("iaTexto").oninput = atualizarZapIA;
-$("iaZap").onclick = () => { $("ia").close(); contatou(leadIA); };
+$("iaZap").onclick = () => { $("ia").close(); contatou(leadIA, mensagensIA()); };
 $("iaFechar").onclick = () => $("ia").close();
-$("iaCopiar").onclick = async () => { await navigator.clipboard.writeText($("iaTexto").value); $("iaStatus").textContent = "Copiado."; };
+$("iaCopiar").onclick = async () => {
+  await navigator.clipboard.writeText($("iaTexto").value);
+  $("iaStatus").textContent = "Copiado.";
+  const ms = mensagensIA();
+  if (ms.length) { await salvar(leadIA.place_id, {mensagens: ms}); if ($("detalhe").open) carregarConversa(leadIA, $("detConversa")); }
+};
 document.querySelectorAll("#ia [data-acao]").forEach(b => b.onclick = () => pedirIA(b.dataset.acao));
 async function pedirIA(acao) {
   const botoes = document.querySelectorAll("#ia [data-acao]");
@@ -648,6 +713,7 @@ async function pedirIA(acao) {
       body: JSON.stringify({place_id: leadIA.place_id, acao, texto: $("iaCliente").value, vendedor: $("vendedor").value})});
     const d = await r.json();
     if (!r.ok) throw new Error(d.erro);
+    iaVersao = acao === "resposta" ? "Resposta" : acao === "analise" ? "Análise" : NOMES_VERSOES[0];
     $("iaTexto").value = d.texto; $("iaStatus").textContent = ""; mostrarVersoes(d.versoes); atualizarZapIA();
   } catch (e) {
     $("iaStatus").className = "erro"; $("iaStatus").textContent = e.message;

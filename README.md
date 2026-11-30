@@ -8,6 +8,13 @@ Ferramenta para quem faz sites e procura clientes. Ela busca no Google Maps empr
 
 Essas empresas aparecem numa lista organizada por segmento e por prioridade. Na lista dá para chamar a empresa no WhatsApp com a sua mensagem fixa ou uma escrita pela IA, marcar o andamento da negociação (novo, contatado, negociando, vendido) e agendar o próximo contato.
 
+Outras ajudas:
+
+- **Próximo lead:** abre um lead novo por vez, do mais promissor para o menos, para você mandar a mensagem ou pular.
+- **Conversa:** o que você manda pelo LeadFlow e as respostas que cola no assistente ficam guardadas em cada lead. A IA lê essa conversa para sugerir a próxima resposta.
+- **O que está funcionando:** em Configurações, cada tipo de primeira mensagem mostra quantas empresas receberam e quantas responderam.
+- **Exemplo grátis:** nos detalhes do lead, abre um site de demonstração com o nome, a nota, o telefone e o mapa da empresa. Tire um print e mande.
+
 Tudo roda no seu computador. Os dados ficam no arquivo `leads.db`, na pasta do projeto.
 
 ## Como deixar funcionando
@@ -71,7 +78,7 @@ Depois preencha **"Seu perfil para a IA"** na barra lateral: seu nome, cidade, o
 - Cada busca de "segmento + cidade" traz até 60 empresas e gasta de 1 a 3 consultas. Repetir uma busca já feita não gasta nada. Para buscar de novo, marque **Refazer buscas já feitas**.
 - Antes de falar com uma empresa marcada como "site ruim", abra o site: às vezes ele só bloqueia robôs.
 - Mande as mensagens uma por vez. Disparo em massa pode bloquear seu WhatsApp.
-- Faça cópia do `leads.db` de vez em quando. Ele não vai para o GitHub.
+- Toda vez que o app abre, ele guarda uma cópia do `leads.db` do dia na pasta `backups` e mantém as 7 mais recentes. Nem o banco nem as cópias vão para o GitHub. Para ter uma cópia fora do PC, copie essa pasta para outro lugar.
 - Nunca escreva suas chaves dentro dos arquivos do projeto.
 
 Testes: `python -m unittest test_app.py`

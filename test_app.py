@@ -169,6 +169,88 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
         self.assertIn("três versões", montar_prompt(self.lead(), "mensagem")[1]["content"])
         self.assertNotIn("três versões", montar_prompt(self.lead(tipo="site_ruim"), "analise", "olá")[1]["content"])
 
+    def test_historico_versoes_e_backup(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        import app
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
+            con = app.conectar()
+            for pid in "abc":
+                con.execute("INSERT INTO leads (place_id, nome, status) VALUES (?, ?, 'novo')", (pid, pid.upper()))
+            eu = lambda t, v="": {"autor": "eu", "texto": t, "versao": v}
+            app.atualizar_lead(con, "a", {"contatou": True, "mensagens": [eu("Olá A", "Curta e direta")]})
+            app.atualizar_lead(con, "a", {"mensagens": [eu("Olá A", "Curta e direta")]})  # repetido: ignorado
+            app.atualizar_lead(con, "a", {"mensagens": [{"autor": "cliente", "texto": "quanto custa?"}, eu("R$ 600", "Resposta"),
+                                                        {"autor": "robô", "texto": "x"}, "lixo", eu("  ")]})
+            app.atualizar_lead(con, "b", {"mensagens": [eu("Olá B", "Curta e direta")]})
+            app.atualizar_lead(con, "c", {"mensagens": [{"autor": "cliente", "texto": "oi"}]})  # contato antes do histórico
+            self.assertEqual([m["texto"] for m in app.mensagens_do_lead(con, "a")], ["Olá A", "quanto custa?", "R$ 600"])
+            self.assertEqual(app.resultado_versoes(con), {"Curta e direta": {"enviadas": 2, "respostas": 1}})
+            app.atualizar_lead(con, "b", {"status": "negociando"})  # avançou sem colar resposta: conta também
+            self.assertEqual(app.resumo(con)["versoes"]["Curta e direta"]["respostas"], 2)
+            montar = app.montar_prompt(self.lead(), "resposta", "e o prazo?", "", app.mensagens_do_lead(con, "a"))
+            self.assertIn("Cliente: quanto custa?\nProfissional: R$ 600", montar[1]["content"])
+            self.assertNotIn("Conversa até agora", app.montar_prompt(self.lead(), "mensagem", "", "", [eu("x")])[1]["content"])
+            con.close()
+
+            pasta = Path(d) / "backups"
+            pasta.mkdir()
+            for dia in ("2026-01-01", "2026-01-02", "2026-01-03"):
+                (pasta / f"leads.db.{dia}").write_text("velho")
+            app.fazer_backup(manter=2)
+            app.fazer_backup(manter=2)  # mesmo dia: não copia de novo
+            arquivos = sorted(f.name for f in pasta.iterdir())
+            self.assertEqual(len(arquivos), 2)
+            self.assertEqual(arquivos[0], "leads.db.2026-01-03")
+            import sqlite3
+            copia = sqlite3.connect(pasta / arquivos[1])
+            self.assertEqual(copia.execute("SELECT COUNT(*) FROM mensagens").fetchone()[0], 5)
+            copia.close()
+
+    def test_servidor_bloqueia_outros_sites_e_mostra_exemplo(self):
+        import http.client, json, tempfile, threading
+        from http.server import ThreadingHTTPServer
+        from pathlib import Path
+        from unittest import mock
+        import app
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
+            con = app.conectar()
+            con.execute("INSERT INTO leads (place_id, nome, segmento, cidade, uf, telefone, nota, avaliacoes, endereco) "
+                        "VALUES ('p1', 'Studio <b>Ana</b>', 'manicure', 'Bauru', 'SP', '(14) 99999-0000', 4.7, 32, 'Rua A, 1')")
+            con.commit()
+            con.close()
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            porta = srv.server_port
+
+            def pedir(metodo, caminho, corpo=None, **cab):
+                c = http.client.HTTPConnection("127.0.0.1", porta, timeout=5)
+                c.request(metodo, caminho, body=corpo, headers={"Host": f"127.0.0.1:{porta}"} | cab)
+                r = c.getresponse()
+                dados = r.read().decode()
+                c.close()
+                return r.status, dados
+
+            try:
+                corpo = json.dumps({"status": "vendido"})
+                self.assertEqual(pedir("POST", "/api/leads/p1", corpo, Origin="https://site-malicioso.com")[0], 403)
+                self.assertEqual(pedir("POST", "/api/leads/p1", corpo, Origin="null")[0], 403)
+                self.assertEqual(pedir("GET", "/api/leads", Host="malicioso.com")[0], 403)  # DNS rebinding
+                self.assertEqual(pedir("POST", "/api/leads/p1", corpo, Origin=f"http://localhost:{porta}")[0], 200)
+                status, leads = pedir("GET", "/api/leads")
+                self.assertEqual(json.loads(leads)[0]["status"], "vendido")
+                status, pagina = pedir("GET", "/exemplo/p1")
+                self.assertEqual(status, 200)
+                self.assertIn("Studio &lt;b&gt;Ana&lt;/b&gt;", pagina)
+                self.assertNotIn("<b>Ana</b>", pagina)
+                self.assertIn("https://wa.me/5514999990000", pagina)
+                self.assertIn("4,7 no Google", pagina)
+                self.assertEqual(pedir("GET", "/exemplo/nao-existe")[0], 404)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
     def test_separar_versoes(self):
         from app import separar_versoes
         self.assertEqual(separar_versoes("Versão 1 - natural\nOlá A\n---\nOlá B\n\n---\n**Opção 3:**\nOlá C"), ["Olá A", "Olá B", "Olá C"])
