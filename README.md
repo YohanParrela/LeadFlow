@@ -13,7 +13,7 @@ Outras ajudas:
 - **Próximo lead:** abre um lead novo por vez, do mais promissor para o menos, para você mandar a mensagem ou pular.
 - **Conversa:** o que você manda pelo LeadFlow e as respostas que cola no assistente ficam guardadas em cada lead. A IA lê essa conversa para sugerir a próxima resposta.
 - **O que está funcionando:** em Configurações, cada tipo de primeira mensagem mostra quantas empresas receberam e quantas responderam.
-- **Exemplo grátis:** nos detalhes do lead, abre um site de demonstração com o nome, a nota, o telefone e o mapa da empresa. Tire um print e mande.
+- **Exemplo grátis:** nos detalhes do lead, abre um site de demonstração com o nome, a nota, o telefone e o mapa da empresa. Tire um print e mande. Com a IA ligada, "Textos do exemplo com IA" escreve a frase de destaque e os cartões para aquele segmento.
 
 Tudo roda no seu computador. Os dados ficam no arquivo `leads.db`, na pasta do projeto.
 

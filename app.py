@@ -58,6 +58,12 @@ Regras:
 VERSOES = """
 
 Gere três versões diferentes, nesta ordem: natural e consultiva; curta e direta; informal e personalizada. Separe as versões com uma linha contendo apenas ---. Não coloque título, número nem rótulo nas versões."""
+SISTEMA_EXEMPLO = """Você escreve os textos de um site de demonstração para um pequeno negócio local brasileiro. Um profissional vai mostrar esse exemplo ao dono para oferecer um site de verdade. Escreva como se fosse o próprio negócio falando com os clientes dele: português do Brasil, frases curtas, tom acolhedor e próprio do segmento, sem jargão técnico (nunca "landing page", "SEO", "responsivo", "conversão").
+
+Regra principal: não invente nada sobre o negócio. Nada de serviços específicos, preços, horários, anos de experiência, prêmios, nomes de pessoas, depoimentos ou números. Use só o nome, o segmento e a cidade; das anotações do vendedor, aproveite apenas fatos sobre o que o negócio oferece e ignore o resto. Não cite a nota do Google: o site já mostra. Fale do que o cliente ganha com esse tipo de serviço e com o site (chamar no WhatsApp, achar o endereço, conhecer antes de ir), de um jeito que valha para qualquer negócio desse segmento.
+
+Responda só com um JSON válido, sem texto antes ou depois, neste formato:
+{"chamada": "frase para o topo do site, até 90 caracteres", "cartoes": [{"titulo": "até 30 caracteres", "texto": "até 110 caracteres"}, {"titulo": "...", "texto": "..."}, {"titulo": "...", "texto": "..."}]}"""
 
 
 def chave(nome):
@@ -149,6 +155,10 @@ def prioridade(l):
 
 
 def montar_prompt(l, acao, extra="", vendedor="", historico=()):
+    if acao == "exemplo":  # o site fala pelo negócio: perfil do vendedor e problemas do site atual não entram
+        return [{"role": "system", "content": SISTEMA_EXEMPLO}, {"role": "user", "content":
+                f"Empresa: {l['nome']}\nSegmento: {l['segmento']}\nCidade: {l['cidade']} - {l['uf']}"
+                + (f"\nAnotações do vendedor: {l['observacao']}" if l["observacao"] else "")}]
     ficha = (f"Perfil do profissional: {vendedor.strip() or 'não informado'}\n\n"
              f"Empresa: {l['nome']}\nSegmento: {l['segmento']}\nCidade: {l['cidade']} - {l['uf']}\n"
              f"Nota no Google: {str(l['nota']).replace('.', ',') if l['nota'] else 'sem nota'} ({l['avaliacoes'] or 0} avaliações)\n"
@@ -199,6 +209,18 @@ def perguntar_ia(mensagens):
     with urllib.request.urlopen(req, timeout=90) as r:
         texto = json.load(r)["choices"][0]["message"]["content"] or ""
     return re.sub(r"<think>.*?</think>", "", texto, flags=re.S).strip()  # alguns modelos devolvem o raciocínio junto
+
+
+def textos_exemplo(resposta):
+    """Lê o JSON que a IA devolve para o exemplo grátis; corta os tamanhos e recusa formato errado."""
+    m = re.search(r"\{.*\}", resposta, re.S)  # o modelo às vezes embrulha em ```json ou põe texto antes
+    d = json.loads(m.group(0)) if m else {}
+    cartoes = [{"titulo": str(c.get("titulo", "")).strip()[:40], "texto": str(c.get("texto", "")).strip()[:160]}
+               for c in d.get("cartoes", []) if isinstance(c, dict)][:3]
+    chamada = str(d.get("chamada", "")).strip()[:120]
+    if not chamada or len(cartoes) < 3 or not all(c["titulo"] and c["texto"] for c in cartoes):
+        raise ValueError("a IA não devolveu os textos do exemplo no formato esperado. Tente de novo.")
+    return {"chamada": chamada, "cartoes": cartoes}
 
 
 def separar_versoes(texto):
@@ -262,7 +284,7 @@ def conectar():
             id INTEGER PRIMARY KEY, place_id TEXT, quando TEXT, autor TEXT, texto TEXT, versao TEXT DEFAULT '');
     """)
     existentes = [c[1] for c in con.execute("PRAGMA table_info(leads)")]
-    for coluna in ("problemas", "proximo_contato", "ultimo_contato"):  # colunas novas em bancos antigos
+    for coluna in ("problemas", "proximo_contato", "ultimo_contato", "exemplo"):  # colunas novas em bancos antigos
         if coluna not in existentes:
             con.execute(f"ALTER TABLE leads ADD COLUMN {coluna} TEXT DEFAULT ''")
     return con
@@ -447,6 +469,10 @@ def atualizar_lead(con, place_id, d):
 
 
 CORES_EXEMPLO = ("#2557E6", "#0F766E", "#B42318", "#7C3AED", "#C2410C", "#1E293B")
+CARTOES_EXEMPLO = [
+    {"titulo": "Agende pelo WhatsApp", "texto": "Um toque e o cliente já cai na conversa com vocês."},
+    {"titulo": "Fácil de encontrar", "texto": "Endereço, mapa e telefone sempre à mão, no celular ou no computador."},
+    {"titulo": "Mais confiança", "texto": "Uma página com a cara do negócio passa credibilidade para quem ainda não conhece."}]
 
 
 def pagina_exemplo(l):
@@ -463,6 +489,10 @@ def pagina_exemplo(l):
         q = urllib.parse.quote(l["endereco"])
         mapa = f'<iframe title="Mapa" loading="lazy" src="https://maps.google.com/maps?q={q}&output=embed"></iframe>'
     como_chegar = f'<a class="btn claro" href="{e(l["maps_url"])}">Como chegar</a>' if l["maps_url"] else ""
+    ia = json.loads(l["exemplo"]) if l["exemplo"] else {}  # textos da IA, já validados por textos_exemplo()
+    chamada = f'<p class="chamada">{e(ia["chamada"])}</p>' if ia else ""
+    cartoes = "\n".join(f'<div class="card"><b>{e(c["titulo"])}</b>{e(c["texto"])}</div>'
+                        for c in ia.get("cartoes") or CARTOES_EXEMPLO)
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{e(l["nome"])}</title>
 <style>
@@ -473,6 +503,7 @@ header a{{font-size:15px;color:{cor};text-decoration:none;font-weight:600}}
 .hero small{{text-transform:uppercase;letter-spacing:.12em;opacity:.8;font-weight:600}}
 .hero h1{{font-size:clamp(36px,6vw,64px);line-height:1.05;margin:10px 0 12px;max-width:16ch}}
 .hero p{{margin:0 0 6px;opacity:.9}} .nota{{font-weight:600}}
+.hero .chamada{{font-size:clamp(19px,2.4vw,24px);max-width:34ch;margin-bottom:14px;opacity:1}}
 .btns{{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}}
 .btn{{display:inline-block;padding:14px 26px;border-radius:999px;background:#25D366;color:#06301a;font-weight:700;text-decoration:none}}
 .btn.claro{{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.4)}}
@@ -484,12 +515,10 @@ footer{{padding:24px 6vw;background:#f3f4f6;color:#6b7280;font-size:14px}}
 </style></head><body>
 <header>{e(l["nome"])}<a href="#contato">Contato</a></header>
 <section class="hero"><small>{e(l["segmento"])} em {e(l["cidade"])}</small><h1>{e(l["nome"])}</h1>
-<p>{e(l["cidade"])} - {e(l["uf"])}</p>{nota}
+{chamada}<p>{e(l["cidade"])} - {e(l["uf"])}</p>{nota}
 <div class="btns"><a class="btn" href="{e(contato)}">Chamar no WhatsApp</a>{como_chegar}</div></section>
 <section class="cards">
-<div class="card"><b>Agende pelo WhatsApp</b>Um toque e o cliente já cai na conversa com vocês.</div>
-<div class="card"><b>Fácil de encontrar</b>Endereço, mapa e telefone sempre à mão, no celular ou no computador.</div>
-<div class="card"><b>Mais confiança</b>Uma página com a cara do negócio passa credibilidade para quem ainda não conhece.</div>
+{cartoes}
 </section>
 <section class="contato" id="contato"><div><h2>Fale com a gente</h2>
 <p>{e(l["telefone"]) or "Telefone a combinar"}</p><p>{e(l["endereco"])}</p>
@@ -613,7 +642,7 @@ class Handler(BaseHTTPRequestHandler):
             if not chave("RIVER_API_KEY"):
                 return self.responder(400, {"erro": "Configure a variável RIVER_API_KEY (veja o README)."})
             acao = d.get("acao")
-            if acao not in ("mensagem", "analise", "resposta"):
+            if acao not in ("mensagem", "analise", "resposta", "exemplo"):
                 return self.responder(400, {"erro": "Ação inválida."})
             con = conectar()
             lead = con.execute("SELECT * FROM leads WHERE place_id=?", (str(d.get("place_id")),)).fetchone()
@@ -630,6 +659,14 @@ class Handler(BaseHTTPRequestHandler):
                 if acao == "resposta" and not extra:
                     return self.responder(400, {"erro": "Cole a mensagem que o cliente mandou."})
             try:
+                if acao == "exemplo":  # guarda por lead: cada print do exemplo não gasta chamada nova
+                    dados = textos_exemplo(perguntar_ia(montar_prompt(lead, acao)))
+                    con = conectar()
+                    con.execute("UPDATE leads SET exemplo=? WHERE place_id=?",
+                                (json.dumps(dados, ensure_ascii=False), lead["place_id"]))
+                    con.commit()
+                    con.close()
+                    return self.responder(200, {"exemplo": dados})
                 texto = perguntar_ia(montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600], historico))
                 if acao == "analise":
                     return self.responder(200, {"texto": texto})

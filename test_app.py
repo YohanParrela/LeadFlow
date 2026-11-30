@@ -209,7 +209,7 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             copia.close()
 
     def test_servidor_bloqueia_outros_sites_e_mostra_exemplo(self):
-        import http.client, json, tempfile, threading
+        import http.client, json, os, tempfile, threading
         from http.server import ThreadingHTTPServer
         from pathlib import Path
         from unittest import mock
@@ -246,10 +246,35 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
                 self.assertNotIn("<b>Ana</b>", pagina)
                 self.assertIn("https://wa.me/5514999990000", pagina)
                 self.assertIn("4,7 no Google", pagina)
+                self.assertIn("Agende pelo WhatsApp", pagina)  # cartões padrão antes da IA
                 self.assertEqual(pedir("GET", "/exemplo/nao-existe")[0], 404)
+
+                resposta = ('```json\n{"chamada": "Unhas <script>x</script> lindas", "cartoes": ['
+                            '{"titulo": "Marque fácil", "texto": "Chame no WhatsApp."}, {"titulo": "B", "texto": "b"}, '
+                            '{"titulo": "C", "texto": "c"}]}\n```')
+                with mock.patch.object(app, "perguntar_ia", lambda m: resposta), \
+                        mock.patch.dict(os.environ, {"RIVER_API_KEY": "x"}):
+                    status, d = pedir("POST", "/api/ia", json.dumps({"place_id": "p1", "acao": "exemplo"}))
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(d)["exemplo"]["cartoes"][0]["titulo"], "Marque fácil")
+                pagina = pedir("GET", "/exemplo/p1")[1]
+                self.assertIn("Unhas &lt;script&gt;x&lt;/script&gt; lindas", pagina)
+                self.assertIn("<b>Marque fácil</b>Chame no WhatsApp.", pagina)
+                self.assertNotIn("Agende pelo WhatsApp", pagina)
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_textos_exemplo(self):
+        from app import textos_exemplo
+        bom = '{"chamada": "' + "x" * 300 + '", "cartoes": [{"titulo": "a", "texto": "b"}, {"titulo": "c", "texto": "d"}, ' \
+              '{"titulo": "e", "texto": "f"}, {"titulo": "g", "texto": "h"}]}'
+        d = textos_exemplo("Aqui está:\n" + bom)
+        self.assertEqual(len(d["chamada"]), 120)
+        self.assertEqual(len(d["cartoes"]), 3)
+        for ruim in ("sem json", '{"chamada": "oi", "cartoes": []}', '{"chamada": "", "cartoes": "abc"}', "[1, 2]"):
+            with self.assertRaises(ValueError):
+                textos_exemplo(ruim)
 
     def test_separar_versoes(self):
         from app import separar_versoes

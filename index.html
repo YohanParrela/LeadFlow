@@ -154,6 +154,8 @@
   dl.dados dd { margin:0; }
   .links { display:flex; gap:18px; flex-wrap:wrap; margin-top:12px; font-size:14px; }
   .links a { color:var(--azul); font-weight:500; }
+  .links button.link { background:none; border:0; padding:0; font:inherit; color:var(--azul); font-weight:500; text-decoration:underline; cursor:pointer; }
+  .links button.link:disabled { color:var(--suave); cursor:wait; }
   #detObs { height:90px; }
   #msg { height:170px; }
   #iaCliente { height:64px; }
@@ -611,9 +613,10 @@ function abrirDetalhe(l) {
     textContent: l.tipo === "site_ruim" ? "Abrir site atual" : "Abrir rede social"}));
   links.push(el("a", {href:"/exemplo/" + encodeURIComponent(l.place_id), target:"_blank", rel:"noopener",
     title:"Site de demonstração com os dados desta empresa, para tirar print e mandar", textContent:"Exemplo grátis"}));
+  links.push(botaoExemplo(l));
   const conversa = el("ul", {className:"conversa", id:"detConversa"});
   $("detCorpo").replaceChildren(
-    fila && el("p", {className:"fila-aviso", textContent:`Fila: lead ${fila.size}. Mande a mensagem ou pule para o próximo.`}),
+    fila ? el("p", {className:"fila-aviso", textContent:`Fila: lead ${fila.size}. Mande a mensagem ou pule para o próximo.`}) : "",
     el("div", {className:"emp"}, avatar(l), el("div", {},
       el("h2", {id:"detTitulo", textContent:l.nome}),
       el("span", {className:"sub", textContent:`${cap(l.segmento)} · ${l.cidade}, ${l.uf}`}))),
@@ -635,6 +638,25 @@ function abrirDetalhe(l) {
   obsOriginal = obs.value;
   $("detalhe").showModal();
   carregarConversa(l, conversa);
+}
+// a IA escreve a frase do topo e os 3 cartões do exemplo; o texto fica salvo no lead
+function botaoExemplo(l) {
+  const rotulo = () => l.exemplo ? "Gerar textos de novo com IA" : "Textos do exemplo com IA";
+  const b = el("button", {type:"button", className:"link", textContent:rotulo(),
+    title:"A IA escreve a frase de destaque e os cartões do Exemplo grátis, sem inventar fatos do negócio"});
+  b.onclick = async () => {
+    b.disabled = true; b.textContent = "A IA está escrevendo…";
+    try {
+      const r = await fetch("/api/ia", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({place_id: l.place_id, acao: "exemplo"})});
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.erro);
+      l.exemplo = JSON.stringify(d.exemplo);
+      b.textContent = "Pronto. Abra o Exemplo grátis";
+    } catch (e) { b.textContent = rotulo(); alert(e.message); }
+    finally { b.disabled = false; }
+  };
+  return b;
 }
 async function carregarConversa(l, lista) {
   const ms = await (await fetch(`/api/leads/${encodeURIComponent(l.place_id)}/mensagens`)).json();
