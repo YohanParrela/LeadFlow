@@ -119,7 +119,6 @@
   .btn.ia { padding:6px 10px; font-size:14px; border-radius:8px; color:var(--roxo); border-color:#D9CCFF; }
   .btn.icone { padding:8px; border:0; background:none; border-radius:8px; }
   .btn.icone:hover { background:#EEF2FA; }
-  .sem-zap { font-size:13px; color:var(--suave); white-space:nowrap; }
   .vazio { padding:48px; text-align:center; color:var(--suave); }
 
   /* configurações */
@@ -158,6 +157,10 @@
   #detObs { height:90px; }
   #iaCliente { height:64px; }
   #iaTexto { height:170px; }
+  .versoes { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
+  .versoes:empty { display:none; }
+  .versoes button { border:1px solid var(--campo); background:var(--papel); border-radius:20px; padding:5px 14px; font-size:13.5px; cursor:pointer; }
+  .versoes button[aria-pressed=true] { background:var(--azul); border-color:var(--azul); color:#fff; }
   #iaStatus { font-size:13px; color:var(--suave); min-height:1.2em; margin:8px 0 0; }
 
   @media (max-width:1100px) {
@@ -206,8 +209,7 @@
     .emp { min-width:0; gap:12px; }
     .avatar { width:40px; height:40px; font-size:15px; }
     .prio { width:38px; height:38px; }
-    .acoes .zap { flex:1; padding:9px; }
-    .sem-zap { flex:1; }
+    .acoes .btn:first-child { flex:1; padding:9px; }
     dialog.lado { margin:auto 0 0; width:100vw; max-width:100vw; height:auto; max-height:90dvh; border-radius:16px 16px 0 0; }
     .cartao { padding:16px; }
   }
@@ -268,19 +270,11 @@
 
 <section id="telaConfig" hidden>
   <h1>Configurações</h1>
-  <p class="lead-sub">O perfil e as mensagens ficam salvos neste navegador.</p>
+  <p class="lead-sub">O perfil fica salvo neste navegador.</p>
   <div class="cartao">
     <h2>Seu perfil para a IA</h2>
     <label for="vendedor">Seu nome, cidade e o que você oferece. Se quiser, preço e prazo. A IA usa isso para se apresentar e responder sobre valores.</label>
     <textarea id="vendedor" placeholder="Ex.: Sou o Lucas, faço sites para pequenos negócios aqui em Bauru. Site com botão de WhatsApp e agendamento, a partir de R$ 600, pronto em 7 dias."></textarea>
-  </div>
-  <div class="cartao">
-    <h2>Mensagens do WhatsApp sem IA</h2>
-    <span class="sub">Use {nome} e, na de site ruim, {problemas}.</span>
-    <label for="msg">Sem site ou só rede social</label>
-    <textarea id="msg"></textarea>
-    <label for="msgRuim">Site ruim</label>
-    <textarea id="msgRuim"></textarea>
   </div>
   <div class="cartao">
     <h2>Uso das integrações</h2>
@@ -324,12 +318,13 @@
   <label for="iaCliente">O cliente respondeu? Cole aqui a mensagem dele</label>
   <textarea id="iaCliente" placeholder="Ex.: Quanto custa? Já tenho Instagram, preciso de site?"></textarea>
   <div class="botoes" style="margin-top:8px"><button class="btn" data-acao="resposta">Sugerir resposta</button></div>
-  <label for="iaTexto">Texto da IA (pode editar antes de mandar)</label>
+  <div class="versoes" id="iaVersoes" role="group" aria-label="Versões da mensagem"></div>
+  <label for="iaTexto">Mensagem (pode editar antes de mandar)</label>
   <textarea id="iaTexto"></textarea>
   <p id="iaStatus" role="status"></p>
   <div class="botoes">
     <button class="btn" id="iaCopiar">Copiar</button>
-    <a id="iaZap" class="btn zap" target="_blank" rel="noopener" data-ico="zap">Abrir no WhatsApp com este texto</a>
+    <a id="iaZap" class="btn zap" target="_blank" rel="noopener" data-ico="zap">Abrir no WhatsApp</a>
     <button class="btn" id="iaFechar" style="margin-left:auto">Fechar</button>
   </div>
 </div></dialog>
@@ -345,8 +340,6 @@ const SEGMENTOS = ["dentista","advogado","clínica estética","academia","pet sh
 const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
 const STATUS = {"novo":"Novo", "contatado":"Contatado", "negociando":"Negociando", "vendido":"Vendido", "sem interesse":"Sem interesse"};
 const TIPOS = {sem_site:"Sem site", so_rede_social:"Só rede social", site_ruim:"Site ruim"};
-const MSG = "Olá, {nome}! Tudo bem? Vi vocês no Google Maps e notei que ainda não têm um site próprio. Eu crio landing pages profissionais que ajudam a receber mais clientes pelo Google e pelo WhatsApp. Posso te mostrar um exemplo feito para vocês, sem compromisso?";
-const MSG_RUIM = "Olá, {nome}! Tudo bem? Entrei no site de vocês pelo Google Maps e notei alguns pontos que podem estar afastando clientes: {problemas}. Eu faço landing pages modernas, rápidas e que funcionam bem no celular. Posso te mostrar um exemplo de como ficaria o de vocês, sem compromisso?";
 const SUBTITULOS = {leads:"Encontre empresas que precisam de um site melhor e acompanhe suas vendas pelo WhatsApp.",
                     hoje:"Retornos marcados para hoje ou atrasados."};
 const ICO = {
@@ -420,10 +413,8 @@ function marcarKpis() {
 }
 
 // configurações
-for (const [id, padrao] of [["msg", MSG], ["msgRuim", MSG_RUIM], ["vendedor", ""]]) {
-  $(id).value = localStorage.getItem(id) || padrao;
-  $(id).oninput = () => localStorage.setItem(id, $(id).value);
-}
+$("vendedor").value = localStorage.getItem("vendedor") || "";
+$("vendedor").oninput = () => localStorage.setItem("vendedor", $("vendedor").value);
 
 // nova busca
 SEGMENTOS.forEach(s => $("segs").append(el("label", {}, el("input", {type:"checkbox", value:s}), s)));
@@ -517,10 +508,7 @@ function filtros() {
 async function salvar(id, dados) {
   await fetch("/api/leads/" + encodeURIComponent(id), {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(dados)});
 }
-function linkZap(l, texto) {
-  texto ??= $(l.tipo === "site_ruim" ? "msgRuim" : "msg").value.replaceAll("{nome}", l.nome).replaceAll("{problemas}", l.problemas || "");
-  return `https://wa.me/${l.whatsapp}?text=${encodeURIComponent(texto)}`;
-}
+const linkZap = (l, texto) => `https://wa.me/${l.whatsapp}` + (texto.trim() ? "?text=" + encodeURIComponent(texto) : "");
 // abrir o WhatsApp conta como contato: status vira "contatado" e o follow-up é agendado
 async function contatou(l) {
   if ($("detalhe").open) $("detalhe").close();
@@ -528,9 +516,10 @@ async function contatou(l) {
   atualizar();
 }
 function botaoZap(l) {
+  // a mensagem sempre sai do assistente de IA; sem celular, o texto serve para copiar e mandar por outro canal
   return l.whatsapp
-    ? el("a", {className:"btn zap", href:linkZap(l), target:"_blank", rel:"noopener", onclick: () => contatou(l)}, ico("zap"), "WhatsApp")
-    : el("span", {className:"sem-zap", textContent: l.telefone ? "Sem WhatsApp" : "Sem telefone"});
+    ? el("button", {className:"btn zap", onclick: () => abrirIA(l)}, ico("zap"), "WhatsApp")
+    : el("button", {className:"btn ia", title: l.telefone ? "Sem WhatsApp" : "Sem telefone", onclick: () => abrirIA(l)}, ico("ia"), "Mensagem");
 }
 function seletorStatus(l) {
   const st = el("select", {className:"status", ariaLabel:"Status de " + l.nome},
@@ -553,7 +542,6 @@ function linha(l) {
     el("td", {className:"t-st"}, seletorStatus(l)),
     el("td", {className:"t-quando quando" + atraso, textContent:quando(d), title: atraso === " atrasado" ? "Retorno atrasado" : ""}),
     el("td", {className:"t-acoes"}, el("div", {className:"acoes"}, botaoZap(l),
-      el("button", {className:"btn ia", title:"Assistente de IA", onclick: () => abrirIA(l)}, ico("ia"), "IA"),
       el("button", {className:"btn icone", ariaLabel:"Detalhes de " + l.nome, title:"Detalhes", onclick: () => abrirDetalhe(l)}, ico("mais")))));
 }
 async function carregarLeads() {
@@ -598,7 +586,7 @@ function abrirDetalhe(l) {
     el("label", {htmlFor:"detStatus", textContent:"Status"}), st,
     el("label", {htmlFor:"detProx", textContent:"Próximo contato"}), prox,
     el("label", {htmlFor:"detObs", textContent:"Observação"}), obs,
-    el("div", {className:"botoes"}, botaoZap(l), el("button", {className:"btn ia", onclick: () => abrirIA(l)}, ico("ia"), "Assistente IA")));
+    el("div", {className:"botoes"}, botaoZap(l)));
   obsOriginal = obs.value;
   $("detalhe").showModal();
 }
@@ -615,31 +603,42 @@ function abrirIA(l) {
   $("iaTitulo").textContent = l.nome;
   $("iaSub").textContent = `${cap(l.segmento)}, ${l.cidade} - ${l.uf}. ${TIPOS[l.tipo] || ""}`;
   $("iaAnalise").hidden = l.tipo !== "site_ruim";
-  $("iaCliente").value = ""; $("iaTexto").value = ""; $("iaStatus").className = "";
+  $("iaCliente").value = ""; $("iaTexto").value = ""; $("iaStatus").className = ""; $("iaVersoes").replaceChildren();
   $("iaStatus").textContent = $("vendedor").value.trim() ? "" : "Dica: preencha \"Seu perfil para a IA\" em Configurações para a mensagem se apresentar com seu nome.";
   $("iaZap").hidden = !l.whatsapp;
   atualizarZapIA();
   $("ia").showModal();
+  if (l.status === "novo") pedirIA("mensagem");  // lead novo: já traz a primeira abordagem pronta
+}
+const NOMES_VERSOES = ["Natural e consultiva", "Curta e direta", "Informal e personalizada"];
+function mostrarVersoes(versoes = []) {
+  const botoes = versoes.length > 1 ? versoes.map((v, i) => el("button", {textContent: NOMES_VERSOES[i] || `Versão ${i + 1}`})) : [];
+  botoes.forEach((b, i) => {
+    b.setAttribute("aria-pressed", i === 0);
+    b.onclick = () => { $("iaTexto").value = versoes[i]; atualizarZapIA(); botoes.forEach((x, j) => x.setAttribute("aria-pressed", j === i)); };
+  });
+  $("iaVersoes").replaceChildren(...botoes);
 }
 function atualizarZapIA() { if (leadIA?.whatsapp) $("iaZap").href = linkZap(leadIA, $("iaTexto").value); }
 $("iaTexto").oninput = atualizarZapIA;
 $("iaZap").onclick = () => { $("ia").close(); contatou(leadIA); };
 $("iaFechar").onclick = () => $("ia").close();
 $("iaCopiar").onclick = async () => { await navigator.clipboard.writeText($("iaTexto").value); $("iaStatus").textContent = "Copiado."; };
-document.querySelectorAll("#ia [data-acao]").forEach(b => b.onclick = async () => {
+document.querySelectorAll("#ia [data-acao]").forEach(b => b.onclick = () => pedirIA(b.dataset.acao));
+async function pedirIA(acao) {
   const botoes = document.querySelectorAll("#ia [data-acao]");
   botoes.forEach(x => x.disabled = true);
   $("iaStatus").className = ""; $("iaStatus").textContent = "A IA está escrevendo…";
   try {
     const r = await fetch("/api/ia", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({place_id: leadIA.place_id, acao: b.dataset.acao, texto: $("iaCliente").value, vendedor: $("vendedor").value})});
+      body: JSON.stringify({place_id: leadIA.place_id, acao, texto: $("iaCliente").value, vendedor: $("vendedor").value})});
     const d = await r.json();
     if (!r.ok) throw new Error(d.erro);
-    $("iaTexto").value = d.texto; $("iaStatus").textContent = ""; atualizarZapIA();
+    $("iaTexto").value = d.texto; $("iaStatus").textContent = ""; mostrarVersoes(d.versoes); atualizarZapIA();
   } catch (e) {
     $("iaStatus").className = "erro"; $("iaStatus").textContent = e.message;
   } finally { botoes.forEach(x => x.disabled = false); }
-});
+}
 
 let atraso;
 $("fTexto").addEventListener("input", () => { clearTimeout(atraso); atraso = setTimeout(carregarLeads, 300); });

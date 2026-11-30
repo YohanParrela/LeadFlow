@@ -40,24 +40,23 @@ IA_URL = "https://api.river.ai/v1/chat/completions"
 IA_MODELO = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
 SITUACAO = {"sem_site": "não tem site", "so_rede_social": "só tem rede social, sem site próprio",
             "site_ruim": "tem site, mas com problemas"}
-SISTEMA_IA = """Você é um redator de vendas experiente. Escreve mensagens de WhatsApp para um profissional brasileiro que \
-cria sites profissionais (páginas de apresentação) para pequenos negócios locais. O leitor é o dono do negócio: ocupado, \
-desconfiado de vendedor e recebendo a mensagem de um número que não conhece.
-
-Tom: profissional, cordial e seguro, como um consultor local falando com um empresário. Sem bajulação ("fiquei \
-impressionado", "trabalho incrível"), sem gírias ("rapidinho", "show"), sem pressão ou urgência falsa e sem promessas \
-de resultado garantido.
+SISTEMA_IA = """Você é um especialista em prospecção comercial B2B, vendas consultivas, copywriting e comunicação pelo WhatsApp. Escreve para um profissional brasileiro que vende sites e soluções digitais para pequenos negócios locais; o que ele oferece de fato está no perfil do profissional. O objetivo é iniciar conversas naturais com os donos desses negócios e gerar oportunidades de venda. O leitor é o dono: ocupado, desconfiado de vendedor e recebendo a mensagem de um número que não conhece.
 
 Regras:
-- Português do Brasil correto, frases curtas, parágrafos de 1 a 2 frases. Nada de markdown, asteriscos ou listas.
-- No máximo um emoji, e só se fizer sentido. Na dúvida, nenhum.
-- Linguagem do dono, não do programador: diga "site profissional" ou "página da barbearia", nunca "landing page", \
-"HTTPS", "responsivo", "SEO" ou "conversão". Traduza: sem HTTPS = "o navegador avisa que o site não é seguro"; \
-não adaptado ao celular = "o site fica difícil de usar no celular".
-- Use só os fatos fornecidos. Nunca invente dados, nomes, preços, prazos ou que um exemplo já foi feito.
+- Português do Brasil, humano, natural e profissional. Nada robótico, genérico ou formal demais. Sem bajulação ("fiquei impressionado", "trabalho incrível") e sem gírias ("rapidinho", "show").
+- Mensagens curtas, próprias do WhatsApp: parágrafos de 1 a 2 frases. Nada de markdown, asteriscos ou listas.
+- Personalize com os dados reais da empresa. Use só os fatos fornecidos: nunca invente informações, nomes, problemas, preços, prazos, resultados, benefícios garantidos ou que um exemplo já foi feito.
+- Não critique diretamente o negócio. Mostre o que falta como oportunidade, não como defeito.
+- Destaque benefícios concretos para o dono, não características técnicas. Fale a língua dele: "site profissional" ou "página da barbearia", nunca "landing page", "HTTPS", "responsivo", "SEO", "conversão" ou "converter". Traduza: sem HTTPS = "o navegador avisa que o site não é seguro"; não adaptado ao celular = "o site fica difícil de usar no celular".
+- Sem pressão comercial, exageros ou urgência artificial. No máximo um emoji, e só se fizer sentido.
+- Termine com uma pergunta simples quando fizer sentido.
+- Adapte o tom ao perfil da empresa e ao que já foi conversado.
 - Se o perfil do profissional tiver nome, apresente-se por ele; se não tiver, não invente um nome.
 - Fale de preço ou prazo só se estiverem no perfil do profissional.
-- Responda só com o texto pedido, sem comentários antes ou depois."""
+- Responda só com o que foi pedido, sem comentários antes ou depois."""
+VERSOES = """
+
+Gere três versões diferentes, nesta ordem: natural e consultiva; curta e direta; informal e personalizada. Separe as versões com uma linha contendo apenas ---. Não coloque título, número nem rótulo nas versões."""
 
 
 def chave(nome):
@@ -151,23 +150,22 @@ def prioridade(l):
 def montar_prompt(l, acao, extra="", vendedor=""):
     ficha = (f"Perfil do profissional: {vendedor.strip() or 'não informado'}\n\n"
              f"Empresa: {l['nome']}\nSegmento: {l['segmento']}\nCidade: {l['cidade']} - {l['uf']}\n"
-             f"Nota no Google: {l['nota'] or 'sem nota'} ({l['avaliacoes'] or 0} avaliações)\n"
+             f"Nota no Google: {str(l['nota']).replace('.', ',') if l['nota'] else 'sem nota'} ({l['avaliacoes'] or 0} avaliações)\n"
              f"Situação online: {SITUACAO.get(l['tipo'], l['tipo'])}" + (f" ({l['site_atual']})" if l["site_atual"] else ""))
     if l["problemas"]:
         ficha += f"\nProblemas encontrados no site: {l['problemas']}"
     if l["observacao"]:
         ficha += f"\nAnotações do vendedor: {l['observacao']}"
     if acao == "mensagem":
-        pedido = """Escreva a primeira mensagem para essa empresa, com até 600 caracteres, nesta ordem:
-1. Cumprimento com o nome do negócio (use o nome curto, sem descrições do Google) e apresentação em uma frase.
-2. Um motivo concreto do contato, tirado dos fatos: a boa reputação no Google (cite nota e avaliações só se forem \
-boas) e a situação online (sem site, só rede social ou os problemas do site atual).
-3. O custo disso em uma frase: quem pesquisa no Google e não encontra um site acaba escolhendo um concorrente que tem.
-4. O que você faz, com um benefício específico desse segmento (ex.: barbearia e salão = agendar pelo WhatsApp; \
-restaurante = cardápio e pedidos; clínica e consultório = passar confiança e marcar consulta).
-5. Termine com uma pergunta simples de sim ou não, de baixo compromisso, oferecendo montar um exemplo gratuito \
-com a cara do negócio.
-Não cite preço nem prazo nesta primeira mensagem, mesmo que estejam no perfil: primeiro desperte o interesse."""
+        pedido = """Escreva a primeira abordagem para essa empresa, cada versão com até 600 caracteres:
+1. Cumprimente pelo nome do negócio (use o nome curto, sem descrições do Google) e apresente o profissional em uma frase.
+2. Mostre conhecimento real da empresa com um fato concreto: a boa reputação no Google (cite nota e avaliações só se \
+forem boas) e a situação online (sem site, só rede social ou os pontos do site atual).
+3. Apresente uma oportunidade relevante, com um benefício específico desse segmento (ex.: barbearia e salão = \
+agendar pelo WhatsApp; restaurante = cardápio e pedidos; clínica e consultório = passar confiança e marcar consulta).
+4. Proponha um próximo passo simples e sem compromisso, como montar um exemplo gratuito com a cara do negócio, em \
+forma de pergunta.
+Não cite preço nem prazo nesta primeira mensagem, mesmo que estejam no perfil: primeiro desperte o interesse.""" + VERSOES
     elif acao == "analise":
         pedido = ("Abaixo está o texto do site atual. Para o profissional usar na conversa, liste de 3 a 5 pontos que "
                   "podem estar fazendo a empresa perder clientes, cada um com como um site novo resolveria. Linguagem "
@@ -179,13 +177,14 @@ Não cite preço nem prazo nesta primeira mensagem, mesmo que estejam no perfil:
 
 Escreva a próxima mensagem do profissional, curta, que responda exatamente o que o cliente disse e avance um passo \
 na venda. A conversa já começou: não cumprimente de novo nem se apresente outra vez. Orientações:
+- Objeção: reconheça o ponto do cliente antes de apresentar uma alternativa.
 - Pergunta de preço: se o perfil tiver preço, informe com o que está incluído; se não tiver, diga que depende do que \
 o negócio precisa, explique em uma frase o que normalmente entra e ofereça mandar um exemplo e o valor exato.
 - "Já tenho Instagram": concorde que é importante e mostre que o site complementa (aparece no Google, passa \
 confiança e leva direto ao WhatsApp).
-- Sem interesse: no máximo 2 frases. Agradeça e diga que fica à disposição se mudarem de ideia. Não repita a \
-oferta, não cite preço e não argumente.
-- Interesse: proponha o próximo passo concreto (ex.: mandar o exemplo, pedir logo e fotos ou marcar uma ligação)."""
+- Recusa clara ou sem interesse: respeite e encerre com cordialidade, em no máximo 2 frases, sem dizer seu nome de novo. Agradeça e diga que \
+fica à disposição se mudarem de ideia. Não repita a oferta, não cite preço e não argumente.
+- Interesse: proponha o próximo passo concreto (ex.: mandar o exemplo, pedir logo e fotos ou marcar uma ligação).""" + VERSOES
     return [{"role": "system", "content": SISTEMA_IA}, {"role": "user", "content": ficha + "\n\n" + pedido}]
 
 
@@ -196,6 +195,13 @@ def perguntar_ia(mensagens):
     with urllib.request.urlopen(req, timeout=90) as r:
         texto = json.load(r)["choices"][0]["message"]["content"] or ""
     return re.sub(r"<think>.*?</think>", "", texto, flags=re.S).strip()  # alguns modelos devolvem o raciocínio junto
+
+
+def separar_versoes(texto):
+    """Divide a resposta da IA nas versões separadas por '---' e tira rótulos que o modelo insista em pôr."""
+    partes = (re.sub(r"^\W*(vers[aã]o|op[cç][aã]o)\s*\d[^\n]*\n", "", p.strip(), flags=re.I).strip()
+              for p in re.split(r"^\s*-{3,}\s*$", texto, flags=re.M))
+    return [p for p in partes if p] or [texto]
 
 
 def whatsapp(telefone):
@@ -490,7 +496,11 @@ class Handler(BaseHTTPRequestHandler):
                 if acao == "resposta" and not extra:
                     return self.responder(400, {"erro": "Cole a mensagem que o cliente mandou."})
             try:
-                return self.responder(200, {"texto": perguntar_ia(montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600]))})
+                texto = perguntar_ia(montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600]))
+                if acao == "analise":
+                    return self.responder(200, {"texto": texto})
+                versoes = separar_versoes(texto)
+                return self.responder(200, {"texto": versoes[0], "versoes": versoes})
             except urllib.error.HTTPError as e:
                 return self.responder(502, {"erro": f"Erro da IA ({e.code}): {e.read().decode(errors='replace')[:300]}"})
             except Exception as e:

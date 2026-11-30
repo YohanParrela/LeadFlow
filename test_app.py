@@ -166,6 +166,13 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
         self.assertIn("Perfil do profissional: não informado", m[1]["content"])
         self.assertIn("Perfil do profissional: Sou o Lucas", montar_prompt(self.lead(), "mensagem", "", " Sou o Lucas ")[1]["content"])
         self.assertIn("Texto do site:\nolá", montar_prompt(self.lead(tipo="site_ruim"), "analise", "olá")[1]["content"])
+        self.assertIn("três versões", montar_prompt(self.lead(), "mensagem")[1]["content"])
+        self.assertNotIn("três versões", montar_prompt(self.lead(tipo="site_ruim"), "analise", "olá")[1]["content"])
+
+    def test_separar_versoes(self):
+        from app import separar_versoes
+        self.assertEqual(separar_versoes("Versão 1 - natural\nOlá A\n---\nOlá B\n\n---\n**Opção 3:**\nOlá C"), ["Olá A", "Olá B", "Olá C"])
+        self.assertEqual(separar_versoes("só uma"), ["só uma"])
 
     def test_perguntar_ia(self):
         import json, os, threading
