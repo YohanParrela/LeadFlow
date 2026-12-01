@@ -399,6 +399,8 @@ def filtrar_leads(con, q):
     if q.get("texto"):
         sql += " AND (nome LIKE ? OR endereco LIKE ? OR observacao LIKE ?)"
         args += [f"%{q['texto']}%"] * 3
+    if q.get("nota_alta"):
+        sql += " AND nota > 4.5"
     if q.get("hoje"):
         sql += " AND " + PARA_HOJE
         args.append(date.today().isoformat())

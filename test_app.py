@@ -156,6 +156,19 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             self.assertEqual(app.resumo(con)["hoje"], 0)  # vendido sai do follow-up
             con.close()
 
+    def test_filtro_nota_alta(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        import app
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
+            con = app.conectar()
+            for pid, nota in (("a", 4.6), ("b", 4.5), ("c", None)):
+                con.execute("INSERT INTO leads (place_id, nome, nota) VALUES (?,?,?)", (pid, pid, nota))
+            self.assertEqual([l["place_id"] for l in app.filtrar_leads(con, {"nota_alta": "1"})], ["a"])
+            self.assertEqual(len(app.filtrar_leads(con, {})), 3)  # filtro desligado mostra todas
+            con.close()
+
     def test_montar_prompt(self):
         from app import montar_prompt
         m = montar_prompt(self.lead(observacao="dono se chama Zé"), "resposta", "quanto custa?")

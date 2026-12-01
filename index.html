@@ -77,6 +77,11 @@
   .busca svg { position:absolute; left:13px; top:50%; translate:0 -50%; color:var(--suave); }
   .busca input { width:100%; padding-left:42px; }
   #total { font-size:13px; color:var(--suave); margin:0 0 10px; }
+  .nota-alta { display:flex; gap:8px; align-items:center; width:fit-content; font-size:14px; margin:0 0 6px; cursor:pointer; }
+  .nota-g { display:block; font-size:12.5px; color:var(--suave); white-space:nowrap; }
+  /* cinco estrelas pintadas até a porcentagem da nota (--p) */
+  .estrelas { margin-right:6px; font-size:15px; letter-spacing:1px; color:transparent;
+              background:linear-gradient(90deg,#F5A300 var(--p),#D3DAE6 var(--p)); -webkit-background-clip:text; background-clip:text; }
 
   /* tabela */
   .tabela { border:1px solid var(--linha); border-radius:14px; overflow:auto; }
@@ -273,6 +278,7 @@
     <select id="fTipo" aria-label="Tipo"><option value="">Tipo</option><option value="sem_site">Sem site</option><option value="so_rede_social">Só rede social</option><option value="site_ruim">Site ruim</option></select>
     <select id="fStatus" aria-label="Status"></select>
   </div>
+  <label class="nota-alta" id="fNotaRotulo"><input type="checkbox" id="fNota"> Só empresas com nota acima de 4,5</label>
   <p id="total"></p>
 
   <div class="tabela"><table>
@@ -418,9 +424,21 @@ const iniciais = n => (n || "?").split(/\s+/).filter(w => w.length > 2 || /^\p{L
 const nivel = p => p >= 80 ? "alta" : p >= 50 ? "media" : "baixa";
 const selo = t => el("span", {className:"selo " + t, textContent:TIPOS[t] || t});
 
+// cinco estrelas + nota; sem avaliação, só o texto
+function estrelas(l) {
+  if (!l.nota) return el("span", {className:"nota-g", textContent:"Sem avaliações"});
+  const s = el("span", {className:"estrelas", ariaHidden:"true", textContent:"★★★★★"});
+  s.style.setProperty("--p", l.nota * 20 + "%");
+  return el("span", {className:"nota-g"}, s, `${l.nota.toFixed(1).replace(".", ",")} (${l.avaliacoes} avaliações)`);
+}
+
+// o filtro de nota vem ligado e a escolha fica salva neste navegador
+$("fNota").checked = localStorage.getItem("notaAlta") !== "0";
+
 // navegação
 function irPara(v) {
   tela = v;
+  $("fNotaRotulo").hidden = v === "hoje";  // retorno marcado aparece com qualquer nota
   document.querySelectorAll(".nav").forEach(b => b.dataset.view === v ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   $("telaLeads").hidden = v === "config";
   $("telaConfig").hidden = v !== "config";
@@ -540,6 +558,7 @@ async function carregarResumo() {
 function filtros() {
   const q = new URLSearchParams();
   if (tela === "hoje") q.set("hoje", "1");
+  else if ($("fNota").checked) q.set("nota_alta", "1");
   [["status","fStatus"],["segmento","fSeg"],["cidade","fCidade"],["tipo","fTipo"],["texto","fTexto"]]
     .forEach(([k, id]) => { const v = $(id).value.trim(); if (v) q.set(k, v); });
   return q;
@@ -576,6 +595,7 @@ function linha(l) {
     el("td", {className:"t-emp"}, el("div", {className:"emp"}, avatar(l), el("div", {},
       el("button", {className:"nome", textContent:l.nome, title:l.nome, onclick: () => abrirDetalhe(l)}),
       el("span", {className:"sub", textContent:`${l.cidade}, ${l.uf}`}),
+      estrelas(l),
       l.problemas && el("span", {className:"probs", textContent:l.problemas})))),
     el("td", {className:"t-tipo"}, selo(l.tipo)),
     el("td", {className:"t-prio c"}, el("span", {className:"prio " + nivel(l.prioridade), textContent:l.prioridade, title:"Prioridade de 0 a 100"})),
@@ -624,7 +644,7 @@ function abrirDetalhe(l) {
     l.problemas && el("p", {className:"probs", textContent:"Problemas no site: " + l.problemas}),
     el("dl", {className:"dados"},
       el("dt", {textContent:"Telefone"}), el("dd", {textContent:l.telefone || "Não informado"}),
-      el("dt", {textContent:"Nota no Google"}), el("dd", {textContent: l.nota ? `${String(l.nota).replace(".", ",")} (${l.avaliacoes} avaliações)` : "Sem avaliações"}),
+      el("dt", {textContent:"Nota no Google"}), el("dd", {}, estrelas(l)),
       el("dt", {textContent:"Último contato"}), el("dd", {textContent: dataBr(l.ultimo_contato) || "Nenhum"}),
       el("dt", {textContent:"Endereço"}), el("dd", {textContent:l.endereco || "—"})),
     links.length && el("div", {className:"links"}, ...links),
@@ -677,7 +697,7 @@ $("detalhe").addEventListener("close", async () => {
 // modo fila: abre o lead novo de maior prioridade com WhatsApp; mandar ou pular leva ao próximo
 let fila = null, avancar = false;
 async function proximoDaFila() {
-  const leads = await (await fetch("/api/leads?status=novo")).json();
+  const leads = await (await fetch("/api/leads?status=novo" + ($("fNota").checked ? "&nota_alta=1" : ""))).json();
   const l = leads.filter(x => x.whatsapp && !fila.has(x.place_id)).sort((a, b) => b.prioridade - a.prioridade)[0];
   if (!l) { fila = null; alert("Fila vazia: nenhum lead novo com WhatsApp."); return; }
   fila.add(l.place_id);
@@ -745,6 +765,7 @@ async function pedirIA(acao) {
 let atraso;
 $("fTexto").addEventListener("input", () => { clearTimeout(atraso); atraso = setTimeout(carregarLeads, 300); });
 ["fSeg","fCidade","fTipo","fStatus"].forEach(id => $(id).addEventListener("change", () => { marcarKpis(); carregarLeads(); }));
+$("fNota").onchange = () => { localStorage.setItem("notaAlta", $("fNota").checked ? "1" : "0"); carregarLeads(); };
 $("exportar").onclick = () => location.href = "/api/export.csv?" + filtros();
 
 $("subtitulo").textContent = SUBTITULOS.leads;
