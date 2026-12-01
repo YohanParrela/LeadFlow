@@ -66,6 +66,8 @@ Para fechar o app, aperte **Ctrl+C** no terminal.
 
 O botão **WhatsApp** abre a conversa com a sua mensagem fixa, que você edita em Configurações. O botão **IA** abre o assistente, que escreve a primeira mensagem em 3 versões para você escolher, analisa o site ruim e sugere respostas para o cliente. Sem a chave, o resto do app funciona e o botão WhatsApp continua usando a mensagem fixa. Ele usa a API da River, que é compatível com a da OpenAI.
 
+A IA segue um roteiro de vendas (diagnóstico antes do preço, uma pergunta por mensagem, quebra de objeções). Se você já montou um site exemplo para a empresa, marque **Já tenho um site exemplo pronto** no assistente, cole o link público (ou deixe vazio para só oferecer o print) e clique de novo no botão de escrever. A escolha fica salva neste navegador, por empresa.
+
 Para ativar, guarde a chave:
 
 ```powershell

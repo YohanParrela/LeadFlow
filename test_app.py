@@ -182,6 +182,18 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
         self.assertIn("três versões", montar_prompt(self.lead(), "mensagem")[1]["content"])
         self.assertNotIn("três versões", montar_prompt(self.lead(tipo="site_ruim"), "analise", "olá")[1]["content"])
 
+    def test_prompt_com_site_exemplo(self):
+        from app import montar_prompt
+        pedir = lambda acao, **kw: montar_prompt(self.lead(), acao, "quanto custa?", **kw)[1]["content"]
+        self.assertNotIn("JÁ MONTOU", pedir("mensagem"))
+        self.assertIn("Não diga que o rascunho já existe", pedir("mensagem"))
+        com_link = pedir("mensagem", site_exemplo="https://ex.com/x")
+        self.assertIn("Link: https://ex.com/x", com_link)
+        self.assertIn("envie o link", com_link)
+        self.assertIn("pergunte se pode mandar o print", pedir("mensagem", site_exemplo=""))
+        self.assertIn("JÁ MONTOU", pedir("resposta", site_exemplo=""))
+        self.assertNotIn("JÁ MONTOU", pedir("analise", site_exemplo="https://ex.com/x"))
+
     def test_historico_versoes_e_backup(self):
         import tempfile
         from pathlib import Path

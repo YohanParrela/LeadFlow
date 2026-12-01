@@ -48,9 +48,14 @@ Regras:
 - Mensagens curtas, próprias do WhatsApp: parágrafos de 1 a 2 frases. Nada de markdown, asteriscos ou listas.
 - Personalize com os dados reais da empresa. Use só os fatos fornecidos: nunca invente informações, nomes, problemas, preços, prazos, resultados, benefícios garantidos ou que um exemplo já foi feito.
 - Não critique diretamente o negócio. Mostre o que falta como oportunidade, não como defeito.
+- O dono não compra site: compra cliente novo, agenda cheia e menos tempo perdido no WhatsApp. Fale do problema dele, não do serviço ("faço sites" é genérico).
+- Entregue valor antes de pedir algo (um diagnóstico, um print, uma sugestão): ele deve ganhar algo só por responder.
+- Valor antes do preço: primeiro o dono entende o que está perdendo, depois vem o investimento.
+- Uma única pergunta por mensagem, fácil de responder. Nada de textão.
+- A conversa anda sempre para um próximo passo concreto (ver o exemplo, ligação, reunião, proposta). Nunca "qualquer coisa me chama" nem "o que você achou?". Para marcar horário, ofereça duas opções (ex.: amanhã de manhã ou à tarde).
+- Não afirme o que não está nos dados: média da região, concorrentes, posts do Instagram, tempo de carregamento, quantidade de cliques ou clientes perdidos.
 - Destaque benefícios concretos para o dono, não características técnicas. Fale a língua dele: "site profissional" ou "página da barbearia", nunca "landing page", "HTTPS", "responsivo", "SEO", "conversão" ou "converter". Traduza: sem HTTPS = "o navegador avisa que o site não é seguro"; não adaptado ao celular = "o site fica difícil de usar no celular".
 - Sem pressão comercial, exageros ou urgência artificial. No máximo um emoji, e só se fizer sentido.
-- Termine com uma pergunta simples quando fizer sentido.
 - Adapte o tom ao perfil da empresa e ao que já foi conversado.
 - Se o perfil do profissional tiver nome, apresente-se por ele; se não tiver, não invente um nome.
 - Fale de preço ou prazo só se estiverem no perfil do profissional.
@@ -154,7 +159,8 @@ def prioridade(l):
     return round(p)
 
 
-def montar_prompt(l, acao, extra="", vendedor="", historico=()):
+def montar_prompt(l, acao, extra="", vendedor="", historico=(), site_exemplo=None):
+    # site_exemplo: None = ainda não existe; "" = pronto, sem link; texto = pronto, com esse link
     if acao == "exemplo":  # o site fala pelo negócio: perfil do vendedor e problemas do site atual não entram
         return [{"role": "system", "content": SISTEMA_EXEMPLO}, {"role": "user", "content":
                 f"Empresa: {l['nome']}\nSegmento: {l['segmento']}\nCidade: {l['cidade']} - {l['uf']}"
@@ -170,15 +176,27 @@ def montar_prompt(l, acao, extra="", vendedor="", historico=()):
     if historico and acao == "resposta":
         ficha += "\n\nConversa até agora, da mais antiga para a mais recente:\n" + "\n".join(
             f"{'Profissional' if m['autor'] == 'eu' else 'Cliente'}: {m['texto']}" for m in historico)
+    if site_exemplo is not None and acao in ("mensagem", "resposta"):
+        ficha += "\nSite exemplo: o profissional JÁ MONTOU um exemplo de página para essa empresa. " + (
+            f"Link: {site_exemplo} (se enviar o link, copie exatamente como está)." if site_exemplo else
+            "Não há link: ofereça mandar o print.")
     if acao == "mensagem":
-        pedido = """Escreva a primeira abordagem para essa empresa, cada versão com até 600 caracteres:
+        passo = ("Proponha montar um rascunho gratuito da página e mandar o print, em forma de pergunta. Não diga que "
+                 "o rascunho já existe." if site_exemplo is None else
+                 "Conte que já montou um rascunho de página para a empresa, envie o link e faça uma pergunta fácil sobre "
+                 "o que o dono vai ver." if site_exemplo else
+                 "Conte que já montou um rascunho de página para a empresa e pergunte se pode mandar o print.")
+        pedido = f"""Escreva a primeira abordagem para essa empresa, cada versão com até 600 caracteres. O objetivo é só \
+conseguir uma resposta, não vender. A mensagem leva 1 elogio real, 1 problema concreto e 1 oportunidade:
 1. Cumprimente pelo nome do negócio (use o nome curto, sem descrições do Google) e apresente o profissional em uma frase.
-2. Mostre conhecimento real da empresa com um fato concreto: a boa reputação no Google (cite nota e avaliações só se \
-forem boas) e a situação online (sem site, só rede social ou os pontos do site atual).
-3. Apresente uma oportunidade relevante, com um benefício específico desse segmento (ex.: barbearia e salão = \
-agendar pelo WhatsApp; restaurante = cardápio e pedidos; clínica e consultório = passar confiança e marcar consulta).
-4. Proponha um próximo passo simples e sem compromisso, como montar um exemplo gratuito com a cara do negócio, em \
-forma de pergunta.
+2. Elogio real: a boa reputação no Google (cite nota e avaliações só se forem boas).
+3. Problema concreto, conforme a situação online: sem site = quem pesquisa o segmento na cidade não tem uma página da \
+empresa para conhecer; só rede social = o link leva para a rede social, sem página explicando os serviços; site com \
+problemas = cite até 2 dos problemas encontrados e o que o cliente sente no celular.
+4. Oportunidade, com um benefício específico desse segmento (ex.: barbearia e salão = agendar pelo WhatsApp; \
+restaurante = cardápio e pedidos; clínica e consultório = passar confiança e marcar consulta).
+5. {passo}
+Nunca escreva abordagem genérica como "somos uma agência e criamos sites, tem interesse?".
 Não cite preço nem prazo nesta primeira mensagem, mesmo que estejam no perfil: primeiro desperte o interesse.""" + VERSOES
     elif acao == "analise":
         pedido = ("Abaixo está o texto do site atual. Para o profissional usar na conversa, liste de 3 a 5 pontos que "
@@ -191,11 +209,24 @@ Não cite preço nem prazo nesta primeira mensagem, mesmo que estejam no perfil:
 
 Escreva a próxima mensagem do profissional, curta, que responda exatamente o que o cliente disse e avance um passo \
 na venda. A conversa já começou: não cumprimente de novo nem se apresente outra vez. Orientações:
-- Objeção: reconheça o ponto do cliente antes de apresentar uma alternativa.
-- Pergunta de preço: se o perfil tiver preço, informe com o que está incluído; se não tiver, diga que depende do que \
-o negócio precisa, explique em uma frase o que normalmente entra e ofereça mandar um exemplo e o valor exato.
-- "Já tenho Instagram": concorde que é importante e mostre que o site complementa (aparece no Google, passa \
-confiança e leva direto ao WhatsApp).
+- Objeção não é "não": concorde, faça uma pergunta e reposicione. Nunca discuta.
+- Pergunta de preço: se ainda não se falou do que o dono ganha, diga isso em uma frase antes. Se o perfil tiver preço, \
+informe em uma frase com o que está incluído (se houver pacotes, do mais caro ao mais barato, e pergunte qual faz mais \
+sentido); se não tiver, diga que depende do que o negócio precisa e pergunte quanto vale um cliente novo para ele ou o \
+que mais trava hoje.
+- "Tá caro": pergunte "caro comparado com o quê?". Se o cliente já disse quanto vale um cliente dele, mostre com \
+quantos clientes o projeto se paga. Se insistir, ofereça opção menor ou parcelamento só se estiver no perfil: corte \
+escopo, nunca dê desconto no mesmo pacote.
+- "Vou pensar": pergunte o que ficou em dúvida (o valor, o momento ou se vai funcionar). Se já souber, combine dia e hora.
+- "Já tenho Instagram": concorde que é ótimo para quem já segue; o site é para quem ainda não conhece e está \
+pesquisando no Google.
+- "Meu sobrinho ou um amigo faz": elogie e pergunte se essa pessoa vai cuidar do Google, da velocidade no celular e de \
+transformar visita em mensagem no WhatsApp.
+- "Sem tempo": o profissional cuida de tudo e precisa só de 30 minutos para pegar as informações.
+- "Não é o momento": concorde e diga que dá para preparar agora e lançar quando o dono quiser.
+- "Já tentei e não funcionou": pergunte o que foi feito na época. Site bonito sem caminho para o WhatsApp não traz cliente.
+- "Manda a proposta que eu vejo": aceite mandar e proponha revisar juntos em 10 minutos, com duas opções de horário.
+- Aceitou fechar: confirme e diga o próximo passo (contrato, entrada de 50% antes de começar e conversa de briefing).
 - Recusa clara ou sem interesse: respeite e encerre com cordialidade, em no máximo 2 frases, sem dizer seu nome de novo. Agradeça e diga que \
 fica à disposição se mudarem de ideia. Não repita a oferta, não cite preço e não argumente.
 - Interesse: proponha o próximo passo concreto (ex.: mandar o exemplo, pedir logo e fotos ou marcar uma ligação).""" + VERSOES
@@ -669,7 +700,9 @@ class Handler(BaseHTTPRequestHandler):
                     con.commit()
                     con.close()
                     return self.responder(200, {"exemplo": dados})
-                texto = perguntar_ia(montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600], historico))
+                site = d.get("site_exemplo")
+                site = site.strip()[:300] if isinstance(site, str) else None
+                texto = perguntar_ia(montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600], historico, site))
                 if acao == "analise":
                     return self.responder(200, {"texto": texto})
                 versoes = separar_versoes(texto)
