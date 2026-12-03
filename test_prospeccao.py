@@ -1,9 +1,11 @@
 import http.client
+import io
 import json
 import sqlite3
 import tempfile
 import threading
 import unittest
+import urllib.error
 from contextlib import closing
 from datetime import datetime
 from http.server import ThreadingHTTPServer
@@ -67,6 +69,35 @@ class TesteMigracao(BancoTemporario):
             with closing(app.conectar()) as con:
                 self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 1)
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM destinatarios").fetchone()[0], 1)
+
+    def test_backup_antes_da_migracao_inclui_wal_e_nao_sobrescreve(self):
+        self.banco_antigo()
+        destino = self.pasta / "backups" / f"leads.db.antes-v{prospeccao.VERSAO_BANCO}"
+        with closing(sqlite3.connect(app.DB)) as antiga:
+            antiga.execute("PRAGMA journal_mode=WAL")
+            with antiga:
+                antiga.execute("UPDATE leads SET nome='Antes' WHERE place_id='a'")
+            self.assertTrue(app.DB.with_suffix(".db-wal").exists())
+            with mock.patch.object(prospeccao, "migrar", side_effect=ValueError("migração interrompida")):
+                with self.assertRaisesRegex(ValueError, "migração interrompida"):
+                    app.conectar()
+            self.assertTrue(destino.is_file())
+            with antiga:
+                antiga.execute("UPDATE leads SET nome='Depois' WHERE place_id='a'")
+            with closing(app.conectar()) as con:
+                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], prospeccao.VERSAO_BANCO)
+                self.assertEqual(con.execute("SELECT nome FROM leads WHERE place_id='a'").fetchone()[0], "Depois")
+        with closing(sqlite3.connect(destino)) as copia:
+            self.assertEqual(copia.execute("PRAGMA user_version").fetchone()[0], 0)
+            self.assertEqual(copia.execute("SELECT nome FROM leads WHERE place_id='a'").fetchone()[0], "Antes")
+            self.assertIsNone(copia.execute("SELECT name FROM sqlite_master WHERE name='buscas'").fetchone())
+        app.fazer_backup(manter=1)
+        self.assertTrue(destino.is_file())
+
+    def test_banco_novo_e_versao_atual_nao_geram_backup_de_migracao(self):
+        for _ in range(2):
+            with closing(app.conectar()):
+                self.assertFalse((self.pasta / "backups").exists())
 
     def test_migracao_reverte_se_normalizacao_falhar(self):
         self.banco_antigo()
@@ -174,6 +205,32 @@ class TesteHTTP(BancoTemporario):
             status, corpo = self.pedir_json("GET", "/api/config")
         self.assertEqual((status, corpo["codigo"]), (500, "interno"))
         self.assertNotIn("detalhe privado", corpo["erro"])
+
+    def test_ia_erros_da_river(self):
+        corpo_river = io.BytesIO(b"detalhe privado da River")
+        recusou = urllib.error.HTTPError(app.IA_URL, 401, "detalhe privado", None, corpo_river)
+        sem_resposta = {"codigo": "ia_sem_resposta", "erro": "A IA não respondeu. Tente de novo."}
+        casos = (
+            (recusou, {"codigo": "ia_recusou",
+                       "erro": "A IA recusou o pedido (erro 401). Confira a chave RIVER_API_KEY e o saldo."}),
+            (urllib.error.URLError("detalhe privado"), sem_resposta),
+            (TimeoutError("detalhe privado"), sem_resposta),
+        )
+        for falha, esperado in casos:
+            with self.subTest(falha=type(falha).__name__), mock.patch.object(app, "chave", return_value="teste"), \
+                    mock.patch.object(app.urllib.request, "urlopen", side_effect=falha):
+                self.assertEqual(self.pedir_json("POST", "/api/ia", {"place_id": "p1", "acao": "mensagem"}),
+                                 (502, esperado))
+        self.assertTrue(corpo_river.closed)
+
+    def test_ia_formato_invalido_do_exemplo(self):
+        esperado = {"codigo": "ia_formato",
+                    "erro": "a IA não devolveu os textos do exemplo no formato esperado. Tente de novo."}
+        for resposta in ("sem JSON", '{"cartoes": null}', '{"detalhe privado": }'):
+            with self.subTest(resposta=resposta), mock.patch.object(app, "chave", return_value="teste"), \
+                    mock.patch.object(app, "perguntar_ia", return_value=resposta):
+                self.assertEqual(self.pedir_json("POST", "/api/ia", {"place_id": "p1", "acao": "exemplo"}),
+                                 (502, esperado))
 
     def test_enviado_valida_dados_e_celular(self):
         rota = "/api/leads/p1/enviado"

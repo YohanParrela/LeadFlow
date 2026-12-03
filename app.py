@@ -9,6 +9,7 @@ import os
 import re
 import sqlite3
 import ssl
+import tempfile
 import threading
 import urllib.error
 import urllib.parse
@@ -247,13 +248,19 @@ def perguntar_ia(mensagens):
 
 def textos_exemplo(resposta):
     """Lê o JSON que a IA devolve para o exemplo grátis; corta os tamanhos e recusa formato errado."""
+    erro = "a IA não devolveu os textos do exemplo no formato esperado. Tente de novo."
     m = re.search(r"\{.*\}", resposta, re.S)  # o modelo às vezes embrulha em ```json ou põe texto antes
-    d = json.loads(m.group(0)) if m else {}
+    try:
+        d = json.loads(m.group(0)) if m else {}
+    except (ValueError, RecursionError):
+        raise ValueError(erro) from None
+    if not isinstance(d.get("cartoes"), list):
+        raise ValueError(erro)
     cartoes = [{"titulo": str(c.get("titulo", "")).strip()[:40], "texto": str(c.get("texto", "")).strip()[:160]}
                for c in d.get("cartoes", []) if isinstance(c, dict)][:3]
     chamada = str(d.get("chamada", "")).strip()[:120]
     if not chamada or len(cartoes) < 3 or not all(c["titulo"] and c["texto"] for c in cartoes):
-        raise ValueError("a IA não devolveu os textos do exemplo no formato esperado. Tente de novo.")
+        raise ValueError(erro)
     return {"chamada": chamada, "cartoes": cartoes}
 
 
@@ -304,9 +311,13 @@ def extrair_leads(resposta, checar=checar_site):
 
 
 def conectar():
+    banco_existia = DB.exists()
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
     try:
+        con.execute("PRAGMA busy_timeout=5000")
+        if banco_existia and con.execute("PRAGMA user_version").fetchone()[0] < prospeccao.VERSAO_BANCO:
+            backup_antes_de_migrar(con)
         con.executescript("""
         CREATE TABLE IF NOT EXISTS leads (
             place_id TEXT PRIMARY KEY, nome TEXT, segmento TEXT, cidade TEXT, uf TEXT, endereco TEXT,
@@ -318,7 +329,6 @@ def conectar():
         CREATE TABLE IF NOT EXISTS mensagens (
             id INTEGER PRIMARY KEY, place_id TEXT, quando TEXT, autor TEXT, texto TEXT, versao TEXT DEFAULT '');
         """)
-        con.execute("PRAGMA busy_timeout=5000")
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("PRAGMA foreign_keys=ON")
         prospeccao.migrar(con, normalizar=whatsapp)
@@ -326,6 +336,23 @@ def conectar():
         con.close()
         raise
     return con
+
+
+def backup_antes_de_migrar(con):
+    pasta = DB.parent / "backups"
+    destino = pasta / f"leads.db.antes-v{prospeccao.VERSAO_BANCO}"
+    if destino.exists():
+        return
+    pasta.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=pasta) as temporaria:
+        arquivo = Path(temporaria) / destino.name
+        with closing(sqlite3.connect(arquivo)) as copia:
+            con.backup(copia)
+        # Publica a cópia completa sem substituir a de outra conexão.
+        try:
+            os.link(arquivo, destino)
+        except FileExistsError:
+            pass
 
 
 def fazer_backup(manter=7):
@@ -340,7 +367,7 @@ def fazer_backup(manter=7):
         origem.backup(copia)  # API do SQLite: cópia consistente mesmo com o banco aberto
         copia.close()
         origem.close()
-    for velho in sorted(pasta.glob("leads.db.*"))[:-manter]:  # nomes com AAAA-MM-DD ordenam por data
+    for velho in sorted(pasta.glob("leads.db.????-??-??"))[:-manter]:  # nomes com AAAA-MM-DD ordenam por data
         velho.unlink()
 
 
@@ -810,15 +837,26 @@ class Handler(BaseHTTPRequestHandler):
                 extra = str(d.get("texto", ""))[:2000].strip()
                 if acao == "resposta" and not extra:
                     return self.erro(400, "sem_resposta", "Cole a mensagem que o cliente mandou.")
+            site = d.get("site_exemplo")
+            site = site.strip()[:300] if isinstance(site, str) else None
+            prompt = montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600], historico, site)
+            try:
+                texto = perguntar_ia(prompt)
+            except urllib.error.HTTPError as e:
+                e.close()
+                return self.erro(502, "ia_recusou",
+                                 f"A IA recusou o pedido (erro {e.code}). Confira a chave RIVER_API_KEY e o saldo.")
+            except (urllib.error.URLError, TimeoutError):
+                return self.erro(502, "ia_sem_resposta", "A IA não respondeu. Tente de novo.")
             if acao == "exemplo":  # guarda por lead: cada print do exemplo não gasta chamada nova
-                dados = textos_exemplo(perguntar_ia(montar_prompt(lead, acao)))
+                try:
+                    dados = textos_exemplo(texto)
+                except ValueError as e:
+                    return self.erro(502, "ia_formato", str(e))
                 with closing(conectar()) as con, con:
                     con.execute("UPDATE leads SET exemplo=? WHERE place_id=?",
                                 (json.dumps(dados, ensure_ascii=False), lead["place_id"]))
                 return self.responder(200, {"exemplo": dados})
-            site = d.get("site_exemplo")
-            site = site.strip()[:300] if isinstance(site, str) else None
-            texto = perguntar_ia(montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600], historico, site))
             if acao == "analise":
                 return self.responder(200, {"texto": texto})
             versoes = separar_versoes(texto)
