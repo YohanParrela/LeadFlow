@@ -78,6 +78,7 @@
   .busca input { width:100%; padding-left:42px; }
   #total { font-size:13px; color:var(--suave); margin:0 0 10px; }
   .nota-alta { display:flex; gap:8px; align-items:center; width:fit-content; font-size:14px; margin:0 0 6px; cursor:pointer; }
+  .opcoes-lista { display:flex; gap:4px 24px; flex-wrap:wrap; }
   .nota-g { display:block; font-size:12.5px; color:var(--suave); white-space:nowrap; }
   /* cinco estrelas pintadas até a porcentagem da nota (--p) */
   .estrelas { margin-right:6px; font-size:15px; letter-spacing:1px; color:transparent;
@@ -295,7 +296,11 @@
     <select id="fTipo" aria-label="Tipo"><option value="">Tipo</option><option value="sem_site">Sem site</option><option value="so_rede_social">Só rede social</option><option value="site_ruim">Site ruim</option></select>
     <select id="fStatus" aria-label="Status"></select>
   </div>
-  <label class="nota-alta" id="fNotaRotulo"><input type="checkbox" id="fNota"> Só empresas com nota acima de 4,5</label>
+  <div class="opcoes-lista">
+    <label class="nota-alta" id="fNotaRotulo"><input type="checkbox" id="fNota"> Só empresas com nota acima de 4,5</label>
+    <label class="nota-alta" id="fAbordadosRotulo"><input type="checkbox" id="fAbordados"
+      title="Esconde quem já recebeu mensagem: status diferente de Novo, ou celular que já recebeu abordagem por outra empresa da lista"> Esconder já abordados</label>
+  </div>
   <p id="total"></p>
 
   <div class="tabela"><table>
@@ -477,11 +482,12 @@ function estrelas(l) {
 
 // o filtro de nota vem ligado e a escolha fica salva neste navegador
 $("fNota").checked = localStorage.getItem("notaAlta") !== "0";
+$("fAbordados").checked = localStorage.getItem("esconderAbordados") === "1";
 
 // navegação
 function irPara(v) {
   tela = v;
-  $("fNotaRotulo").hidden = v === "hoje";  // retorno marcado aparece com qualquer nota
+  $("fNotaRotulo").hidden = $("fAbordadosRotulo").hidden = v === "hoje";  // retorno marcado aparece com qualquer nota
   document.querySelectorAll(".nav").forEach(b => b.dataset.view === v ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   $("telaLeads").hidden = v in TELAS;
   for (const [nome, id] of Object.entries(TELAS)) $(id).hidden = nome !== v;
@@ -745,12 +751,23 @@ function linha(l) {
     el("td", {className:"t-acoes"}, el("div", {className:"acoes"}, botaoZap(l), botaoIA(l),
       el("button", {className:"btn icone", ariaLabel:"Detalhes de " + l.nome, title:"Detalhes", onclick: () => abrirDetalhe(l)}, ico("mais")))));
 }
+// já abordado = status diferente de Novo, ou o mesmo celular já recebeu mensagem por outra empresa da lista
+const esconderAbordados = () => tela !== "hoje" && $("fAbordados").checked;  // em Para hoje os retornos são sempre de abordados
+const foiAbordado = l => l.status !== "novo" || abordados.has(l.whatsapp);
+let pedidoLista = 0;  // trocar filtro ou tela rápido: só a resposta do último pedido preenche a lista
 async function carregarLeads() {
-  const leads = await (await fetch("/api/leads?" + filtros())).json();
-  $("total").textContent = `${leads.length} lead(s)` + (leads.length >= 2000 ? ", mostrando os 2000 primeiros" : "");
+  const pedido = ++pedidoLista;
+  const [todos] = await Promise.all([fetch("/api/leads?" + filtros()).then(r => r.json()), esconderAbordados() && carregarAbordados()]);
+  if (pedido !== pedidoLista) return;
+  const leads = esconderAbordados() ? todos.filter(l => !foiAbordado(l)) : todos;
+  const escondidos = todos.length - leads.length;
+  $("total").textContent = `${leads.length} lead(s)` + (escondidos ? `, ${escondidos} já abordado(s) escondido(s)` : "")
+    + (todos.length >= 2000 ? ", mostrando os 2000 primeiros" : "");
   if (!leads.length) {
     $("lista").replaceChildren(el("tr", {className:"vazio-tr"}, el("td", {colSpan:6, className:"vazio",
-      textContent: tela === "hoje" ? "Nenhum retorno para hoje." : "Nenhum lead com esses filtros. Clique em Nova busca ou limpe os filtros."})));
+      textContent: tela === "hoje" ? "Nenhum retorno para hoje." :
+        escondidos ? "Todos os leads com esses filtros já foram abordados. Desmarque \"Esconder já abordados\" para vê-los." :
+        "Nenhum lead com esses filtros. Clique em Nova busca ou limpe os filtros."})));
     return;
   }
   const grupos = Object.groupBy(leads, l => l.segmento);
@@ -950,6 +967,7 @@ let atraso;
 $("fTexto").addEventListener("input", () => { clearTimeout(atraso); atraso = setTimeout(carregarLeads, 300); });
 ["fSeg","fCidade","fTipo","fStatus"].forEach(id => $(id).addEventListener("change", () => { marcarKpis(); carregarLeads(); }));
 $("fNota").onchange = () => { localStorage.setItem("notaAlta", $("fNota").checked ? "1" : "0"); carregarLeads(); };
+$("fAbordados").onchange = () => { localStorage.setItem("esconderAbordados", $("fAbordados").checked ? "1" : "0"); carregarLeads(); };
 $("exportar").onclick = () => location.href = "/api/export.csv?" + filtros();
 
 $("subtitulo").textContent = SUBTITULOS.leads;
