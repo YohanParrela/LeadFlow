@@ -564,9 +564,14 @@ class ItemInexistente(LookupError):
 
 def _limite_fila(con, campanha_id, limite_diario):
     data = agora().date()
-    hoje = abordagens_hoje(con, campanha_id, hoje=data)
-    saldo_global = max(0, ler_config(con)["limite_global"] - abordagens_hoje(con, hoje=data))
-    return hoje, min(limite_diario, hoje + saldo_global)
+    confirmados = abordagens_hoje(con, campanha_id, hoje=data)
+    abertos_campanha, abertos_global = con.execute("""
+        SELECT COUNT(CASE WHEN campanha_id=? THEN 1 END), COUNT(*) FROM fila WHERE estado='aberto'
+    """, (campanha_id,)).fetchone()
+    usados = confirmados + abertos_campanha
+    usados_global = abordagens_hoje(con, hoje=data) + abertos_global
+    saldo_global = max(0, ler_config(con)["limite_global"] - usados_global)
+    return confirmados, usados, min(limite_diario, usados + saldo_global)
 
 
 def _motivo_item(con, item):
@@ -590,6 +595,7 @@ def _buscar_item(con, item_id):
 
 
 def proximo_item(con, campanha_id, normalizar: Callable) -> dict:
+    """Retoma um aberto ou devolve fim por limite, fila vazia, pausa ou encerramento."""
     with con:
         con.execute("BEGIN IMMEDIATE")
         campanha = con.execute("""
@@ -598,14 +604,14 @@ def proximo_item(con, campanha_id, normalizar: Callable) -> dict:
         """, (campanha_id,)).fetchone()
         if campanha is None:
             raise CampanhaInexistente
-        hoje, limite = _limite_fila(con, campanha_id, campanha["limite_diario"])
+        confirmados, usados, limite = _limite_fila(con, campanha_id, campanha["limite_diario"])
         item = con.execute("""
             SELECT * FROM fila WHERE campanha_id=? AND estado='aberto' ORDER BY aberto_em, id LIMIT 1
         """, (campanha_id,)).fetchone()
         if item is None:
             if campanha["estado"] != "ativa":
-                return {"fim": True, "motivo": "pausada" if campanha["estado"] == "pausada" else "vazia"}
-            if hoje >= limite:
+                return {"fim": True, "motivo": campanha["estado"]}
+            if usados >= limite:
                 return {"fim": True, "motivo": "limite"}
             pendentes = con.execute("""
                 SELECT f.*, l.destinatario AS destinatario_atual FROM fila f LEFT JOIN leads l ON l.place_id=f.place_id
@@ -633,7 +639,7 @@ def proximo_item(con, campanha_id, normalizar: Callable) -> dict:
         """, (campanha_id,)).fetchone()[0]
         return {
             "item": {"id": item["id"], "estado": item["estado"]}, "lead": lead,
-            "texto": texto, "faltando": faltando, "hoje": hoje, "limite": limite, "restantes": restantes,
+            "texto": texto, "faltando": faltando, "hoje": confirmados, "limite": limite, "restantes": restantes,
         }
 
 
@@ -654,10 +660,12 @@ def _validar_texto_envio(texto):
 
 
 def abrir_item(con, item_id, texto) -> dict:
-    _validar_texto_envio(texto)
     with con:
         con.execute("BEGIN IMMEDIATE")
         item = _buscar_item(con, item_id)
+        if item["estado"] in ("enviado", "pulado"):
+            raise ConflitoProspeccao("item_finalizado", "Esse item já saiu da fila.")
+        _validar_texto_envio(texto)
         motivo = _motivo_item(con, item)
         if item["estado"] == "bloqueado":
             motivo = motivo or item["motivo"] or "item_finalizado"
@@ -665,13 +673,11 @@ def abrir_item(con, item_id, texto) -> dict:
             raise ConflitoProspeccao(motivo, TEXTOS_BLOQUEIO_FILA.get(motivo, "Esse item está bloqueado."))
         if item["estado"] == "aberto":
             return {"chave": item["chave"]}
-        if item["estado"] != "pendente":
-            raise ConflitoProspeccao("item_finalizado", "Esse item já saiu da fila.")
         if item["estado_campanha"] != "ativa":
             estado = item["estado_campanha"]
             raise ConflitoProspeccao(estado, f"Essa campanha está {estado}.")
-        hoje, limite = _limite_fila(con, item["campanha_id"], item["limite_diario"])
-        if hoje >= limite:
+        _, usados, limite = _limite_fila(con, item["campanha_id"], item["limite_diario"])
+        if usados >= limite:
             raise ConflitoProspeccao("limite", "O limite de primeiras abordagens de hoje foi atingido.")
         chave = secrets.token_urlsafe(16)
         con.execute("UPDATE fila SET estado='aberto', chave=?, aberto_em=? WHERE id=?",

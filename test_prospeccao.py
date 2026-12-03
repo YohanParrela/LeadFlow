@@ -316,8 +316,42 @@ class TesteHTTP(BancoTemporario):
         with closing(app.conectar()) as con:
             self.assertEqual(len(app.mensagens_do_lead(con, "p1")), 1)
         self.assertEqual(self.pedir_json("GET", rota), (200, {"fim": True, "motivo": "vazia"}))
+        status, conflito = self.pedir_json("POST", item + "/abrir", {"texto": texto})
+        self.assertEqual((status, conflito["codigo"]), (409, "item_finalizado"))
         self.assertEqual(self.pedir_json("POST", item + "/pular", {"motivo": "numero_errado"})[0], 409)
         self.assertEqual(self.pedir_json("POST", "/api/fila/999999999999999999999/abrir", {"texto": texto})[0], 404)
+
+    def test_abrir_varios_sem_confirmar_respeita_limite(self):
+        with closing(app.conectar()) as con:
+            modelo = prospeccao.criar_modelo(con, "Abordagem", "abordagem", "Oi")
+            prospeccao.salvar_config(con, {"limite_global": 2})
+            with con:
+                con.execute("UPDATE leads SET destinatario='5514999990001' WHERE place_id='p1'")
+                con.executemany("""
+                    INSERT INTO leads (place_id, cidade, telefone, destinatario) VALUES (?, ?, ?, ?)
+                """, [("p2", "Bauru", "5514999990002", "5514999990002"), ("p3", "Jaú", "5514999990003", "5514999990003")])
+            prospeccao.confirmar_envio(con, "p1", "Oi", "envio-anterior")
+            campanhas = [
+                prospeccao.criar_campanha(con, cidade, modelo, None, {"cidade": cidade}, 5, app.filtrar_leads)["id"]
+                for cidade in ("Bauru", "Jaú")
+            ]
+            primeiro, segundo = [
+                f"/api/fila/{r[0]}" for r in con.execute("SELECT id FROM fila ORDER BY campanha_id")
+            ]
+            self.assertEqual(prospeccao.abordagens_hoje(con), 1)
+
+        texto = {"texto": "Oi"}
+        status, aberta = self.pedir_json("POST", primeiro + "/abrir", texto)
+        self.assertEqual(status, 200)
+        status, conflito = self.pedir_json("POST", segundo + "/abrir", texto)
+        self.assertEqual(status, 409)
+        self.assertEqual(conflito["codigo"], "limite")
+        self.assertEqual(self.pedir_json("POST", primeiro + "/abrir", texto), (200, aberta))
+        self.assertEqual(self.pedir_json("GET", f"/api/campanhas/{campanhas[1]}/proximo"),
+                         (200, {"fim": True, "motivo": "limite"}))
+        self.assertEqual(self.pedir_json("POST", primeiro + "/confirmar", aberta | texto)[0], 200)
+        with closing(app.conectar()) as con:
+            self.assertEqual(prospeccao.abordagens_hoje(con), 2)
 
     def test_enviado_valida_dados_e_celular(self):
         rota = "/api/leads/p1/enviado"
@@ -497,13 +531,31 @@ class TesteFila(BancoCampanhas):
         campanha = self.campanha(limite=1)
         itens = {pid: item for item, pid in self.con.execute("SELECT id, place_id FROM fila")}
         aberta = prospeccao.abrir_item(self.con, itens["b"], "Olá B")
-        outra = prospeccao.abrir_item(self.con, itens["a"], "Olá A")
-        prospeccao.confirmar_item(self.con, itens["a"], outra["chave"], "Olá A")
+        with self.assertRaises(prospeccao.ConflitoProspeccao) as erro:
+            prospeccao.abrir_item(self.con, itens["a"], "Olá A")
+        self.assertEqual(erro.exception.codigo, "limite")
         self.con.close()
         with closing(app.conectar()) as con:
             dados = prospeccao.proximo_item(con, campanha, app.whatsapp)
             self.assertEqual(dados["item"], {"id": itens["b"], "estado": "aberto"})
+            self.assertEqual(dados["hoje"], 0)
             self.assertEqual(prospeccao.abrir_item(con, itens["b"], "Olá B"), aberta)
+
+    def test_campanha_encerrada_ainda_permite_resolver_item_aberto(self):
+        for numero, acao in enumerate(("confirmar", "desistir"), 1):
+            with self.subTest(acao=acao):
+                self.lead(acao, numero, cidade=acao)
+                campanha = self.campanha(filtros={"cidade": acao})
+                item_id = self.proximo(campanha)["item"]["id"]
+                aberta = prospeccao.abrir_item(self.con, item_id, "Oi")
+                prospeccao.editar_campanha(self.con, campanha, {"estado": "encerrada"})
+                self.assertEqual(self.proximo(campanha)["item"], {"id": item_id, "estado": "aberto"})
+                if acao == "confirmar":
+                    self.assertTrue(prospeccao.confirmar_item(self.con, item_id, aberta["chave"], "Oi")["ok"])
+                else:
+                    prospeccao.desistir_item(self.con, item_id)
+                self.assertEqual(self.proximo(campanha), {"fim": True, "motivo": "encerrada"})
+        self.assertEqual(prospeccao.abordagens_hoje(self.con), 1)
 
     def test_limite_campanha_e_global(self):
         for numero in range(1, 5):
@@ -531,11 +583,11 @@ class TesteFila(BancoCampanhas):
         with self.con:
             self.con.execute("UPDATE destinatarios SET contato='negada' WHERE telefone=?", (telefone,))
             self.con.execute("UPDATE fila SET estado='bloqueado', motivo='descadastrado' WHERE id=?", (item,))
-        for _ in range(2):
-            self.assertEqual(prospeccao.confirmar_item(self.con, item, chave, "Oi")["aviso"], "descadastrado")
         with self.assertRaises(prospeccao.ConflitoProspeccao) as erro:
             prospeccao.abrir_item(self.con, item, "Oi")
         self.assertEqual(erro.exception.codigo, "descadastrado")
+        for _ in range(2):
+            self.assertEqual(prospeccao.confirmar_item(self.con, item, chave, "Oi")["aviso"], "descadastrado")
         self.assertEqual(len(app.mensagens_do_lead(self.con, "a")), 1)
 
     def test_mesmo_numero_em_duas_campanhas(self):
@@ -593,6 +645,17 @@ class TesteFila(BancoCampanhas):
         self.assertEqual(self.proximo(campanha)["item"]["id"], primeiro)
         self.assertEqual(tuple(self.con.execute("SELECT tipo, detalhe FROM eventos").fetchone()),
                          ("pulado", '{"motivo": "fora_do_perfil"}'))
+
+    def test_abrir_item_pulado_retorna_item_finalizado(self):
+        self.lead("a", 1)
+        campanha = self.campanha()
+        item = self.proximo(campanha)["item"]["id"]
+        prospeccao.pular_item(self.con, item, "fora_do_perfil")
+        with self.con:
+            self.con.execute("UPDATE leads SET status='contatado' WHERE place_id='a'")
+        with self.assertRaises(prospeccao.ConflitoProspeccao) as erro:
+            prospeccao.abrir_item(self.con, item, "Oi")
+        self.assertEqual(erro.exception.codigo, "item_finalizado")
 
 
 class TesteConfirmacao(BancoTemporario):
