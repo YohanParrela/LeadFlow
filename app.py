@@ -17,6 +17,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -461,7 +462,7 @@ def executar_busca(segmentos, uf, lista_cidades, refazer=False):
         progresso["rodando"] = False
 
 
-def filtrar_leads(con, q):
+def filtrar_leads(con, q, *, limite=2000):
     sql, args = "SELECT * FROM leads WHERE 1=1", []
     for campo in ("status", "uf", "cidade", "segmento", "tipo"):
         if q.get(campo):
@@ -477,7 +478,7 @@ def filtrar_leads(con, q):
         args.append(date.today().isoformat())
     leads = [dict(r) | {"whatsapp": whatsapp(r["telefone"]), "prioridade": prioridade(r)} for r in con.execute(sql, args)]
     leads.sort(key=lambda l: (l["segmento"] or "", -l["prioridade"], l["nome"] or ""))
-    return leads[:2000]
+    return leads[:limite]
 
 
 PARA_HOJE = "proximo_contato<>'' AND proximo_contato<=? AND status NOT IN ('vendido','sem interesse')"
@@ -724,6 +725,10 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.erro(400, "modelo_invalido", str(e))
             return self.responder(200, modelos)
+        if url.path == "/api/campanhas":
+            with closing(conectar()) as con:
+                campanhas = prospeccao.listar_campanhas(con)
+            return self.responder(200, campanhas)
         if url.path == "/api/cidades":
             try:
                 return self.responder(200, cidades(q.get("uf", "")))
@@ -770,6 +775,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self):
         url = urllib.parse.urlparse(self.path)
+        campanha = re.fullmatch(r"/api/campanhas(?:/(previa|[0-9]+)(/atualizar-fila)?)?", url.path)
+        if campanha and (campanha[1], campanha[2]) != ("previa", "/atualizar-fila"):
+            return self.post_campanha(campanha[1], campanha[2] is not None)
         m = re.fullmatch(r"/api/modelos(?:/([0-9]+))?", url.path)
         if m:
             d = self.ler_json()
@@ -893,6 +901,34 @@ class Handler(BaseHTTPRequestHandler):
             versoes = separar_versoes(texto)
             return self.responder(200, {"texto": versoes[0], "versoes": versoes})
         self.erro(404, "nao_encontrado", "Página não encontrada.")
+
+    def post_campanha(self, alvo, atualizar):
+        d = self.ler_json()
+        filtrar = partial(filtrar_leads, limite=None)
+        try:
+            with closing(conectar()) as con:
+                if alvo is None:
+                    dados = prospeccao.criar_campanha(con, d.get("nome"), d.get("modelo_id"), d.get("audio_id"),
+                                                     d.get("filtros", {}), d.get("limite_diario"), filtrar)
+                elif alvo == "previa":
+                    dados = prospeccao.previa_campanha(con, d.get("filtros", {}), filtrar)
+                else:
+                    campanha_id = id_sqlite(alvo)
+                    if campanha_id is None:
+                        raise prospeccao.CampanhaInexistente
+                    if atualizar:
+                        dados = {"adicionados": prospeccao.atualizar_fila(con, campanha_id, filtrar)}
+                    elif prospeccao.editar_campanha(con, campanha_id, d):
+                        dados = {"ok": True}
+                    else:
+                        raise prospeccao.CampanhaInexistente
+        except prospeccao.CampanhaInexistente:
+            return self.erro(404, "campanha_inexistente", "Campanha não encontrada.")
+        except prospeccao.ConflitoProspeccao as e:
+            return self.erro(409, e.codigo, str(e))
+        except ValueError as e:
+            return self.erro(400, "campanha_invalida", str(e))
+        return self.responder(200, dados)
 
     def log_message(self, *a):
         pass

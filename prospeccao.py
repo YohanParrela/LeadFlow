@@ -13,6 +13,9 @@ DIAS_FOLLOWUP = 3
 VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
 CAMPO_MODELO = re.compile(r"\{([^{}]*)\}")
+FILTROS_CAMPANHA = ("segmento", "cidade", "uf", "tipo", "nota_alta")
+ESTADOS_CAMPANHA = ("ativa", "pausada", "encerrada")
+MOTIVOS_PREVIA = ("descadastrado", "ja_abordado", "sem_celular", "repetido", "em_outra_campanha", "status")
 CONFIG_PADRAO = {
     "limite_global": 30,
     "horario_inicio": "08:00",
@@ -343,3 +346,184 @@ def editar_modelo(con: sqlite3.Connection, id: int, dados: dict) -> bool:
         con.execute("UPDATE modelos SET nome=?, etapa=?, texto=?, arquivado=?, atualizado_em=? WHERE id=?",
                     (nome, etapa, texto, arquivado, agora().isoformat(" ", "seconds"), id))
         return True
+
+
+class CampanhaInexistente(LookupError):
+    """A campanha solicitada não existe."""
+
+
+class ConflitoProspeccao(ValueError):
+    def __init__(self, codigo: str, texto: str):
+        super().__init__(texto)
+        self.codigo = codigo
+
+
+def _filtros_campanha(filtros: dict) -> dict:
+    if not isinstance(filtros, dict):
+        raise ValueError("Informe os filtros da campanha.")
+    validos = {}
+    for campo in FILTROS_CAMPANHA:
+        valor = filtros.get(campo)
+        if valor is None:
+            continue
+        if campo == "nota_alta":
+            if type(valor) not in (bool, int, str) or valor not in (0, 1, "0", "1", ""):
+                raise ValueError("Informe se a campanha exige nota acima de 4,5.")
+            validos[campo] = valor in (1, "1")
+        elif isinstance(valor, str):
+            validos[campo] = valor.strip()
+        else:
+            raise ValueError("Informe os filtros de texto da campanha.")
+    return validos
+
+
+def _candidatos_campanha(con, filtros, filtrar, campanha_id=None):
+    ocupados = {r[0] for r in con.execute("""
+        SELECT f.destinatario FROM fila f JOIN campanhas c ON c.id=f.campanha_id
+        WHERE c.id IS NOT ? AND c.estado IN ('ativa', 'pausada') AND f.estado IN ('pendente', 'aberto')
+    """, (campanha_id,))}
+    anteriores = {r[0] for r in con.execute("SELECT destinatario FROM fila WHERE campanha_id=?", (campanha_id,))}
+    candidatos = []
+    vistos = set()
+    excluidos = dict.fromkeys(MOTIVOS_PREVIA, 0)
+    for lead in sorted(filtrar(con, filtros), key=lambda lead: -lead["prioridade"]):
+        telefone = lead["destinatario"]
+        if telefone in anteriores:
+            continue
+        motivo = motivo_bloqueio(con, lead["place_id"])
+        if motivo is None:
+            if telefone in vistos:
+                motivo = "repetido"
+            elif telefone in ocupados:
+                motivo = "em_outra_campanha"
+            vistos.add(telefone)
+        if motivo:
+            excluidos[motivo] += 1
+        else:
+            candidatos.append(lead)
+    return candidatos, excluidos
+
+
+def previa_campanha(con, filtros: dict, filtrar: Callable) -> dict:
+    filtros = _filtros_campanha(filtros)
+    with con:
+        con.execute("BEGIN")
+        candidatos, excluidos = _candidatos_campanha(con, filtros, filtrar)
+    return {"entram": len(candidatos), "ficam_fora": excluidos,
+            "exemplo_lead": candidatos[0] if candidatos else None}
+
+
+def _validar_campos_campanha(con, dados):
+    if "nome" in dados:
+        nome = dados["nome"]
+        if not isinstance(nome, str) or not nome.strip():
+            raise ValueError("Informe o nome da campanha.")
+        dados["nome"] = nome.strip()
+    if "estado" in dados and dados["estado"] not in ESTADOS_CAMPANHA:
+        raise ValueError("Escolha um estado válido para a campanha.")
+    if "limite_diario" in dados:
+        limite = dados["limite_diario"]
+        if type(limite) is not int or not 1 <= limite <= 500:
+            raise ValueError("O limite diário deve ser um número inteiro entre 1 e 500.")
+    if "modelo_id" in dados:
+        modelo = dados["modelo_id"]
+        if type(modelo) is not int or not 1 <= modelo < 2**63 or not con.execute(
+            "SELECT 1 FROM modelos WHERE id=? AND etapa='abordagem' AND arquivado=0", (modelo,)
+        ).fetchone():
+            raise ValueError("Escolha uma mensagem de abordagem ativa.")
+    audio = dados.get("audio_id")
+    if audio is not None and (type(audio) is not int or not 1 <= audio < 2**63 or not con.execute(
+        "SELECT 1 FROM audios WHERE id=? AND arquivado=0", (audio,)
+    ).fetchone()):
+        raise ValueError("Escolha um áudio ativo ou deixe o áudio em branco.")
+
+
+def _inserir_fila(con, campanha_id, candidatos):
+    con.executemany("INSERT INTO fila (campanha_id, place_id, destinatario, ordem) VALUES (?, ?, ?, ?)",
+                    ((campanha_id, l["place_id"], l["destinatario"], l["prioridade"]) for l in candidatos))
+
+
+def criar_campanha(con, nome, modelo_id, audio_id, filtros, limite_diario, filtrar: Callable) -> dict:
+    filtros = _filtros_campanha(filtros)
+    dados = {"nome": nome, "modelo_id": modelo_id, "audio_id": audio_id, "limite_diario": limite_diario}
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        _validar_campos_campanha(con, dados)
+        candidatos, _ = _candidatos_campanha(con, filtros, filtrar)
+        agora_str = agora().isoformat(" ", "seconds")
+        campanha_id = con.execute("""
+            INSERT INTO campanhas (nome, modelo_id, audio_id, filtros, limite_diario, criada_em, atualizada_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (dados["nome"], modelo_id, audio_id, json.dumps(filtros, ensure_ascii=False), limite_diario,
+              agora_str, agora_str)).lastrowid
+        _inserir_fila(con, campanha_id, candidatos)
+    return {"id": campanha_id, "entram": len(candidatos)}
+
+
+def editar_campanha(con, id: int, dados: dict) -> bool:
+    alteracoes = {campo: dados[campo] for campo in ("nome", "modelo_id", "audio_id", "limite_diario", "estado")
+                  if campo in dados}
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        atual = con.execute("SELECT nome, modelo_id, audio_id, limite_diario, estado FROM campanhas WHERE id=?",
+                            (id,)).fetchone()
+        if atual is None:
+            return False
+        _validar_campos_campanha(con, alteracoes)
+        novos = dict(atual) | alteracoes
+        quando = agora().isoformat(" ", "seconds")
+        con.execute("""
+            UPDATE campanhas SET nome=:nome, modelo_id=:modelo_id, audio_id=:audio_id, limite_diario=:limite_diario,
+                                 estado=:estado, atualizada_em=:quando WHERE id=:id
+        """, novos | {"quando": quando, "id": id})
+        if novos["estado"] == "encerrada":
+            con.execute("""
+                UPDATE fila SET estado='bloqueado', motivo='encerrada', finalizado_em=?
+                WHERE campanha_id=? AND estado='pendente'
+            """, (quando, id))
+        return True
+
+
+def atualizar_fila(con, id: int, filtrar: Callable) -> int:
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        campanha = con.execute("SELECT estado, filtros FROM campanhas WHERE id=?", (id,)).fetchone()
+        if campanha is None:
+            raise CampanhaInexistente
+        if campanha["estado"] == "encerrada":
+            raise ConflitoProspeccao("encerrada", "Essa campanha foi encerrada.")
+        candidatos, _ = _candidatos_campanha(con, json.loads(campanha["filtros"]), filtrar, id)
+        _inserir_fila(con, id, candidatos)
+        return len(candidatos)
+
+
+def listar_campanhas(con) -> list[dict]:
+    hoje = agora().date()
+    campanhas = con.execute("""
+        WITH funis AS (
+            SELECT campanha_id,
+                   COUNT(DISTINCT CASE WHEN tipo='abordado' THEN destinatario END) AS abordados,
+                   COUNT(DISTINCT CASE WHEN tipo='respondeu' THEN destinatario END) AS responderam,
+                   COUNT(DISTINCT CASE WHEN tipo='audio_aceito' THEN destinatario END) AS audio_aceito,
+                   COUNT(DISTINCT CASE WHEN tipo='interessado' THEN destinatario END) AS interessados,
+                   COUNT(DISTINCT CASE WHEN tipo='vendido' THEN destinatario END) AS vendas,
+                   COUNT(CASE WHEN tipo='abordado' AND quando>=? AND quando<? THEN 1 END) AS hoje
+            FROM eventos WHERE campanha_id IS NOT NULL GROUP BY campanha_id
+        )
+        SELECT c.id, c.nome, c.estado, m.nome AS modelo, a.nome AS audio, c.filtros, c.limite_diario,
+               COALESCE(f.hoje, 0) AS hoje, COALESCE(f.abordados, 0) AS abordados,
+               COALESCE(f.responderam, 0) AS responderam, COALESCE(f.audio_aceito, 0) AS audio_aceito,
+               COALESCE(f.interessados, 0) AS interessados, COALESCE(f.vendas, 0) AS vendas,
+               (SELECT COUNT(*) FROM fila WHERE campanha_id=c.id AND estado IN ('pendente', 'aberto')) AS pendentes
+        FROM campanhas c JOIN modelos m ON m.id=c.modelo_id LEFT JOIN audios a ON a.id=c.audio_id
+                         LEFT JOIN funis f ON f.campanha_id=c.id
+        ORDER BY c.id DESC
+    """, (hoje.isoformat(), (hoje + timedelta(days=1)).isoformat()))
+    lista = []
+    for campanha in campanhas:
+        dados = dict(campanha)
+        dados["funil"] = {campo: dados.pop(campo) for campo in
+                         ("abordados", "responderam", "audio_aceito", "interessados", "vendas")}
+        dados["filtros"] = json.loads(dados["filtros"])
+        lista.append(dados)
+    return lista

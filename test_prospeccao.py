@@ -254,6 +254,32 @@ class TesteHTTP(BancoTemporario):
         self.assertEqual(self.pedir_json("POST", f"{rota}/{modelo_id}", {"arquivado": False})[0], 409)
         self.assertEqual(self.pedir_json("POST", f"{rota}/9999", {"nome": "Outro"})[0], 404)
 
+    def test_campanhas_validam_modelo_audio_e_limite(self):
+        rota = "/api/campanhas"
+        with closing(app.conectar()) as con:
+            retorno = prospeccao.criar_modelo(con, "Retorno", "retorno", "Olá")
+            modelo = prospeccao.criar_modelo(con, "Primeira", "abordagem", "Olá")
+            with con:
+                audio = con.execute("""
+                    INSERT INTO audios (nome, arquivo, formato, bytes, sha256, criado_em)
+                    VALUES ('Apresentação', 'a.ogg', 'ogg', 1, 'teste', '2026-12-01')
+                """).lastrowid
+        dados = {"nome": "Campanha", "modelo_id": modelo, "filtros": {"uf": "SP"}, "limite_diario": 5}
+        for invalido in ({"modelo_id": retorno}, {"audio_id": 999}, {"limite_diario": True},
+                         {"limite_diario": 501}, {"filtros": []}):
+            with self.subTest(invalido=invalido):
+                self.assertEqual(self.pedir_json("POST", rota, dados | invalido)[0], 400)
+        self.assertEqual(self.pedir_json("POST", rota + "/previa", {"filtros": {"uf": "SP"}})[1]["entram"], 0)
+        status, resposta = self.pedir_json("POST", rota, dados | {"audio_id": audio})
+        self.assertEqual((status, resposta["entram"]), (200, 0))
+        campanha, = self.pedir_json("GET", rota)[1]
+        self.assertEqual((campanha["modelo"], campanha["audio"], campanha["hoje"], campanha["pendentes"]),
+                         ("Primeira", "Apresentação", 0, 0))
+        self.assertEqual(self.pedir_json("POST", f'{rota}/{resposta["id"]}', {"estado": "pausada"}),
+                         (200, {"ok": True}))
+        self.assertEqual(self.pedir_json("POST", f'{rota}/{resposta["id"]}/atualizar-fila'), (200, {"adicionados": 0}))
+        self.assertEqual(self.pedir_json("POST", f"{rota}/99999", {"estado": "pausada"})[0], 404)
+
     def test_enviado_valida_dados_e_celular(self):
         rota = "/api/leads/p1/enviado"
         for chave in (None, 12345678, "curta", "a" * 65, "a b c d e", "ábcdefgh"):
@@ -316,6 +342,78 @@ class TesteModelos(BancoTemporario):
                                  ("2026-12-01", "5514999990002")])
             dados, = prospeccao.listar_modelos(con)
             self.assertEqual((dados["usos"], dados["respostas"]), (3, 1))
+
+
+class BancoCampanhas(BancoTemporario):
+    def setUp(self):
+        super().setUp()
+        self.con = app.conectar()
+        self.addCleanup(self.con.close)
+        self.modelo = prospeccao.criar_modelo(self.con, "Primeira", "abordagem", "Olá, {empresa}! Nota {nota}.")
+
+    def lead(self, pid, numero, nota=4.8, avaliacoes=10, cidade="Bauru", status="novo"):
+        telefone = f"551499999{numero:04d}" if numero is not None else ""
+        with self.con:
+            self.con.execute("""
+                INSERT INTO leads (place_id, nome, telefone, destinatario, segmento, cidade, uf, status,
+                                   tipo, nota, avaliacoes)
+                VALUES (?, ?, ?, ?, 'barbearia', ?, 'SP', ?, 'sem_site', ?, ?)
+            """, (pid, pid.upper(), telefone, telefone, cidade, status, nota, avaliacoes))
+            if telefone:
+                self.con.execute("INSERT OR IGNORE INTO destinatarios (telefone) VALUES (?)", (telefone,))
+        return telefone
+
+    def campanha(self, nome="Campanha", filtros=None, limite=30):
+        return prospeccao.criar_campanha(self.con, nome, self.modelo, None, filtros or {},
+                                         limite, app.filtrar_leads)["id"]
+
+
+class TesteCampanhas(BancoCampanhas):
+    def test_previa_conta_cada_motivo(self):
+        self.lead("outra", 1, cidade="Outra cidade")
+        campanha = self.campanha("Outra", {"cidade": "Outra cidade"})
+        prospeccao.editar_campanha(self.con, campanha, {"estado": "pausada"})
+        self.lead("na_outra", 1)
+        negado = self.lead("negado", 2)
+        abordado = self.lead("abordado", 3)
+        self.lead("sem_celular", None)
+        self.lead("repetido_a", 4)
+        self.lead("repetido_b", 4)
+        self.lead("status", 5, status="interessado")
+        with self.con:
+            self.con.execute("UPDATE destinatarios SET contato='negada' WHERE telefone=?", (negado,))
+            self.con.execute("UPDATE destinatarios SET primeira_abordagem_em='2026-12-01' WHERE telefone=?",
+                             (abordado,))
+        previa = prospeccao.previa_campanha(self.con, {"cidade": "Bauru"}, app.filtrar_leads)
+        self.assertEqual(previa["entram"], 1)
+        self.assertEqual(previa["exemplo_lead"]["place_id"], "repetido_a")
+        self.assertEqual(previa["ficam_fora"], {
+            "descadastrado": 1, "ja_abordado": 1, "sem_celular": 1, "repetido": 1, "em_outra_campanha": 1, "status": 1,
+        })
+
+    def test_criar_campanha_monta_fila_ordenada_e_atualiza_sem_repetir(self):
+        self.lead("baixo", 1, avaliacoes=1)
+        self.lead("alto", 2, avaliacoes=300)
+        self.lead("repetido", 2, avaliacoes=3)
+        campanha = self.campanha(filtros={"nota_alta": True})
+        self.lead("novo", 3, avaliacoes=100)
+        self.lead("fora", 4, nota=4.5)
+        self.assertEqual(prospeccao.atualizar_fila(self.con, campanha, app.filtrar_leads), 1)
+        self.assertEqual(prospeccao.atualizar_fila(self.con, campanha, app.filtrar_leads), 0)
+        fila = self.con.execute("SELECT place_id, ordem FROM fila ORDER BY ordem DESC").fetchall()
+        self.assertEqual([item["place_id"] for item in fila], ["alto", "novo", "baixo"])
+        self.assertEqual(fila[0]["ordem"], app.prioridade(app.filtrar_leads(self.con, {"texto": "alto"})[0]))
+
+    def test_encerrar_bloqueia_pendentes_e_libera_destinatario_para_outra_campanha(self):
+        self.lead("aberto", 1)
+        self.lead("pendente", 2)
+        campanha = self.campanha()
+        with self.con:
+            self.con.execute("UPDATE fila SET estado='aberto' WHERE place_id='aberto'")
+        self.assertTrue(prospeccao.editar_campanha(self.con, campanha, {"estado": "encerrada"}))
+        fila = self.con.execute("SELECT estado, motivo FROM fila ORDER BY place_id").fetchall()
+        self.assertEqual([tuple(item) for item in fila], [("aberto", ""), ("bloqueado", "encerrada")])
+        self.assertEqual(prospeccao.previa_campanha(self.con, {}, app.filtrar_leads)["entram"], 2)
 
 
 class TesteConfirmacao(BancoTemporario):
