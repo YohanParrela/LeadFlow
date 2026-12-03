@@ -622,6 +622,14 @@ ESTATICOS = {"prospeccao.js": "text/javascript; charset=utf-8", "prospeccao.css"
 LIMITE_JSON = 1_048_576
 
 
+def id_sqlite(digitos):
+    digitos = digitos.lstrip("0") or "0"
+    if len(digitos) > 19:
+        return None
+    valor = int(digitos)
+    return valor if valor <= 2**63 - 1 else None
+
+
 class ErroHTTP(Exception):
     def __init__(self, http: int, codigo: str, texto: str):
         super().__init__(texto)
@@ -709,6 +717,13 @@ class Handler(BaseHTTPRequestHandler):
             with closing(conectar()) as con:
                 dados = prospeccao.ler_config(con)
             return self.responder(200, dados)
+        if url.path == "/api/modelos":
+            try:
+                with closing(conectar()) as con:
+                    modelos = prospeccao.listar_modelos(con, q.get("etapa"), q.get("arquivados") == "1")
+            except ValueError as e:
+                return self.erro(400, "modelo_invalido", str(e))
+            return self.responder(200, modelos)
         if url.path == "/api/cidades":
             try:
                 return self.responder(200, cidades(q.get("uf", "")))
@@ -755,6 +770,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self):
         url = urllib.parse.urlparse(self.path)
+        m = re.fullmatch(r"/api/modelos(?:/([0-9]+))?", url.path)
+        if m:
+            d = self.ler_json()
+            modelo_id = id_sqlite(m[1]) if m[1] is not None else None
+            try:
+                with closing(conectar()) as con:
+                    if m[1] is None:
+                        novo = prospeccao.criar_modelo(con, d.get("nome"), d.get("etapa"), d.get("texto"))
+                        return self.responder(200, {"id": novo})
+                    if modelo_id is None or not prospeccao.editar_modelo(con, modelo_id, d):
+                        return self.erro(404, "modelo_inexistente", "Mensagem não encontrada.")
+            except prospeccao.NomeModeloEmUso as e:
+                return self.erro(409, "modelo_duplicado", str(e))
+            except ValueError as e:
+                return self.erro(400, "modelo_invalido", str(e))
+            return self.responder(200, {"ok": True})
         if url.path == "/api/config":
             d = self.ler_json()
             try:

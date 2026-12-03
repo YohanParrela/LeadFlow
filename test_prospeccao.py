@@ -232,6 +232,28 @@ class TesteHTTP(BancoTemporario):
                 self.assertEqual(self.pedir_json("POST", "/api/ia", {"place_id": "p1", "acao": "exemplo"}),
                                  (502, esperado))
 
+    def test_rotas_modelos(self):
+        rota = "/api/modelos"
+        dados = {"nome": " Mensagem fixa ", "etapa": "abordagem", "texto": "Olá, {empresa}!"}
+        self.assertEqual(self.pedir_json("POST", rota, dados | {"texto": "{xyz}"})[1]["codigo"], "modelo_invalido")
+        status, corpo = self.pedir_json("POST", rota, dados)
+        self.assertEqual(status, 200)
+        modelo_id = corpo["id"]
+        self.assertEqual(self.pedir_json("POST", rota, dados | {"nome": "Mensagem fixa"})[0], 409)
+        self.assertEqual(self.pedir_json("GET", rota + "?etapa=abordagem"), (200, [{
+            "id": modelo_id, "nome": "Mensagem fixa", "etapa": "abordagem", "texto": "Olá, {empresa}!",
+            "arquivado": 0, "usos": 0, "respostas": 0,
+        }]))
+        self.assertEqual(self.pedir_json("POST", f"{rota}/{modelo_id}", {"etapa": "retorno", "texto": "Tudo bem?"}),
+                         (200, {"ok": True}))
+        self.assertEqual(self.pedir_json("GET", rota + "?etapa=abordagem"), (200, []))
+        self.assertEqual(self.pedir_json("POST", f"{rota}/{modelo_id}", {"arquivado": True}), (200, {"ok": True}))
+        self.assertEqual(self.pedir_json("GET", rota), (200, []))
+        self.assertEqual(self.pedir_json("GET", rota + "?arquivados=1")[1][0]["texto"], "Tudo bem?")
+        self.assertEqual(self.pedir_json("POST", rota, dados)[0], 200)
+        self.assertEqual(self.pedir_json("POST", f"{rota}/{modelo_id}", {"arquivado": False})[0], 409)
+        self.assertEqual(self.pedir_json("POST", f"{rota}/9999", {"nome": "Outro"})[0], 404)
+
     def test_enviado_valida_dados_e_celular(self):
         rota = "/api/leads/p1/enviado"
         for chave in (None, 12345678, "curta", "a" * 65, "a b c d e", "ábcdefgh"):
@@ -259,6 +281,41 @@ class TesteHTTP(BancoTemporario):
             mensagens = app.mensagens_do_lead(con, "p1")
         self.assertEqual(len(mensagens), 1)
         self.assertEqual((mensagens[0]["texto"], mensagens[0]["versao"]), ("  Olá!\n", "Curta"))
+
+
+class TesteModelos(BancoTemporario):
+    def test_renderizar(self):
+        lead = {"nome": "Barbearia X", "nota": 4.8, "segmento": "BARBEARIA", "avaliacoes": 0}
+        self.assertEqual(prospeccao.renderizar("Oi {empresa}, {nota}", lead), ("Oi Barbearia X, 4,8", []))
+        self.assertEqual(prospeccao.renderizar("{nome} ({segmento}, {avaliacoes})", lead),
+                         ("Barbearia X (barbearia, 0)", []))
+        self.assertEqual(prospeccao.renderizar("{nota} {cidade} {nota}", lead | {"nota": None}),
+                         ("  ", ["nota", "cidade"]))
+
+    def test_variavel_desconhecida_e_tamanho(self):
+        with self.assertRaisesRegex(ValueError, r"\{xyz\}"):
+            prospeccao.validar_modelo("Oi {xyz}")
+        for texto in (" ", "a" * 4001, None):
+            with self.subTest(texto=texto), self.assertRaises(ValueError):
+                prospeccao.validar_modelo(texto)
+
+    def test_metricas_contam_envios_e_destinatarios_que_responderam_depois(self):
+        with closing(app.conectar()) as con:
+            modelo = prospeccao.criar_modelo(con, "Abertura", "abordagem", "Olá")
+            with con:
+                con.executemany("INSERT INTO leads (place_id, destinatario) VALUES (?, ?)",
+                                [("a", "5514999990001"), ("b", "5514999990001"), ("c", "5514999990002")])
+                con.executemany(
+                    "INSERT INTO mensagens (place_id, modelo_id, quando, situacao) VALUES (?, ?, ?, ?)",
+                    [(pid, modelo, "2026-12-02", situacao)
+                     for pid, situacao in (("a", "enviada"), ("b", "enviada"), ("c", "enviada"),
+                                            ("c", "nao_confirmada"))],
+                )
+                con.executemany("INSERT INTO eventos (quando, destinatario, tipo) VALUES (?, ?, 'respondeu')",
+                                [("2026-12-03", "5514999990001"), ("2026-12-04", "5514999990001"),
+                                 ("2026-12-01", "5514999990002")])
+            dados, = prospeccao.listar_modelos(con)
+            self.assertEqual((dados["usos"], dados["respostas"]), (3, 1))
 
 
 class TesteConfirmacao(BancoTemporario):

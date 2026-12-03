@@ -1,6 +1,8 @@
 """Persistência e regras da prospecção assistida."""
 import json
+import re
 import sqlite3
+from collections.abc import Mapping
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 from typing import Callable
@@ -8,6 +10,9 @@ from typing import Callable
 
 VERSAO_BANCO = 1
 DIAS_FOLLOWUP = 3
+VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
+ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
+CAMPO_MODELO = re.compile(r"\{([^{}]*)\}")
 CONFIG_PADRAO = {
     "limite_global": 30,
     "horario_inicio": "08:00",
@@ -245,3 +250,96 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
                              ultimo_contato=?, proximo_contato=? WHERE place_id=?
         """, (hoje, retorno, place_id))
         return {"ok": True, "proximo_contato": retorno, "aviso": aviso, "repetida": False}
+
+
+class NomeModeloEmUso(ValueError):
+    """Já existe um modelo ativo com esse nome."""
+
+
+def validar_modelo(texto: str) -> None:
+    if not isinstance(texto, str) or not texto.strip() or len(texto) > 4000:
+        raise ValueError("Informe uma mensagem de até 4000 caracteres.")
+    for campo in CAMPO_MODELO.finditer(texto):
+        if campo[1] not in VARIAVEIS:
+            raise ValueError(f"Variável desconhecida: {campo[0]}.")
+
+
+def renderizar(texto: str, lead: Mapping) -> tuple[str, list[str]]:
+    lead = dict(lead)
+    nome = lead.get("nome")
+    nota = lead.get("nota")
+    valores = {
+        "empresa": nome, "nome": nome, "segmento": (lead.get("segmento") or "").lower(),
+        "cidade": lead.get("cidade"), "nota": str(nota).replace(".", ",") if nota is not None else None,
+        "avaliacoes": lead.get("avaliacoes"),
+    }
+    faltando = []
+
+    def substituir(campo):
+        if campo[1] not in valores:
+            return campo[0]
+        valor = valores[campo[1]]
+        if valor is not None and str(valor).strip():
+            return str(valor)
+        if campo[1] not in faltando:
+            faltando.append(campo[1])
+        return ""
+
+    pronto = CAMPO_MODELO.sub(substituir, texto)
+    return pronto, faltando
+
+
+def listar_modelos(con: sqlite3.Connection, etapa: str | None = None, arquivados: bool = False) -> list[dict]:
+    if etapa is not None and etapa not in ETAPAS_MODELO:
+        raise ValueError("Escolha uma etapa válida para a mensagem.")
+    modelos = con.execute("""
+        SELECT mo.id, mo.nome, mo.etapa, mo.texto, mo.arquivado, COUNT(m.modelo_id) AS usos,
+               COUNT(DISTINCT CASE WHEN EXISTS (
+                   SELECT 1 FROM eventos e WHERE e.tipo='respondeu' AND e.destinatario=l.destinatario
+                                             AND e.quando>m.quando
+               ) THEN l.destinatario END) AS respostas
+        FROM modelos mo LEFT JOIN mensagens m ON m.modelo_id=mo.id AND m.situacao='enviada'
+                        LEFT JOIN leads l ON l.place_id=m.place_id
+        WHERE mo.arquivado=? AND (? IS NULL OR mo.etapa=?)
+        GROUP BY mo.id ORDER BY mo.nome, mo.id
+    """, (int(arquivados), etapa, etapa))
+    return [dict(m) for m in modelos]
+
+
+def _validar_dados_modelo(con, nome, etapa, texto, arquivado, modelo_id=None):
+    if not isinstance(nome, str) or not nome.strip():
+        raise ValueError("Informe o nome da mensagem.")
+    if etapa not in ETAPAS_MODELO:
+        raise ValueError("Escolha uma etapa válida para a mensagem.")
+    if type(arquivado) not in (bool, int) or arquivado not in (0, 1):
+        raise ValueError("Informe se a mensagem está arquivada.")
+    validar_modelo(texto)
+    nome = nome.strip()
+    if not arquivado and con.execute(
+        "SELECT 1 FROM modelos WHERE nome=? AND arquivado=0 AND id IS NOT ?", (nome, modelo_id)
+    ).fetchone():
+        raise NomeModeloEmUso("Já existe uma mensagem com esse nome.")
+    return nome
+
+
+def criar_modelo(con: sqlite3.Connection, nome: str, etapa: str, texto: str) -> int:
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        nome = _validar_dados_modelo(con, nome, etapa, texto, 0)
+        quando = agora().isoformat(" ", "seconds")
+        return con.execute("""
+            INSERT INTO modelos (nome, etapa, texto, criado_em, atualizado_em) VALUES (?, ?, ?, ?, ?)
+        """, (nome, etapa, texto, quando, quando)).lastrowid
+
+
+def editar_modelo(con: sqlite3.Connection, id: int, dados: dict) -> bool:
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        atual = con.execute("SELECT nome, etapa, texto, arquivado FROM modelos WHERE id=?", (id,)).fetchone()
+        if atual is None:
+            return False
+        nome, etapa, texto, arquivado = (dados.get(campo, atual[campo]) for campo in atual.keys())
+        nome = _validar_dados_modelo(con, nome, etapa, texto, arquivado, id)
+        con.execute("UPDATE modelos SET nome=?, etapa=?, texto=?, arquivado=?, atualizado_em=? WHERE id=?",
+                    (nome, etapa, texto, arquivado, agora().isoformat(" ", "seconds"), id))
+        return True
