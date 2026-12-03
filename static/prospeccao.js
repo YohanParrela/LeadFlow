@@ -9,7 +9,9 @@ const VARIAVEIS = ["empresa", "nome", "segmento", "cidade", "nota", "avaliacoes"
 const FORA = {descadastrado:["descadastrado", "descadastrados"], ja_abordado:["já abordado", "já abordados"],
               sem_celular:["sem celular", "sem celular"], repetido:["telefone repetido", "telefones repetidos"],
               em_outra_campanha:["em outra campanha", "em outra campanha"], status:["fora do status Novo", "fora do status Novo"]};
-const PULAR = [["numero_errado", "Número errado"], ["fora_do_perfil", "Não é o perfil"], ["depois", "Depois"]];
+// ja_falei não é motivo da rota de pular: marca o lead como Contatado (ver jaFalei)
+const PULAR = [["numero_errado", "Número errado"], ["fora_do_perfil", "Não é o perfil"], ["depois", "Depois"],
+               ["ja_falei", "Já falei com ele antes"]];
 const ESTADOS = {ativa:"Ativa", pausada:"Pausada", encerrada:"Encerrada"};
 // a fila recusou o item por uma regra: ele sai da fila e vem o próximo
 const BLOQUEIOS = ["descadastrado", "ja_abordado", "sem_celular", "status", "lead_inexistente", "numero_alterado", "item_finalizado"];
@@ -142,7 +144,7 @@ document.body.insertAdjacentHTML("beforeend", `
     <dl class="atalhos-lista">
       <dt><kbd>Enter</kbd></dt><dd>Abrir no WhatsApp. Depois, confirmar que enviou.</dd>
       <dt><kbd>Esc</kbd></dt><dd>Não enviei, voltar ou fechar.</dd>
-      <dt><kbd>P</kbd></dt><dd>Pular: <kbd>1</kbd> número errado, <kbd>2</kbd> não é o perfil, <kbd>3</kbd> depois.</dd>
+      <dt><kbd>P</kbd></dt><dd>Pular: <kbd>1</kbd> número errado, <kbd>2</kbd> não é o perfil, <kbd>3</kbd> depois, <kbd>4</kbd> já falei com ele antes (sai de todas as campanhas).</dd>
       <dt><kbd>Ctrl+Enter</kbd></dt><dd>Editar o texto. Dentro do texto, abrir no WhatsApp.</dd>
       <dt><kbd>E</kbd></dt><dd>Abrir o Exemplo grátis do lead.</dd>
       <dt><kbd>D</kbd></dt><dd>Mostrar ou esconder os detalhes do lead.</dd>
@@ -661,7 +663,23 @@ async function desistirItem() {
   estado("pronto");
 }
 
+// já falei com ele fora do LeadFlow: o lead vira Contatado. Na volta, a fila o bloqueia por status
+// e nenhuma campanha o inclui de novo. Não conta como envio nem entra no limite do dia.
+async function jaFalei() {
+  if (R.ocupado || !["pular", "pronto"].includes(R.estado)) return;
+  R.ocupado = true;
+  try {
+    if (R.chave || R.item.estado === "aberto") await api(`/api/fila/${R.item.id}/desistir`, {});
+    await api(`/api/leads/${encodeURIComponent(R.lead.place_id)}`, {status:"contatado"});
+  } catch (e) { aviso(e.message, {erro:true}); estado("pronto"); return; }
+  finally { R.ocupado = false; }
+  R.pulados++; R.chave = null; esquecerTexto();
+  aviso(`${R.lead.nome} saiu da fila e ficou como Contatado. Não entra em outras campanhas.`);
+  carregarProximo();
+}
+
 async function pularItem(motivo) {
+  if (motivo === "ja_falei") return jaFalei();
   if (R.ocupado || !["pular", "pronto"].includes(R.estado)) return;
   R.ocupado = true;
   try { await api(`/api/fila/${R.item.id}/pular`, {motivo}); }
@@ -745,7 +763,7 @@ $("rDlg").addEventListener("keydown", ev => {
     if (R.estado === "fim") return $("rDlg").close();
     return;
   }
-  if (R.estado === "pular" && ["1", "2", "3"].includes(k)) { ev.preventDefault(); return pularItem(PULAR[Number(k) - 1][0]); }
+  if (R.estado === "pular" && PULAR[Number(k) - 1]) { ev.preventDefault(); return pularItem(PULAR[Number(k) - 1][0]); }
   if (R.estado !== "pronto") return;
   const acoes = {p: () => estado("pular"), e: abrirExemplo, d: alternarDetalhes};
   if (acoes[k]) { ev.preventDefault(); acoes[k](); }
