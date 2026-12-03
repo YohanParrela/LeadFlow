@@ -181,6 +181,14 @@
   .tab-versoes th { font-weight:600; color:var(--suave); }
   #iaStatus { font-size:13px; color:var(--suave); min-height:1.2em; margin:8px 0 0; }
 
+  /* avisos rápidos no canto da tela */
+  #avisos { position:fixed; inset:auto 20px 20px auto; margin:0; padding:0; border:0; background:none; overflow:visible; }
+  #avisos:popover-open { display:flex; flex-direction:column; gap:8px; align-items:flex-end; pointer-events:none; }
+  .aviso { display:flex; align-items:center; gap:14px; max-width:min(420px,calc(100vw - 40px)); padding:12px 16px; border-radius:12px;
+           background:var(--tinta); color:#fff; font-size:14px; box-shadow:0 12px 32px rgba(17,26,46,.25); pointer-events:auto; }
+  .aviso.erro { background:var(--perigo); color:#fff; }
+  .aviso button { background:none; border:0; padding:0; color:inherit; font-weight:700; text-decoration:underline; cursor:pointer; }
+
   @media (max-width:1100px) {
     .app { grid-template-columns:210px 1fr; }
     .kpis { grid-template-columns:repeat(2,1fr); }
@@ -190,6 +198,8 @@
 
   /* celular: cartões no lugar da tabela e navegação embaixo */
   @media (max-width:760px) {
+    #avisos { inset:auto 12px 84px 12px; }
+    #avisos:popover-open { align-items:stretch; }
     body { padding:0; background:var(--papel); }
     .app { display:block; border-radius:0; min-height:100vh; box-shadow:none; padding-bottom:80px; }
     aside { position:fixed; inset:auto 0 0 0; height:auto; z-index:5; flex-direction:row; gap:0; padding:6px 8px calc(6px + env(safe-area-inset-bottom));
@@ -313,6 +323,9 @@
 </section>
 </main>
 </div>
+
+<!-- popover: fica na camada de cima, visível até sobre um diálogo aberto -->
+<div id="avisos" popover="manual" aria-live="polite"></div>
 
 <dialog id="busca" aria-labelledby="buscaTitulo"><div class="corpo">
   <button class="btn icone fechar" data-fecha data-ico="x" aria-label="Fechar"></button>
@@ -565,8 +578,27 @@ function filtros() {
     .forEach(([k, id]) => { const v = $(id).value.trim(); if (v) q.set(k, v); });
   return q;
 }
+// aviso curto no canto; com acao = {rotulo, fn} mostra um botão (ex.: Desfazer)
+function aviso(texto, {erro = false, acao = null, segundos = erro ? 8 : 5} = {}) {
+  const caixa = $("avisos"), item = el("div", {className: "aviso" + (erro ? " erro" : ""), role: erro ? "alert" : "status"}, el("span", {textContent: texto}));
+  const tirar = () => { item.remove(); if (!caixa.children.length && caixa.matches(":popover-open")) caixa.hidePopover(); };
+  if (acao) item.append(el("button", {type:"button", textContent:acao.rotulo, onclick: () => { tirar(); acao.fn(); }}));
+  caixa.append(item);
+  if (caixa.matches(":popover-open")) caixa.hidePopover();
+  caixa.showPopover();  // reabrir põe os avisos acima de um diálogo aberto depois
+  setTimeout(tirar, segundos * 1000);
+}
+// grava no servidor; se falhar, avisa na tela e devolve false (quem chamou pode desfazer a mudança local)
 async function salvar(id, dados) {
-  await fetch("/api/leads/" + encodeURIComponent(id), {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(dados)});
+  try {
+    const r = await fetch("/api/leads/" + encodeURIComponent(id), {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(dados)});
+    if (r.ok) return true;
+    const d = await r.json().catch(() => ({}));
+    aviso(d.erro || `Não foi possível salvar (erro ${r.status}). Tente de novo.`, {erro: true});
+  } catch {
+    aviso("Não foi possível salvar: o LeadFlow parou de responder. Ele está aberto no terminal?", {erro: true});
+  }
+  return false;
 }
 const linkZap = (l, texto) => `https://wa.me/${l.whatsapp}` + (texto.trim() ? "?text=" + encodeURIComponent(texto) : "");
 // abrir o WhatsApp conta como contato: status vira "contatado", o follow-up é agendado e a mensagem vai para o histórico
@@ -586,7 +618,12 @@ function seletorStatus(l) {
   const st = el("select", {className:"status", ariaLabel:"Status de " + l.nome},
     ...Object.entries(STATUS).map(([v, t]) => el("option", {value:v, textContent:t})));
   st.value = st.dataset.v = l.status;
-  st.onchange = async () => { st.dataset.v = l.status = st.value; await salvar(l.place_id, {status: st.value}); carregarResumo(); };
+  st.onchange = async () => {
+    const antes = l.status;
+    st.dataset.v = l.status = st.value;
+    if (!await salvar(l.place_id, {status: st.value})) st.value = st.dataset.v = l.status = antes;  // não gravou: volta
+    carregarResumo();
+  };
   return st;
 }
 function avatar(l) { return el("span", {className:"avatar", ariaHidden:"true", textContent:iniciais(l.nome)}); }
@@ -627,7 +664,12 @@ function abrirDetalhe(l) {
   detLead = l;
   const obs = el("textarea", {id:"detObs", value:l.observacao || ""});
   const prox = el("input", {type:"date", id:"detProx", value:l.proximo_contato || ""});
-  prox.onchange = async () => { l.proximo_contato = prox.value; await salvar(l.place_id, {proximo_contato: prox.value}); carregarResumo(); };
+  prox.onchange = async () => {
+    const antes = l.proximo_contato;
+    l.proximo_contato = prox.value;
+    if (!await salvar(l.place_id, {proximo_contato: prox.value})) prox.value = l.proximo_contato = antes;
+    carregarResumo();
+  };
   const st = seletorStatus(l); st.id = "detStatus";
   const links = [];
   if (l.maps_url) links.push(el("a", {href:l.maps_url, target:"_blank", rel:"noopener", textContent:"Ver no Google Maps"}));
@@ -690,7 +732,7 @@ async function carregarConversa(l, lista) {
 }
 $("detalhe").addEventListener("close", async () => {
   const obs = $("detObs").value;
-  if (obs !== obsOriginal) { detLead.observacao = obsOriginal = obs; await salvar(detLead.place_id, {observacao: obs}); }
+  if (obs !== obsOriginal && await salvar(detLead.place_id, {observacao: obs})) detLead.observacao = obsOriginal = obs;
   if (fila && avancar) proximoDaFila(); else fila = null;  // fechar sem mandar nem pular encerra a fila
   avancar = false;
   atualizar();
@@ -709,6 +751,14 @@ $("fila").onclick = () => { fila = new Set(); proximoDaFila(); };
 
 // assistente de IA
 let leadIA = null, iaVersao = "";
+// cada pedido à IA tem um número; abrir outro lead ou fechar o assistente cancela o pedido em andamento,
+// e uma resposta atrasada de outro lead é descartada em vez de preencher a tela errada
+let iaPedido = 0, iaControle = null;
+function cancelarIA() {
+  iaPedido++; iaControle?.abort(); iaControle = null;
+  document.querySelectorAll("#ia [data-acao]").forEach(x => x.disabled = false);
+}
+$("ia").addEventListener("close", cancelarIA);
 // o que sai do assistente vai para o histórico: a mensagem colada do cliente e o texto enviado (análise não é mensagem)
 function mensagensIA() {
   const ms = [];
@@ -717,6 +767,7 @@ function mensagensIA() {
   return ms;
 }
 function abrirIA(l) {
+  cancelarIA();
   leadIA = l; iaVersao = "";
   $("iaTitulo").textContent = l.nome;
   $("iaSub").textContent = `${cap(l.segmento)}, ${l.cidade} - ${l.uf}. ${TIPOS[l.tipo] || ""}`;
@@ -749,28 +800,37 @@ function guardarSite() {
 $("iaTemSite").onchange = $("iaSite").oninput = guardarSite;
 $("iaZap").onclick = () => { $("ia").close(); contatou(leadIA, mensagensIA()); };
 $("iaFechar").onclick = () => $("ia").close();
+// copiar não é enviar: só a mensagem colada do cliente vai para a conversa; o seu texto não entra no histórico nem nas métricas
 $("iaCopiar").onclick = async () => {
   await navigator.clipboard.writeText($("iaTexto").value);
-  $("iaStatus").textContent = "Copiado.";
-  const ms = mensagensIA();
-  if (ms.length) { await salvar(leadIA.place_id, {mensagens: ms}); if ($("detalhe").open) carregarConversa(leadIA, $("detConversa")); }
+  $("iaStatus").className = "";
+  $("iaStatus").textContent = "Copiado. Copiar não conta como mensagem enviada.";
+  const ms = mensagensIA().filter(m => m.autor === "cliente");
+  if (ms.length && await salvar(leadIA.place_id, {mensagens: ms}) && $("detalhe").open) carregarConversa(leadIA, $("detConversa"));
 };
 document.querySelectorAll("#ia [data-acao]").forEach(b => b.onclick = () => pedirIA(b.dataset.acao));
 async function pedirIA(acao) {
+  cancelarIA();
+  const pedido = iaPedido, lead = leadIA, controle = iaControle = new AbortController();
+  const vale = () => pedido === iaPedido && lead === leadIA;  // ainda é o pedido do lead que está na tela?
   const botoes = document.querySelectorAll("#ia [data-acao]");
   botoes.forEach(x => x.disabled = true);
   $("iaStatus").className = ""; $("iaStatus").textContent = "A IA está escrevendo…";
   try {
-    const r = await fetch("/api/ia", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({place_id: leadIA.place_id, acao, texto: $("iaCliente").value, vendedor: $("vendedor").value,
+    const r = await fetch("/api/ia", {method:"POST", headers:{"Content-Type":"application/json"}, signal: controle.signal,
+      body: JSON.stringify({place_id: lead.place_id, acao, texto: $("iaCliente").value, vendedor: $("vendedor").value,
         site_exemplo: $("iaTemSite").checked ? $("iaSite").value : null})});
     const d = await r.json();
+    if (!vale() || (d.place_id && d.place_id !== lead.place_id)) return;
     if (!r.ok) throw new Error(d.erro);
     iaVersao = acao === "resposta" ? "Resposta" : acao === "analise" ? "Análise" : NOMES_VERSOES[0];
     $("iaTexto").value = d.texto; $("iaStatus").textContent = ""; mostrarVersoes(d.versoes); atualizarZapIA();
   } catch (e) {
+    if (!vale()) return;  // cancelado de propósito: não é erro
     $("iaStatus").className = "erro"; $("iaStatus").textContent = e.message;
-  } finally { botoes.forEach(x => x.disabled = false); }
+  } finally {
+    if (vale()) { botoes.forEach(x => x.disabled = false); iaControle = null; }
+  }
 }
 
 let atraso;
