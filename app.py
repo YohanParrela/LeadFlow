@@ -18,6 +18,8 @@ from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import prospeccao
+
 LIMITE_MENSAL = 900  # requisições ao Google por mês; ajuste conforme sua cota grátis
 PORTA = 8000
 PASTA = Path(__file__).parent
@@ -35,7 +37,7 @@ PLATAFORMAS_GRATIS = ("wixsite.com", "sites.google.com", "negocio.site", "blogsp
                       "weebly.com", "yolasite.com", "webflow.io", "netlify.app", "vercel.app")
 NAVEGADOR = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                            "Chrome/130.0 Safari/537.36", "Accept-Language": "pt-BR,pt;q=0.9"}
-STATUS = ("novo", "contatado", "negociando", "vendido", "sem interesse")
+STATUS = ("novo", "contatado", "respondeu", "interessado", "negociando", "vendido", "sem interesse")
 DIAS_FOLLOWUP = 3  # ao abrir o WhatsApp, o próximo contato fica para daqui a N dias
 IA_URL = "https://api.river.ai/v1/chat/completions"
 IA_MODELO = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
@@ -303,7 +305,8 @@ def extrair_leads(resposta, checar=checar_site):
 def conectar():
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
-    con.executescript("""
+    try:
+        con.executescript("""
         CREATE TABLE IF NOT EXISTS leads (
             place_id TEXT PRIMARY KEY, nome TEXT, segmento TEXT, cidade TEXT, uf TEXT, endereco TEXT,
             telefone TEXT, site_atual TEXT, tipo TEXT, nota REAL, avaliacoes INTEGER, maps_url TEXT,
@@ -313,11 +316,14 @@ def conectar():
         CREATE TABLE IF NOT EXISTS uso (mes TEXT PRIMARY KEY, requisicoes INTEGER);
         CREATE TABLE IF NOT EXISTS mensagens (
             id INTEGER PRIMARY KEY, place_id TEXT, quando TEXT, autor TEXT, texto TEXT, versao TEXT DEFAULT '');
-    """)
-    existentes = [c[1] for c in con.execute("PRAGMA table_info(leads)")]
-    for coluna in ("problemas", "proximo_contato", "ultimo_contato", "exemplo"):  # colunas novas em bancos antigos
-        if coluna not in existentes:
-            con.execute(f"ALTER TABLE leads ADD COLUMN {coluna} TEXT DEFAULT ''")
+        """)
+        con.execute("PRAGMA busy_timeout=5000")
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA foreign_keys=ON")
+        prospeccao.migrar(con, normalizar=whatsapp)
+    except Exception:
+        con.close()
+        raise
     return con
 
 
@@ -395,13 +401,17 @@ def executar_busca(segmentos, uf, lista_cidades, refazer=False):
                     con.execute("INSERT INTO uso VALUES (?,1) ON CONFLICT(mes) DO UPDATE SET requisicoes=requisicoes+1",
                                 (mes_atual(),))
                     for l in extrair_leads(resp):
+                        destinatario = whatsapp(l["telefone"]) or ""
                         cur = con.execute(
                             "INSERT OR IGNORE INTO leads (place_id,nome,segmento,cidade,uf,endereco,telefone,site_atual,"
-                            "tipo,nota,avaliacoes,maps_url,problemas,criado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            "tipo,nota,avaliacoes,maps_url,problemas,criado_em,destinatario) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             (l["place_id"], l["nome"], seg, cidade, uf, l["endereco"], l["telefone"], l["site_atual"],
-                             l["tipo"], l["nota"], l["avaliacoes"], l["maps_url"], l["problemas"], datetime.now().isoformat(" ", "seconds")))
+                             l["tipo"], l["nota"], l["avaliacoes"], l["maps_url"], l["problemas"],
+                             datetime.now().isoformat(" ", "seconds"), destinatario))
                         progresso["novos"] += cur.rowcount
                         achados += cur.rowcount
+                        if cur.rowcount and destinatario:
+                            con.execute("INSERT OR IGNORE INTO destinatarios (telefone) VALUES (?)", (destinatario,))
                     con.commit()
                     token = resp.get("nextPageToken")
                     if not token:
