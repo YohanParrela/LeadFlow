@@ -160,7 +160,7 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
 
     def test_followup_e_migracao(self):
         import sqlite3, tempfile
-        from datetime import date, timedelta
+        from datetime import date
         from pathlib import Path
         from unittest import mock
         import app
@@ -176,9 +176,9 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             self.assertEqual(app.resumo(con)["hoje"], 0)
             app.atualizar_lead(con, "a", {"contatou": True})
             l = con.execute("SELECT * FROM leads").fetchone()
-            self.assertEqual(l["status"], "contatado")
-            self.assertEqual(l["ultimo_contato"], date.today().isoformat())
-            self.assertEqual(l["proximo_contato"], (date.today() + timedelta(app.DIAS_FOLLOWUP)).isoformat())
+            self.assertEqual(l["status"], "novo")
+            self.assertEqual(l["ultimo_contato"], "")
+            self.assertEqual(l["proximo_contato"], "")
             app.atualizar_lead(con, "a", {"proximo_contato": date.today().isoformat()})
             self.assertEqual(app.resumo(con)["hoje"], 1)
             self.assertEqual(len(app.filtrar_leads(con, {"hoje": "1"})), 1)
@@ -234,6 +234,7 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             con = app.conectar()
             for pid in "abc":
                 con.execute("INSERT INTO leads (place_id, nome, status) VALUES (?, ?, 'novo')", (pid, pid.upper()))
+            con.commit()
             eu = lambda t, v="": {"autor": "eu", "texto": t, "versao": v}
             app.atualizar_lead(con, "a", {"contatou": True, "mensagens": [eu("Olá A", "Curta e direta")]})
             app.atualizar_lead(con, "a", {"mensagens": [eu("Olá A", "Curta e direta")]})  # repetido: ignorado
@@ -241,7 +242,13 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
                                                         {"autor": "robô", "texto": "x"}, "lixo", eu("  ")]})
             app.atualizar_lead(con, "b", {"mensagens": [eu("Olá B", "Curta e direta")]})
             app.atualizar_lead(con, "c", {"mensagens": [{"autor": "cliente", "texto": "oi"}]})  # contato antes do histórico
-            self.assertEqual([m["texto"] for m in app.mensagens_do_lead(con, "a")], ["Olá A", "quanto custa?", "R$ 600"])
+            historico = app.mensagens_do_lead(con, "a")
+            self.assertEqual([(m["texto"], m["origem"], m["situacao"]) for m in historico],
+                             [("Olá A", "assistente", "nao_confirmada"), ("quanto custa?", "cliente", "recebida"),
+                              ("R$ 600", "assistente", "nao_confirmada")])
+            self.assertEqual(app.resultado_versoes(con), {})
+            con.execute("UPDATE mensagens SET situacao='enviada' WHERE texto IN ('Olá A', 'Olá B')")
+            con.commit()
             self.assertEqual(app.resultado_versoes(con), {"Curta e direta": {"enviadas": 2, "respostas": 1}})
             app.atualizar_lead(con, "b", {"status": "negociando"})  # avançou sem colar resposta: conta também
             self.assertEqual(app.resumo(con)["versoes"]["Curta e direta"]["respostas"], 2)

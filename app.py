@@ -14,7 +14,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from contextlib import closing
+from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -467,7 +468,11 @@ def resumo(con):
 def resultado_versoes(con):
     """Por versão da primeira mensagem enviada: quantos leads receberam e quantos responderam ou avançaram."""
     primeira, respondeu = {}, set()
-    for m in con.execute("SELECT place_id, autor, versao FROM mensagens ORDER BY id"):
+    for m in con.execute("""
+        SELECT place_id, autor, versao FROM mensagens
+        WHERE (autor='eu' AND situacao='enviada') OR (autor='cliente' AND situacao='recebida')
+        ORDER BY id
+    """):
         pid = m["place_id"]
         if pid not in primeira:
             # histórico que começa pelo cliente: o primeiro contato foi antes do registro, não entra na conta
@@ -490,27 +495,41 @@ def mensagens_do_lead(con, place_id, limite=50):
     return [dict(r) for r in rs]
 
 
-def atualizar_lead(con, place_id, d):
-    if d.get("status") in STATUS:
-        con.execute("UPDATE leads SET status=? WHERE place_id=?", (d["status"], place_id))
-    if "observacao" in d:
-        con.execute("UPDATE leads SET observacao=? WHERE place_id=?", (str(d["observacao"])[:2000], place_id))
-    if "proximo_contato" in d and re.fullmatch(r"(\d{4}-\d\d-\d\d)?", str(d["proximo_contato"])):
-        con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (d["proximo_contato"], place_id))
-    for m in d.get("mensagens") or []:  # o que saiu pelo LeadFlow (WhatsApp ou Copiar) e o que o cliente respondeu
-        if not isinstance(m, dict) or m.get("autor") not in ("eu", "cliente") or not str(m.get("texto", "")).strip():
-            continue
-        texto = str(m["texto"]).strip()[:4000]
-        if con.execute("SELECT 1 FROM mensagens WHERE place_id=? AND autor=? AND texto=?", (place_id, m["autor"], texto)).fetchone():
-            continue  # copiar ou abrir o WhatsApp de novo não duplica
-        con.execute("INSERT INTO mensagens (place_id, quando, autor, texto, versao) VALUES (?,?,?,?,?)",
-                    (place_id, datetime.now().isoformat(" ", "seconds"), m["autor"], texto, str(m.get("versao", ""))[:40]))
-    if d.get("contatou"):  # abriu o WhatsApp: registra o contato e agenda o próximo
-        hoje = date.today().isoformat()
-        con.execute("UPDATE leads SET ultimo_contato=?, status=CASE status WHEN 'novo' THEN 'contatado' ELSE status END, "
-                    "proximo_contato=CASE WHEN proximo_contato='' OR proximo_contato<=? THEN ? ELSE proximo_contato END "
-                    "WHERE place_id=?", (hoje, hoje, (date.today() + timedelta(DIAS_FOLLOWUP)).isoformat(), place_id))
-    con.commit()
+def atualizar_lead(con, place_id, d) -> bool:
+    with con:
+        if not con.in_transaction:
+            con.execute("BEGIN IMMEDIATE")
+        lead = con.execute("SELECT status, destinatario FROM leads WHERE place_id=?", (place_id,)).fetchone()
+        if lead is None:
+            return False
+        status = d.get("status")
+        if status in STATUS and status != lead["status"]:
+            con.execute("UPDATE leads SET status=? WHERE place_id=?", (status, place_id))
+            prospeccao.registrar_evento(con, "status", place_id, lead["destinatario"] or None,
+                                        detalhe={"de": lead["status"], "para": status})
+        if "observacao" in d:
+            con.execute("UPDATE leads SET observacao=? WHERE place_id=?", (str(d["observacao"])[:2000], place_id))
+        if "proximo_contato" in d and re.fullmatch(r"(\d{4}-\d\d-\d\d)?", str(d["proximo_contato"])):
+            con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (d["proximo_contato"], place_id))
+        mensagens = d.get("mensagens")
+        if isinstance(mensagens, list):
+            for m in mensagens:
+                if not isinstance(m, dict) or m.get("autor") not in ("eu", "cliente"):
+                    continue
+                texto = m.get("texto")
+                if not isinstance(texto, str) or not texto.strip():
+                    continue
+                texto = texto.strip()[:4000]
+                autor = m["autor"]
+                origem, situacao = ("assistente", "nao_confirmada") if autor == "eu" else ("cliente", "recebida")
+                if con.execute("SELECT 1 FROM mensagens WHERE place_id=? AND autor=? AND texto=? AND situacao=?",
+                               (place_id, autor, texto, situacao)).fetchone():
+                    continue
+                con.execute("INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao) "
+                            "VALUES (?,?,?,?,?,?,?)",
+                            (place_id, datetime.now().isoformat(" ", "seconds"), autor, texto,
+                             str(m.get("versao", ""))[:40], origem, situacao))
+    return True
 
 
 CORES_EXEMPLO = ("#2557E6", "#0F766E", "#B42318", "#7C3AED", "#C2410C", "#1E293B")
@@ -572,6 +591,18 @@ footer{{padding:24px 6vw;background:#f3f4f6;color:#6b7280;font-size:14px}}
 </body></html>"""
 
 
+ESTATICOS = {"prospeccao.js": "text/javascript; charset=utf-8", "prospeccao.css": "text/css; charset=utf-8"}
+LIMITE_JSON = 1_048_576
+
+
+class ErroHTTP(Exception):
+    def __init__(self, http: int, codigo: str, texto: str):
+        super().__init__(texto)
+        self.http = http
+        self.codigo = codigo
+        self.texto = texto
+
+
 class Handler(BaseHTTPRequestHandler):
     def responder(self, codigo, corpo, tipo="application/json; charset=utf-8", extra=None):
         dados = corpo if isinstance(corpo, bytes) else json.dumps(corpo, ensure_ascii=False).encode()
@@ -580,11 +611,34 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(dados)))
         for k, v in (extra or {}).items():
             self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(dados)
+        try:
+            self.end_headers()
+            self.wfile.write(dados)
+        except ConnectionError:
+            pass  # o navegador encerrou a conexão
 
-    def ler_json(self):
-        return json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+    def erro(self, http: int, codigo: str, texto: str) -> None:
+        self.responder(http, {"erro": texto, "codigo": codigo})
+
+    def ler_json(self) -> dict:
+        erro = ErroHTTP(400, "json_invalido", "O corpo da requisição deve ser um objeto JSON válido.")
+        tamanhos = self.headers.get_all("Content-Length", ["0"])
+        if len(tamanhos) != 1 or not re.fullmatch(r"[0-9]+", tamanhos[0]) or self.headers.get("Transfer-Encoding"):
+            raise erro
+        tamanho = tamanhos[0].lstrip("0") or "0"
+        if len(tamanho) > len(str(LIMITE_JSON)) or int(tamanho) > LIMITE_JSON:
+            raise ErroHTTP(413, "grande_demais", "A requisição excede o limite de 1 MB.")
+        tamanho = int(tamanho)
+        corpo = self.rfile.read(tamanho)
+        if len(corpo) != tamanho:
+            raise erro
+        try:
+            dados = json.loads(corpo.decode("utf-8") if corpo else "{}")
+        except (ValueError, RecursionError):
+            raise erro from None
+        if not isinstance(dados, dict):
+            raise erro
+        return dados
 
     def origem_ok(self):
         """Só aceita a própria página: barra outros sites abertos no navegador (pedido cruzado e DNS rebinding)."""
@@ -594,52 +648,74 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host") in locais and (origem is None or urllib.parse.urlparse(origem).netloc in locais)
 
     def do_GET(self):
-        if not self.origem_ok():
-            return self.responder(403, {"erro": "acesso bloqueado"})
+        self.tratar(self.get)
+
+    def do_POST(self):
+        self.tratar(self.post)
+
+    def tratar(self, rota):
+        try:
+            if not self.origem_ok():
+                return self.erro(403, "acesso_bloqueado", "Acesso bloqueado.")
+            rota()
+        except ErroHTTP as e:
+            self.erro(e.http, e.codigo, e.texto)
+        except Exception:
+            self.erro(500, "interno", "Não foi possível concluir a operação.")
+
+    def get(self):
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         if url.path == "/":
             return self.responder(200, (PASTA / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if url.path.startswith("/static/"):
+            nome = url.path.removeprefix("/static/")
+            tipo = ESTATICOS.get(nome)
+            if tipo is None:
+                return self.erro(404, "nao_encontrado", "Arquivo não encontrado.")
+            try:
+                arquivo = (PASTA / "static" / nome).read_bytes()
+            except (FileNotFoundError, IsADirectoryError):
+                return self.erro(404, "nao_encontrado", "Arquivo não encontrado.")
+            return self.responder(200, arquivo, tipo)
+        if url.path == "/api/config":
+            with closing(conectar()) as con:
+                dados = prospeccao.ler_config(con)
+            return self.responder(200, dados)
         if url.path == "/api/cidades":
             try:
                 return self.responder(200, cidades(q.get("uf", "")))
-            except Exception as e:
-                return self.responder(400, {"erro": str(e)})
+            except ValueError:
+                return self.erro(400, "uf_invalida", "UF inválida.")
         if url.path == "/api/progresso":
-            con = conectar()
-            dados = progresso | {"uso_mes": uso_mes(con), "limite": LIMITE_MENSAL,
-                                 "tem_chave": bool(chave("GOOGLE_MAPS_API_KEY")),
-                                 "tem_ia": bool(chave("RIVER_API_KEY"))}
-            con.close()
+            with closing(conectar()) as con:
+                dados = progresso | {"uso_mes": uso_mes(con), "limite": LIMITE_MENSAL,
+                                     "tem_chave": bool(chave("GOOGLE_MAPS_API_KEY")),
+                                     "tem_ia": bool(chave("RIVER_API_KEY"))}
             return self.responder(200, dados)
         if url.path == "/api/leads":
-            con = conectar()
-            dados = filtrar_leads(con, q)
-            con.close()
+            with closing(conectar()) as con:
+                dados = filtrar_leads(con, q)
             return self.responder(200, dados)
         if url.path == "/api/resumo":
-            con = conectar()
-            dados = resumo(con)
-            con.close()
+            with closing(conectar()) as con:
+                dados = resumo(con)
             return self.responder(200, dados)
         m = re.fullmatch(r"/api/leads/([^/]+)/mensagens", url.path)
         if m:
-            con = conectar()
-            dados = mensagens_do_lead(con, urllib.parse.unquote(m.group(1)))
-            con.close()
+            with closing(conectar()) as con:
+                dados = mensagens_do_lead(con, urllib.parse.unquote(m.group(1)))
             return self.responder(200, dados)
         m = re.fullmatch(r"/exemplo/([^/]+)", url.path)
         if m:
-            con = conectar()
-            lead = con.execute("SELECT * FROM leads WHERE place_id=?", (urllib.parse.unquote(m.group(1)),)).fetchone()
-            con.close()
+            with closing(conectar()) as con:
+                lead = con.execute("SELECT * FROM leads WHERE place_id=?", (urllib.parse.unquote(m.group(1)),)).fetchone()
             if not lead:
-                return self.responder(404, {"erro": "Lead não encontrado."})
+                return self.erro(404, "lead_inexistente", "Lead não encontrado.")
             return self.responder(200, pagina_exemplo(lead).encode(), "text/html; charset=utf-8")
         if url.path == "/api/export.csv":
-            con = conectar()
-            linhas = filtrar_leads(con, q)
-            con.close()
+            with closing(conectar()) as con:
+                linhas = filtrar_leads(con, q)
             buf = io.StringIO()
             if linhas:
                 w = csv.DictWriter(buf, fieldnames=list(linhas[0]), delimiter=";")
@@ -648,28 +724,37 @@ class Handler(BaseHTTPRequestHandler):
             # BOM para o Excel abrir os acentos certo
             return self.responder(200, ("﻿" + buf.getvalue()).encode(), "text/csv; charset=utf-8",
                                   {"Content-Disposition": "attachment; filename=leads.csv"})
-        self.responder(404, {"erro": "não encontrado"})
+        self.erro(404, "nao_encontrado", "Página não encontrada.")
 
-    def do_POST(self):
-        if not self.origem_ok():
-            return self.responder(403, {"erro": "acesso bloqueado"})
+    def post(self):
         url = urllib.parse.urlparse(self.path)
+        if url.path == "/api/config":
+            d = self.ler_json()
+            try:
+                with closing(conectar()) as con:
+                    dados = prospeccao.salvar_config(con, d)
+            except ValueError as e:
+                return self.erro(400, "config_invalida", str(e))
+            return self.responder(200, dados)
         if url.path == "/api/buscar":
             d = self.ler_json()
-            segmentos = [s.strip() for s in d.get("segmentos", []) if s.strip()]
+            segmentos = d.get("segmentos", [])
+            if not isinstance(segmentos, list) or not all(isinstance(s, str) for s in segmentos):
+                return self.erro(400, "busca_invalida", "Informe os segmentos da busca.")
+            segmentos = [s.strip() for s in segmentos if s.strip()]
             uf = str(d.get("uf", "")).upper()
             if not chave("GOOGLE_MAPS_API_KEY"):
-                return self.responder(400, {"erro": "Configure a variável GOOGLE_MAPS_API_KEY (veja o README)."})
+                return self.erro(400, "google_sem_chave", "Configure a variável GOOGLE_MAPS_API_KEY (veja o README).")
             try:
                 todas = cidades(uf)
-            except Exception as e:
-                return self.responder(400, {"erro": str(e)})
+            except ValueError:
+                return self.erro(400, "uf_invalida", "UF inválida.")
             lista = todas if d.get("cidade") == "*" else [c for c in todas if c == d.get("cidade")]
             if not segmentos or not lista:
-                return self.responder(400, {"erro": "Escolha ao menos um segmento e uma cidade."})
+                return self.erro(400, "busca_invalida", "Escolha ao menos um segmento e uma cidade.")
             with trava:
                 if progresso["rodando"]:
-                    return self.responder(409, {"erro": "Já tem uma busca rodando."})
+                    return self.erro(409, "busca_em_andamento", "Já tem uma busca rodando.")
                 progresso.update(rodando=True, feitas=0, total=len(segmentos) * len(lista), novos=0, pulados=0,
                                  mensagem="Iniciando...")
             threading.Thread(target=executar_busca, args=(segmentos, uf, lista, bool(d.get("refazer"))), daemon=True).start()
@@ -678,52 +763,45 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             d = self.ler_json()
             place_id = urllib.parse.unquote(m.group(1))
-            con = conectar()
-            atualizar_lead(con, place_id, d)
-            con.close()
+            with closing(conectar()) as con:
+                if not atualizar_lead(con, place_id, d):
+                    return self.erro(404, "lead_inexistente", "Lead não encontrado.")
             return self.responder(200, {"ok": True})
         if url.path == "/api/ia":
             d = self.ler_json()
             if not chave("RIVER_API_KEY"):
-                return self.responder(400, {"erro": "Configure a variável RIVER_API_KEY (veja o README)."})
+                return self.erro(400, "ia_sem_chave", "Configure a variável RIVER_API_KEY (veja o README).")
             acao = d.get("acao")
             if acao not in ("mensagem", "analise", "resposta", "exemplo"):
-                return self.responder(400, {"erro": "Ação inválida."})
-            con = conectar()
-            lead = con.execute("SELECT * FROM leads WHERE place_id=?", (str(d.get("place_id")),)).fetchone()
-            historico = mensagens_do_lead(con, str(d.get("place_id")), 10) if lead else []
-            con.close()
+                return self.erro(400, "acao_invalida", "Ação inválida.")
+            place_id = str(d.get("place_id"))
+            with closing(conectar()) as con:
+                lead = con.execute("SELECT * FROM leads WHERE place_id=?", (place_id,)).fetchone()
+                historico = mensagens_do_lead(con, place_id, 10) if lead else []
             if not lead:
-                return self.responder(404, {"erro": "Lead não encontrado."})
+                return self.erro(404, "lead_inexistente", "Lead não encontrado.")
             if acao == "analise":
                 if not lead["site_atual"]:
-                    return self.responder(400, {"erro": "Essa empresa não tem site para analisar."})
+                    return self.erro(400, "sem_site", "Essa empresa não tem site para analisar.")
                 extra = texto_do_site(lead["site_atual"])
             else:
                 extra = str(d.get("texto", ""))[:2000].strip()
                 if acao == "resposta" and not extra:
-                    return self.responder(400, {"erro": "Cole a mensagem que o cliente mandou."})
-            try:
-                if acao == "exemplo":  # guarda por lead: cada print do exemplo não gasta chamada nova
-                    dados = textos_exemplo(perguntar_ia(montar_prompt(lead, acao)))
-                    con = conectar()
+                    return self.erro(400, "sem_resposta", "Cole a mensagem que o cliente mandou.")
+            if acao == "exemplo":  # guarda por lead: cada print do exemplo não gasta chamada nova
+                dados = textos_exemplo(perguntar_ia(montar_prompt(lead, acao)))
+                with closing(conectar()) as con, con:
                     con.execute("UPDATE leads SET exemplo=? WHERE place_id=?",
                                 (json.dumps(dados, ensure_ascii=False), lead["place_id"]))
-                    con.commit()
-                    con.close()
-                    return self.responder(200, {"exemplo": dados})
-                site = d.get("site_exemplo")
-                site = site.strip()[:300] if isinstance(site, str) else None
-                texto = perguntar_ia(montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600], historico, site))
-                if acao == "analise":
-                    return self.responder(200, {"texto": texto})
-                versoes = separar_versoes(texto)
-                return self.responder(200, {"texto": versoes[0], "versoes": versoes})
-            except urllib.error.HTTPError as e:
-                return self.responder(502, {"erro": f"Erro da IA ({e.code}): {e.read().decode(errors='replace')[:300]}"})
-            except Exception as e:
-                return self.responder(502, {"erro": f"Erro da IA: {e}"})
-        self.responder(404, {"erro": "não encontrado"})
+                return self.responder(200, {"exemplo": dados})
+            site = d.get("site_exemplo")
+            site = site.strip()[:300] if isinstance(site, str) else None
+            texto = perguntar_ia(montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600], historico, site))
+            if acao == "analise":
+                return self.responder(200, {"texto": texto})
+            versoes = separar_versoes(texto)
+            return self.responder(200, {"texto": versoes[0], "versoes": versoes})
+        self.erro(404, "nao_encontrado", "Página não encontrada.")
 
     def log_message(self, *a):
         pass

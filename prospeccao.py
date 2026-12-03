@@ -1,6 +1,7 @@
 """Persistência e regras da prospecção assistida."""
 import json
 import sqlite3
+from datetime import datetime
 from typing import Callable
 
 
@@ -149,3 +150,18 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
             ((chave, json.dumps(valor, ensure_ascii=False)) for chave, valor in alteracoes.items()),
         )
         return ler_config(con)
+
+
+def agora() -> datetime:
+    return datetime.now()
+
+
+def registrar_evento(con: sqlite3.Connection, tipo: str, place_id: str | None,
+                     destinatario: str | None = None, campanha_id: int | None = None,
+                     detalhe: dict | None = None) -> int:
+    cur = con.execute(
+        "INSERT INTO eventos (quando, place_id, destinatario, campanha_id, tipo, detalhe) VALUES (?, ?, ?, ?, ?, ?)",
+        (agora().isoformat(" ", "seconds"), place_id, destinatario, campanha_id, tipo,
+         json.dumps(detalhe if detalhe is not None else {}, ensure_ascii=False)),
+    )
+    return cur.lastrowid

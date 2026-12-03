@@ -1,7 +1,11 @@
+import http.client
+import json
 import sqlite3
 import tempfile
+import threading
 import unittest
 from contextlib import closing
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -89,3 +93,83 @@ class TesteMigracao(BancoTemporario):
             self.assertIsNone(con.execute("SELECT valor FROM config WHERE chave='chave_estranha'").fetchone())
         with closing(app.conectar()) as con:
             self.assertEqual(prospeccao.ler_config(con), esperado)
+
+
+class TesteHTTP(BancoTemporario):
+    def setUp(self):
+        super().setUp()
+        with closing(app.conectar()) as con, con:
+            con.execute("INSERT INTO leads (place_id) VALUES ('p1')")
+        servidor = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        self.porta = servidor.server_port
+        self.addCleanup(servidor.server_close)
+        thread = threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(servidor.shutdown)
+
+    def pedir(self, metodo, caminho, corpo=None, **cabecalhos):
+        with closing(http.client.HTTPConnection("127.0.0.1", self.porta, timeout=5)) as cliente:
+            cliente.request(metodo, caminho, body=corpo, headers=cabecalhos)
+            resposta = cliente.getresponse()
+            return resposta.status, resposta.getheader("Content-Type"), resposta.read()
+
+    def pedir_json(self, metodo, caminho, corpo=None, **cabecalhos):
+        if isinstance(corpo, dict):
+            corpo = json.dumps(corpo, ensure_ascii=False).encode("utf-8")
+        status, _, dados = self.pedir(metodo, caminho, corpo, **cabecalhos)
+        return status, json.loads(dados)
+
+    def test_json_grande_e_invalido(self):
+        rota = "/api/leads/p1"
+        status, corpo = self.pedir_json("POST", rota, b"", **{"Content-Length": "1048577"})
+        self.assertEqual((status, corpo["codigo"]), (413, "grande_demais"))
+        for invalido in (b"{x", b"[]", b"{\xff}"):
+            with self.subTest(corpo=invalido):
+                status, corpo = self.pedir_json("POST", rota, invalido)
+                self.assertEqual((status, corpo["codigo"]), (400, "json_invalido"))
+
+    def test_lead_inexistente_404(self):
+        status, corpo = self.pedir_json("POST", "/api/leads/nao-existe", {
+            "status": "vendido", "mensagens": [{"autor": "eu", "texto": "Não pode ficar órfã"}],
+        })
+        self.assertEqual((status, corpo["codigo"]), (404, "lead_inexistente"))
+        with closing(app.conectar()) as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM mensagens").fetchone()[0], 0)
+
+    def test_static_lista_fixa(self):
+        pasta = self.pasta / "static"
+        pasta.mkdir()
+        (pasta / "prospeccao.js").write_bytes(b"// teste")
+        with mock.patch.object(app, "PASTA", self.pasta):
+            self.assertEqual(self.pedir("GET", "/static/prospeccao.js"),
+                             (200, "text/javascript; charset=utf-8", b"// teste"))
+            for rota in ("/static/../app.py", "/static/%2e%2e/app.py", "/static/x.js", "/static/prospeccao.css"):
+                with self.subTest(rota=rota):
+                    self.assertEqual(self.pedir_json("GET", rota)[0], 404)
+
+    def test_status_grava_evento(self):
+        for _ in range(2):
+            self.assertEqual(self.pedir_json("POST", "/api/leads/p1", {"status": "respondeu"}), (200, {"ok": True}))
+        with closing(app.conectar()) as con:
+            eventos = con.execute("SELECT tipo, place_id, detalhe FROM eventos").fetchall()
+        self.assertEqual(len(eventos), 1)
+        self.assertEqual(tuple(eventos[0])[:2], ("status", "p1"))
+        self.assertEqual(json.loads(eventos[0]["detalhe"]), {"de": "novo", "para": "respondeu"})
+
+    def test_config_rotas(self):
+        rota = "/api/config"
+        self.assertEqual(self.pedir_json("GET", rota), (200, prospeccao.CONFIG_PADRAO))
+        status, corpo = self.pedir_json("POST", rota, {"limite_global": 0})
+        self.assertEqual((status, corpo["codigo"]), (400, "config_invalida"))
+        esperado = prospeccao.CONFIG_PADRAO | {"limite_global": 10}
+        self.assertEqual(self.pedir_json("POST", rota, {"limite_global": 10}), (200, esperado))
+        self.assertEqual(self.pedir_json("GET", rota), (200, esperado))
+        status, corpo = self.pedir_json("POST", rota, {"limite_global": 20}, Origin="https://outro.example")
+        self.assertEqual((status, corpo["codigo"]), (403, "acesso_bloqueado"))
+
+    def test_erro_interno_sem_detalhes(self):
+        with mock.patch.object(prospeccao, "ler_config", side_effect=RuntimeError("detalhe privado")):
+            status, corpo = self.pedir_json("GET", "/api/config")
+        self.assertEqual((status, corpo["codigo"]), (500, "interno"))
+        self.assertNotIn("detalhe privado", corpo["erro"])
