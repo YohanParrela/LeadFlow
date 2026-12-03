@@ -246,6 +246,7 @@
     .cartao { padding:16px; }
   }
 </style>
+<link rel="stylesheet" href="/static/prospeccao.css">
 </head>
 <body>
 <div class="app">
@@ -254,6 +255,8 @@
   <nav aria-label="Seções">
     <button class="nav" data-view="leads" aria-current="page" data-ico="maleta">Leads</button>
     <button class="nav" data-view="hoje" data-ico="agenda">Para hoje <span class="conta conta-hoje" hidden></span></button>
+    <button class="nav" data-view="prospeccao" data-ico="alvo">Prospecção</button>
+    <button class="nav" data-view="biblioteca" data-ico="livro">Biblioteca</button>
   </nav>
   <div class="rodape">
     <p class="uso"></p>
@@ -325,6 +328,10 @@
     <p class="uso sub"></p>
   </div>
 </section>
+
+<!-- preenchidas por /static/prospeccao.js -->
+<section id="telaProsp" hidden></section>
+<section id="telaBiblio" hidden></section>
 </main>
 </div>
 
@@ -425,6 +432,8 @@ const ICO = {
   mais:'<circle cx="5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19" cy="12" r="1.2" fill="currentColor"/>',
   x:'<path d="M6 6l12 12M18 6 6 18"/>',
   seta:'<path d="M5 12h14m-5-5 5 5-5 5"/>',
+  alvo:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
+  livro:'<path d="M4 19V5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h14"/><path d="M8 7h8"/>',
 };
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...filhos) => { const e = Object.assign(document.createElement(tag), props); e.append(...filhos.filter(Boolean)); return e; };
@@ -438,7 +447,9 @@ document.querySelectorAll("[data-fecha]").forEach(b => b.onclick = () => b.close
 // clicar fora fecha a busca e os detalhes (no IA não, para não perder o texto)
 for (const d of [$("busca"), $("detalhe")]) d.addEventListener("click", e => { if (e.target === d) d.close(); });
 
-let tela = "leads";  // leads | hoje | config
+let tela = "leads";  // leads | hoje | config | prospeccao | biblioteca
+// telas com seção própria; leads e hoje usam a mesma lista
+const TELAS = {config:"telaConfig", prospeccao:"telaProsp", biblioteca:"telaBiblio"};
 const HOJE = new Date().toLocaleDateString("sv");  // AAAA-MM-DD no fuso local
 const dataBr = s => s ? s.split("-").reverse().join("/") : "";
 const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
@@ -472,9 +483,9 @@ function irPara(v) {
   tela = v;
   $("fNotaRotulo").hidden = v === "hoje";  // retorno marcado aparece com qualquer nota
   document.querySelectorAll(".nav").forEach(b => b.dataset.view === v ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
-  $("telaLeads").hidden = v === "config";
-  $("telaConfig").hidden = v !== "config";
-  if (v === "config") return;
+  $("telaLeads").hidden = v in TELAS;
+  for (const [nome, id] of Object.entries(TELAS)) $(id).hidden = nome !== v;
+  if (v in TELAS) { window.aoAbrirTela?.(v); return; }  // aoAbrirTela vem de /static/prospeccao.js
   $("titulo").textContent = v === "hoje" ? "Para hoje" : "Leads";
   $("subtitulo").textContent = SUBTITULOS[v];
   atualizar();
@@ -565,7 +576,7 @@ $("buscar").onclick = async () => {
   if (!r.ok) { $("buscaErro").textContent = d.erro; return; }
   $("refazer").checked = false;
   $("busca").close();
-  if (tela === "config") irPara("leads");
+  if (tela in TELAS) irPara("leads");
   acompanhar();
 };
 
@@ -944,5 +955,6 @@ $("exportar").onclick = () => location.href = "/api/export.csv?" + filtros();
 $("subtitulo").textContent = SUBTITULOS.leads;
 carregarCidades(); atualizar(); acompanhar();
 </script>
+<script src="/static/prospeccao.js"></script>
 </body>
 </html>

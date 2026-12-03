@@ -1,0 +1,809 @@
+/* LeadFlow: Prospecção (campanhas), Prospecção rápida e Biblioteca de mensagens.
+   Roda depois do script do index.html e usa as funções dele:
+   $, el, ico, aviso, cap, dataBr, estrelas, selo, nivel, avatar, opcoes, salvarConfig, irPara, TIPOS, tela.
+   Regra do módulo: abrir o WhatsApp ou copiar nunca contam como envio. Só conta o "Sim, enviei". */
+
+const ETAPAS = {abordagem:"Primeira abordagem", pedido_audio:"Pedido de áudio", pos_audio:"Depois do áudio",
+                retorno:"Retorno", outra:"Outra"};
+const VARIAVEIS = ["empresa", "nome", "segmento", "cidade", "nota", "avaliacoes"];
+const FORA = {descadastrado:["descadastrado", "descadastrados"], ja_abordado:["já abordado", "já abordados"],
+              sem_celular:["sem celular", "sem celular"], repetido:["telefone repetido", "telefones repetidos"],
+              em_outra_campanha:["em outra campanha", "em outra campanha"], status:["fora do status Novo", "fora do status Novo"]};
+const PULAR = [["numero_errado", "Número errado"], ["fora_do_perfil", "Não é o perfil"], ["depois", "Depois"]];
+const ESTADOS = {ativa:"Ativa", pausada:"Pausada", encerrada:"Encerrada"};
+// a fila recusou o item por uma regra: ele sai da fila e vem o próximo
+const BLOQUEIOS = ["descadastrado", "ja_abordado", "sem_celular", "status", "lead_inexistente", "numero_alterado", "item_finalizado"];
+
+let cfgProsp = {limite_global:30, horario_inicio:"08:00", horario_fim:"18:00", dias_uteis:"1-6", abrir_em:"desktop"};
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+// fetch com o formato de erro das rotas ({erro, codigo}); a mensagem do erro já vem pronta para a tela
+async function api(url, corpo) {
+  let r;
+  try {
+    r = await fetch(url, corpo === undefined ? {} :
+      {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(corpo)});
+  } catch {
+    throw Object.assign(new Error("O LeadFlow parou de responder. Ele está aberto no terminal?"), {codigo:"rede"});
+  }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(d.erro || `Algo deu errado (erro ${r.status}).`), {codigo:d.codigo || "", status:r.status});
+  return d;
+}
+
+// mesmo preenchimento do servidor (prospeccao.renderizar), só para as prévias
+function preencher(texto, l) {
+  const nota = l?.nota == null ? null : (Number.isInteger(l.nota) ? l.nota.toFixed(1) : String(l.nota)).replace(".", ",");
+  const valores = {empresa:l?.nome, nome:l?.nome, segmento:(l?.segmento || "").toLowerCase(), cidade:l?.cidade, nota, avaliacoes:l?.avaliacoes};
+  const faltando = [], desconhecidas = [];
+  const pronto = texto.replace(/\{([^{}]*)\}/g, (campo, v) => {
+    if (!(v in valores)) { if (!desconhecidas.includes(campo)) desconhecidas.push(campo); return campo; }
+    const x = valores[v];
+    if (x != null && String(x).trim()) return String(x);
+    if (!faltando.includes(v)) faltando.push(v);
+    return "";
+  });
+  return {pronto, faltando, desconhecidas};
+}
+const chaves = vs => vs.map(v => `{${v}}`).join(", ");
+
+function comIcones(raiz) {
+  raiz.querySelectorAll("[data-ico]").forEach(e => e.prepend(ico(e.dataset.ico)));
+  raiz.querySelectorAll("[data-fecha]").forEach(b => b.onclick = () => b.closest("dialog").close());
+}
+
+// ---------- estrutura das telas e diálogos (texto fixo; dados entram sempre por textContent) ----------
+$("telaProsp").innerHTML = `
+  <header>
+    <div class="titulo">
+      <h1>Prospecção</h1>
+      <p class="lead-sub">Primeira mensagem para leads novos, um por vez. Você envia pelo seu WhatsApp e confirma aqui: só conta o que você confirmar.</p>
+    </div>
+    <div class="acoes-topo"><button class="btn primario" id="pNova" data-ico="alvo">Nova campanha</button></div>
+  </header>
+  <div class="grade" id="pLista"></div>`;
+
+$("telaBiblio").innerHTML = `
+  <header>
+    <div class="titulo">
+      <h1>Biblioteca</h1>
+      <p class="lead-sub">Mensagens prontas para as campanhas e os retornos. Os áudios entram aqui na próxima etapa.</p>
+    </div>
+    <div class="acoes-topo"><button class="btn primario" id="bNova" data-ico="livro">Nova mensagem</button></div>
+  </header>
+  <div class="ferramentas">
+    <select id="bEtapa" aria-label="Etapa"><option value="">Todas as etapas</option></select>
+    <select id="bVer" aria-label="Mostrar"><option value="0">Ativas</option><option value="1">Arquivadas</option></select>
+  </div>
+  <div class="grade" id="bLista"></div>`;
+
+document.body.insertAdjacentHTML("beforeend", `
+<dialog id="mDlg" aria-labelledby="mTitulo"><form class="corpo" id="mForm" novalidate>
+  <button class="btn icone fechar" type="button" data-fecha data-ico="x" aria-label="Fechar"></button>
+  <h2 id="mTitulo">Nova mensagem</h2>
+  <div class="dupla2">
+    <div><label for="mNome">Nome</label><input id="mNome" maxlength="80" placeholder="Ex.: Abordagem curta"></div>
+    <div><label for="mEtapa">Etapa</label><select id="mEtapa"></select></div>
+  </div>
+  <label for="mTexto">Texto</label>
+  <div class="vars" role="group" aria-label="Inserir variável no texto"></div>
+  <textarea id="mTexto" maxlength="4000" aria-describedby="mConta"></textarea>
+  <span class="sub" id="mConta"></span>
+  <label id="mPreviaRot">Prévia</label>
+  <p class="previa" id="mPrevia" aria-labelledby="mPreviaRot"></p>
+  <p class="alerta" id="mAlerta" hidden></p>
+  <p class="erro" id="mErro" role="alert"></p>
+  <div class="botoes">
+    <button class="btn primario" id="mSalvar" type="submit">Salvar <kbd>Ctrl+Enter</kbd></button>
+    <button class="btn" type="button" data-fecha>Cancelar</button>
+  </div>
+</form></dialog>
+
+<dialog id="cDlg" aria-labelledby="cTitulo"><form class="corpo" id="cForm" novalidate>
+  <button class="btn icone fechar" type="button" data-fecha data-ico="x" aria-label="Fechar"></button>
+  <h2 id="cTitulo">Nova campanha</h2>
+  <span class="sub">Entram só leads com status Novo e celular, que nunca receberam uma primeira mensagem.</span>
+  <label for="cNome">Nome</label>
+  <input id="cNome" maxlength="80" placeholder="Ex.: Barbearias de Bauru">
+  <fieldset class="quem" id="cQuem"><legend>Quem entra</legend>
+    <div class="tres">
+      <div><label for="cSeg">Segmento</label><select id="cSeg"></select></div>
+      <div><label for="cCid">Cidade</label><select id="cCid"></select></div>
+      <div><label for="cTipo">Tipo</label><select id="cTipo"><option value="">Todos os tipos</option></select></div>
+    </div>
+    <label class="marcar"><input type="checkbox" id="cNota"> Só empresas com nota acima de 4,5</label>
+  </fieldset>
+  <p class="sub" id="cFixos" hidden>Os filtros ficam como na criação. Para incluir leads novos que passaram a se encaixar, use Atualizar fila no cartão da campanha.</p>
+  <div class="linha-rot"><label for="cModelo">Mensagem de abordagem</label><button type="button" id="cNovaMsg">Nova mensagem</button></div>
+  <select id="cModelo"></select>
+  <label id="cPreviaRot">Prévia</label>
+  <p class="previa" id="cPrevia" aria-labelledby="cPreviaRot"></p>
+  <label for="cLimite">Limite de primeiras mensagens por dia</label>
+  <input id="cLimite" type="number" min="1" max="500" aria-describedby="cLimiteSub">
+  <span class="sub" id="cLimiteSub"></span>
+  <p class="contagem" id="cConta" role="status"></p>
+  <p class="erro" id="cErro" role="alert"></p>
+  <div class="botoes">
+    <button class="btn primario" id="cSalvar" type="submit">Criar campanha</button>
+    <button class="btn" type="button" data-fecha>Cancelar</button>
+  </div>
+</form></dialog>
+
+<dialog id="rDlg" class="foco" aria-labelledby="rCampRot"><div class="corpo" id="rCorpo" tabindex="-1">
+  <button class="btn icone fechar" type="button" data-fecha data-ico="x" aria-label="Fechar a Prospecção rápida"></button>
+  <div class="r-topo">
+    <span id="rCampRot">Campanha: <b id="rCamp"></b></span>
+    <span class="sub" id="rCont"></span>
+    <button class="btn icone" type="button" id="rAjudaBtn" aria-label="Atalhos do teclado" title="Atalhos (?)"><kbd>?</kbd></button>
+  </div>
+  <p class="alerta" id="rHorario" hidden></p>
+  <div class="r-painel" id="rAtalhos" hidden>
+    <h3>Atalhos</h3>
+    <dl class="atalhos-lista">
+      <dt><kbd>Enter</kbd></dt><dd>Abrir no WhatsApp. Depois, confirmar que enviou.</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Não enviei, voltar ou fechar.</dd>
+      <dt><kbd>P</kbd></dt><dd>Pular: <kbd>1</kbd> número errado, <kbd>2</kbd> não é o perfil, <kbd>3</kbd> depois.</dd>
+      <dt><kbd>Ctrl+Enter</kbd></dt><dd>Editar o texto. Dentro do texto, abrir no WhatsApp.</dd>
+      <dt><kbd>E</kbd></dt><dd>Abrir o Exemplo grátis do lead.</dd>
+      <dt><kbd>D</kbd></dt><dd>Mostrar ou esconder os detalhes do lead.</dd>
+      <dt><kbd>?</kbd></dt><dd>Mostrar ou esconder esta ajuda.</dd>
+    </dl>
+  </div>
+  <p class="carregando" id="rCarregando">Carregando o próximo lead…</p>
+  <div id="rTrabalho" hidden>
+    <div class="r-lead" id="rLead"></div>
+    <label for="rTexto" id="rTextoRot">Mensagem</label>
+    <textarea id="rTexto" maxlength="4000"></textarea>
+    <p class="alerta forte" id="rFalta" hidden></p>
+    <p class="alerta" id="rNomeLongo" hidden></p>
+    <div class="teclas" id="rTeclas">
+      <button class="btn primario" type="button" id="rAbrir" data-ico="zap">Abrir no WhatsApp <kbd>Enter</kbd></button>
+      <button class="btn" type="button" id="rPularBtn">Pular <kbd>P</kbd></button>
+      <button class="btn" type="button" id="rEditar">Editar texto <kbd>Ctrl+Enter</kbd></button>
+      <button class="btn" type="button" id="rExemplo">Exemplo grátis <kbd>E</kbd></button>
+      <button class="btn" type="button" id="rDetBtn" aria-expanded="false">Detalhes <kbd>D</kbd></button>
+    </div>
+    <div class="r-painel" id="rPular" hidden>
+      <h3>Por que pular este lead?</h3>
+      <div class="botoes" id="rMotivos"></div>
+    </div>
+    <div class="r-painel conf" id="rConf" hidden>
+      <h3 id="rConfTitulo">Você enviou a mensagem?</h3>
+      <span class="sub" id="rConfSub"></span>
+      <div class="botoes">
+        <button class="btn primario" type="button" id="rSim">Sim, enviei <kbd>Enter</kbd></button>
+        <button class="btn" type="button" id="rNao">Não enviei <kbd>Esc</kbd></button>
+        <button class="btn" type="button" id="rReabrir" style="margin-left:auto">Abrir o WhatsApp de novo</button>
+      </div>
+    </div>
+  </div>
+  <div class="r-fim" id="rFim" hidden>
+    <h3 id="rFimTitulo"></h3>
+    <p id="rFimTexto"></p>
+    <p id="rFimResumo"></p>
+    <div class="botoes"><button class="btn primario" type="button" id="rFimFechar">Fechar <kbd>Enter</kbd></button></div>
+  </div>
+</div></dialog>`);
+
+for (const id of ["telaProsp", "telaBiblio", "mDlg", "cDlg", "rDlg"]) comIcones($(id));
+for (const [v, t] of Object.entries(ETAPAS)) {
+  $("bEtapa").append(el("option", {value:v, textContent:t}));
+  $("mEtapa").append(el("option", {value:v, textContent:t}));
+}
+for (const [v, t] of Object.entries(TIPOS)) $("cTipo").append(el("option", {value:v, textContent:t}));
+
+// ---------- Biblioteca: mensagens ----------
+let leadExemplo = null, editando = null, aoSalvarModelo = null;
+
+// um lead real para as prévias: novo, bem avaliado e com cidade
+async function exemploLead() {
+  if (leadExemplo) return leadExemplo;
+  try {
+    const ls = await api("/api/leads?status=novo&nota_alta=1");
+    leadExemplo = ls.find(l => l.whatsapp && l.cidade) || ls[0] || (await api("/api/leads"))[0] || null;
+  } catch { leadExemplo = null; }
+  return leadExemplo;
+}
+
+// a mensagem fixa (Configurações, neste navegador) vira o primeiro modelo, uma vez só
+async function garantirFixa() {
+  if (localStorage.getItem("fixaNaBiblioteca")) return;
+  const [ativos, arquivados] = await Promise.all([api("/api/modelos"), api("/api/modelos?arquivados=1")]);
+  if (!ativos.length && !arquivados.length) {
+    try {
+      await api("/api/modelos", {nome:"Mensagem fixa", etapa:"abordagem", texto:$("msg").value});
+      aviso('Sua mensagem fixa agora também está na Biblioteca, como "Mensagem fixa".');
+    } catch (e) { if (e.codigo === "rede") throw e; }  // texto inválido: segue sem o modelo
+  }
+  localStorage.setItem("fixaNaBiblioteca", "1");
+}
+
+async function carregarBiblioteca() {
+  let modelos;
+  try {
+    await garantirFixa();
+    const q = new URLSearchParams({arquivados:$("bVer").value});
+    if ($("bEtapa").value) q.set("etapa", $("bEtapa").value);
+    modelos = await api("/api/modelos?" + q);
+  } catch (e) {
+    $("bLista").replaceChildren(el("p", {className:"vazio-p erro", textContent:e.message}));
+    return;
+  }
+  if (!modelos.length) {
+    const arquivadas = $("bVer").value === "1";
+    $("bLista").replaceChildren(el("div", {className:"vazio-p"},
+      el("p", {textContent: arquivadas ? "Nenhuma mensagem arquivada." :
+        "Nenhuma mensagem aqui ainda. Crie as mensagens que você usa no WhatsApp; as campanhas usam as de primeira abordagem."}),
+      !arquivadas && el("button", {className:"btn primario", type:"button", textContent:"Criar mensagem", onclick: () => editarModelo()})));
+    return;
+  }
+  $("bLista").replaceChildren(...modelos.map(cartaoModelo));
+}
+
+function cartaoModelo(m) {
+  const uso = !m.usos ? "Ainda não usada em envios confirmados." :
+    `Usada em ${plural(m.usos, "envio confirmado", "envios confirmados")}. ` +
+    `${plural(m.respostas, "respondeu", "responderam")} (${Math.round(100 * m.respostas / m.usos)}%).`;
+  return el("article", {className:"cartao-p" + (m.arquivado ? " apagado" : "")},
+    el("div", {className:"topo"}, el("h2", {textContent:m.nome}), el("span", {className:"selo etapa", textContent:ETAPAS[m.etapa] || m.etapa})),
+    el("p", {className:"texto-m", textContent:m.texto}),
+    el("span", {className:"sub", textContent:uso}),
+    el("div", {className:"botoes"},
+      el("button", {className:"btn", type:"button", textContent:"Editar", ariaLabel:`Editar ${m.nome}`, onclick: () => editarModelo(m)}),
+      el("button", {className:"btn", type:"button", textContent: m.arquivado ? "Restaurar" : "Arquivar",
+        ariaLabel:`${m.arquivado ? "Restaurar" : "Arquivar"} ${m.nome}`, onclick: () => arquivarModelo(m, !m.arquivado)})));
+}
+
+async function arquivarModelo(m, arquivar) {
+  try { await api(`/api/modelos/${m.id}`, {arquivado:arquivar}); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  carregarBiblioteca();
+  aviso(arquivar ? `"${m.nome}" foi arquivada.` : `"${m.nome}" voltou para as ativas.`,
+        {acao:{rotulo:"Desfazer", fn: () => arquivarModelo(m, !arquivar)}});
+}
+
+function editarModelo(m = null, etapa = "abordagem") {
+  editando = m;
+  $("mTitulo").textContent = m ? "Editar mensagem" : "Nova mensagem";
+  $("mNome").value = m?.nome || "";
+  $("mEtapa").value = m?.etapa || etapa;
+  $("mTexto").value = m?.texto || "";
+  $("mErro").textContent = "";
+  previaModelo();
+  $("mDlg").showModal();
+  (m ? $("mTexto") : $("mNome")).focus();
+  exemploLead().then(previaModelo);
+}
+
+function previaModelo() {
+  const texto = $("mTexto").value, l = leadExemplo;
+  $("mConta").textContent = `${texto.length} de 4000 caracteres`;
+  $("mPreviaRot").textContent = l ? `Prévia com ${l.nome}` : "Prévia";
+  const {pronto, faltando, desconhecidas} = preencher(texto, l);
+  $("mPrevia").textContent = pronto.trim() ? pronto : "";
+  const alertas = [];
+  if (desconhecidas.length) alertas.push(`Esta variável não existe: ${desconhecidas.join(", ")}. Use os botões acima do texto.`);
+  if (l && faltando.length) alertas.push(`Este lead não tem ${chaves(faltando)}, então o espaço fica vazio. Na Prospecção rápida o LeadFlow avisa antes de abrir.`);
+  $("mAlerta").textContent = alertas.join(" ");
+  $("mAlerta").hidden = !alertas.length;
+}
+
+for (const v of VARIAVEIS) $("mDlg").querySelector(".vars").append(el("button", {type:"button", textContent:`{${v}}`,
+  title: v === "empresa" || v === "nome" ? "Nome da empresa no Google" : "",
+  onclick: () => { const t = $("mTexto"); t.setRangeText(`{${v}}`, t.selectionStart, t.selectionEnd, "end"); t.focus(); previaModelo(); }}));
+$("mTexto").oninput = previaModelo;
+$("mDlg").addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.ctrlKey) { ev.preventDefault(); $("mForm").requestSubmit(); } });
+$("mDlg").addEventListener("close", () => { aoSalvarModelo = null; });
+
+$("mForm").onsubmit = async ev => {
+  ev.preventDefault();
+  const dados = {nome:$("mNome").value.trim(), etapa:$("mEtapa").value, texto:$("mTexto").value};
+  if (!dados.nome) { $("mErro").textContent = "Dê um nome para a mensagem."; $("mNome").focus(); return; }
+  if (!dados.texto.trim()) { $("mErro").textContent = "Escreva o texto da mensagem."; $("mTexto").focus(); return; }
+  $("mSalvar").disabled = true;
+  let id = editando?.id;
+  try {
+    if (editando) await api(`/api/modelos/${editando.id}`, dados);
+    else id = (await api("/api/modelos", dados)).id;
+  } catch (e) { $("mErro").textContent = e.message; return; }
+  finally { $("mSalvar").disabled = false; }
+  const depois = aoSalvarModelo;
+  $("mDlg").close();
+  aviso("Mensagem salva.");
+  if (tela === "biblioteca") carregarBiblioteca();
+  depois?.(id, dados.etapa);
+};
+$("bNova").onclick = () => editarModelo();
+$("bEtapa").onchange = $("bVer").onchange = carregarBiblioteca;
+
+// ---------- Prospecção: campanhas ----------
+let campEditada = null, previaPedido = 0, atrasoPrevia, modelosAbordagem = [], exemploCamp = null;
+
+const resumoFiltros = f => [f.segmento && cap(f.segmento), f.cidade, f.uf, f.tipo && TIPOS[f.tipo], f.nota_alta && "nota acima de 4,5"]
+  .filter(Boolean).join(" · ") || "Todos os leads novos";
+
+async function carregarCampanhas() {
+  let campanhas;
+  try {
+    await garantirFixa().catch(() => {});
+    campanhas = await api("/api/campanhas");
+  } catch (e) {
+    $("pLista").replaceChildren(el("p", {className:"vazio-p erro", textContent:e.message}));
+    return;
+  }
+  if (!campanhas.length) {
+    $("pLista").replaceChildren(el("div", {className:"vazio-p"},
+      el("p", {textContent:"Nenhuma campanha ainda. Uma campanha junta os leads novos de um segmento e cidade com a sua mensagem de abordagem, para você enviar um por vez, só no teclado."}),
+      el("button", {className:"btn primario", type:"button", textContent:"Criar a primeira campanha", onclick: () => abrirCampanha()})));
+    return;
+  }
+  $("pLista").replaceChildren(...campanhas.map(cartaoCampanha));
+}
+
+function cartaoCampanha(c) {
+  const f = c.funil, b = (texto, fn, primario = false) =>
+    el("button", {className:"btn" + (primario ? " primario" : ""), type:"button", textContent:texto, onclick:fn});
+  const botoes = [];
+  if (c.estado === "ativa") {
+    const rotulo = !c.pendentes ? "Fila vazia" : c.hoje >= c.limite_diario ? "Limite de hoje atingido" : f.abordados ? "Continuar" : "Começar";
+    const continuar = b(rotulo, () => abrirRapida(c), true);
+    continuar.disabled = !c.pendentes;
+    botoes.push(continuar, b("Editar", () => abrirCampanha(c)), b("Pausar", () => mudarEstado(c, "pausada")),
+                b("Atualizar fila", () => atualizarFila(c)), b("Encerrar", () => mudarEstado(c, "encerrada")));
+  } else if (c.estado === "pausada") {
+    botoes.push(b("Retomar", () => mudarEstado(c, "ativa"), true), b("Editar", () => abrirCampanha(c)), b("Encerrar", () => mudarEstado(c, "encerrada")));
+  } else if (c.pendentes) {  // encerrada com um item que ficou aberto: falta dizer se a mensagem foi enviada
+    botoes.push(b("Responder o item aberto", () => abrirRapida(c), true));
+  }
+  return el("article", {className:"cartao-p" + (c.estado === "encerrada" ? " apagado" : "")},
+    el("div", {className:"topo"}, el("h2", {textContent:c.nome}), el("span", {className:"selo " + c.estado, textContent:ESTADOS[c.estado]})),
+    el("span", {className:"sub", textContent:`Mensagem: ${c.modelo}` + (c.audio ? ` · Áudio: ${c.audio}` : "")}),
+    el("span", {className:"sub", textContent:resumoFiltros(c.filtros)}),
+    el("div", {className:"numeros"},
+      el("div", {}, el("b", {textContent:`${c.hoje} de ${c.limite_diario}`}), el("span", {textContent:"primeiras mensagens hoje"})),
+      el("div", {}, el("b", {textContent:c.pendentes}), el("span", {textContent:"na fila"}))),
+    el("ol", {className:"funil", ariaLabel:"Funil da campanha"},
+      ...[["abordados", "abordados"], ["responderam", "respostas"], ["interessados", "interessados"], ["vendas", "vendas"]]
+        .map(([k, t]) => el("li", {title:`${f[k]} ${t}`}, el("b", {textContent:f[k]}), t))),
+    botoes.length && el("div", {className:"botoes"}, ...botoes));
+}
+
+async function mudarEstado(c, estado) {
+  if (estado === "encerrada" && !confirm(`Encerrar a campanha "${c.nome}"? Os leads que ainda não receberam mensagem saem da fila e ela não volta a ser ativada.`)) return;
+  try { await api(`/api/campanhas/${c.id}`, {estado}); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  carregarCampanhas();
+  if (estado === "pausada") aviso(`"${c.nome}" foi pausada.`, {acao:{rotulo:"Desfazer", fn: () => mudarEstado(c, "ativa")}});
+  else if (estado === "ativa") aviso(`"${c.nome}" está ativa de novo.`);
+  else aviso(`"${c.nome}" foi encerrada.`);
+}
+
+async function atualizarFila(c) {
+  try {
+    const d = await api(`/api/campanhas/${c.id}/atualizar-fila`, {});
+    aviso(d.adicionados ? `${plural(d.adicionados, "lead novo entrou", "leads novos entraram")} na fila de "${c.nome}".` : "Nenhum lead novo se encaixa nesta campanha.");
+  } catch (e) { aviso(e.message, {erro:true}); return; }
+  carregarCampanhas();
+}
+
+async function carregarModelosAbordagem(manter = null) {
+  modelosAbordagem = await api("/api/modelos?etapa=abordagem");
+  const opcoesM = modelosAbordagem.map(m => el("option", {value:m.id, textContent:m.nome}));
+  if (campEditada) opcoesM.unshift(el("option", {value:"", textContent:`Manter a atual: ${campEditada.modelo}`}));
+  $("cModelo").replaceChildren(...opcoesM);
+  if (manter != null) $("cModelo").value = manter;
+}
+
+async function abrirCampanha(c = null) {
+  campEditada = c; exemploCamp = null;
+  let res;
+  try {
+    [res] = await Promise.all([api("/api/resumo"), carregarModelosAbordagem(), exemploLead(), api("/api/config").then(x => cfgProsp = x)]);
+  } catch (e) { aviso(e.message, {erro:true}); return; }
+  $("cTitulo").textContent = c ? "Editar campanha" : "Nova campanha";
+  $("cSalvar").textContent = c ? "Salvar" : "Criar campanha";
+  $("cSalvar").disabled = false;
+  $("cErro").textContent = ""; $("cConta").textContent = "";
+  $("cNome").value = c?.nome || "";
+  opcoes($("cSeg"), "Todos os segmentos", res.segmento, cap);
+  opcoes($("cCid"), "Todas as cidades", res.cidade || {});
+  const f = c?.filtros || {};
+  $("cSeg").value = f.segmento || ""; $("cCid").value = f.cidade || ""; $("cTipo").value = f.tipo || ""; $("cNota").checked = !!f.nota_alta;
+  $("cQuem").disabled = !!c; $("cFixos").hidden = !c;
+  $("cLimite").value = c ? c.limite_diario : Math.min(30, cfgProsp.limite_global);
+  $("cLimiteSub").textContent = `Vale também o limite geral de ${cfgProsp.limite_global} por dia (Configurações), somando todas as campanhas e os envios fora delas.`;
+  previaCampanha();
+  $("cDlg").showModal();
+  $("cNome").focus();
+  if (!c) contarCampanha();
+}
+
+function filtrosCampanha() {
+  const f = {};
+  if ($("cSeg").value) f.segmento = $("cSeg").value;
+  if ($("cCid").value) f.cidade = $("cCid").value;
+  if ($("cTipo").value) f.tipo = $("cTipo").value;
+  if ($("cNota").checked) f.nota_alta = 1;
+  return f;
+}
+
+async function contarCampanha() {
+  const pedido = ++previaPedido;
+  $("cConta").textContent = "Contando os leads…";
+  try {
+    const d = await api("/api/campanhas/previa", {filtros:filtrosCampanha()});
+    if (pedido !== previaPedido) return;  // o filtro mudou enquanto contava
+    const fora = Object.entries(d.ficam_fora).filter(([, n]) => n);
+    const soma = fora.reduce((t, [, n]) => t + n, 0);
+    $("cConta").textContent = `${plural(d.entram, "lead entra", "leads entram")} na fila` + (!soma ? "." :
+      `. ${plural(soma, "fica", "ficam")} de fora: ${fora.map(([k, n]) => `${n} ${FORA[k]?.[n === 1 ? 0 : 1] || k}`).join(", ")}.`);
+    $("cSalvar").disabled = !d.entram;
+    exemploCamp = d.exemplo_lead;
+    previaCampanha();
+  } catch (e) { if (pedido === previaPedido) $("cConta").textContent = e.message; }
+}
+
+function previaCampanha() {
+  const l = exemploCamp || leadExemplo;
+  const m = modelosAbordagem.find(x => $("cModelo").value ? String(x.id) === $("cModelo").value : x.nome === campEditada?.modelo);
+  if (!m) {
+    $("cPreviaRot").textContent = "Prévia";
+    $("cPrevia").textContent = modelosAbordagem.length ? (campEditada ? "A mensagem atual continua." : "") :
+      "Você ainda não tem mensagem de primeira abordagem. Crie uma em Nova mensagem.";
+    return;
+  }
+  $("cPreviaRot").textContent = l ? `Prévia com ${l.nome}` : "Prévia";
+  $("cPrevia").textContent = preencher(m.texto, l).pronto;
+}
+
+for (const id of ["cSeg", "cCid", "cTipo", "cNota"])
+  $(id).addEventListener("change", () => { clearTimeout(atrasoPrevia); atrasoPrevia = setTimeout(contarCampanha, 200); });
+$("cModelo").onchange = previaCampanha;
+$("cNovaMsg").onclick = () => {
+  aoSalvarModelo = async (id, etapa) => {
+    await carregarModelosAbordagem(etapa === "abordagem" ? id : null).catch(e => aviso(e.message, {erro:true}));
+    previaCampanha();
+  };
+  editarModelo(null, "abordagem");
+};
+
+$("cForm").onsubmit = async ev => {
+  ev.preventDefault();
+  const nome = $("cNome").value.trim(), limite = Number($("cLimite").value);
+  const erro = t => { $("cErro").textContent = t; };
+  if (!nome) { erro("Dê um nome para a campanha."); $("cNome").focus(); return; }
+  if (!Number.isInteger(limite) || limite < 1 || limite > 500) { erro("O limite por dia vai de 1 a 500."); $("cLimite").focus(); return; }
+  if (!campEditada && !$("cModelo").value) { erro("Escolha a mensagem de abordagem."); $("cModelo").focus(); return; }
+  $("cSalvar").disabled = true;
+  try {
+    if (campEditada) {
+      const dados = {nome, limite_diario:limite};
+      if ($("cModelo").value) dados.modelo_id = Number($("cModelo").value);  // vazio = manter a mensagem atual
+      await api(`/api/campanhas/${campEditada.id}`, dados);
+      aviso("Campanha salva.");
+    } else {
+      const d = await api("/api/campanhas", {nome, modelo_id:Number($("cModelo").value), audio_id:null,
+                                             filtros:filtrosCampanha(), limite_diario:limite});
+      aviso(`Campanha criada com ${plural(d.entram, "lead", "leads")} na fila.`);
+    }
+  } catch (e) { erro(e.message); $("cSalvar").disabled = false; return; }
+  $("cDlg").close();
+  carregarCampanhas();
+};
+$("pNova").onclick = () => abrirCampanha();
+
+// ---------- Prospecção rápida ----------
+// estados: carregando | pronto | pular | aguardando | fim
+const R = {camp:null, item:null, lead:null, texto:"", faltando:[], chave:null, estado:"", ocupado:false,
+           enviados:0, pulados:0, hoje:0, limite:0, falhou:null, detalhes:false};
+
+function diasTrabalho(texto) {
+  const dias = new Set();
+  for (const parte of String(texto || "1-6").split(",")) {
+    const [a, b = a] = parte.split("-").map(Number);
+    for (let d = a; d <= b; d++) dias.add(d % 7);  // 1 = segunda ... 7 = domingo; getDay() usa 0 para domingo
+  }
+  return dias;
+}
+function avisoHorario() {
+  const agora = new Date(), hm = agora.toTimeString().slice(0, 5);
+  const fora = !diasTrabalho(cfgProsp.dias_uteis).has(agora.getDay()) || hm < cfgProsp.horario_inicio || hm >= cfgProsp.horario_fim;
+  const dias = {"1-5":"de segunda a sexta", "1-6":"de segunda a sábado", "1-7":"todos os dias"}[cfgProsp.dias_uteis] || "nos dias configurados";
+  $("rHorario").textContent = `Fora do horário comercial (${dias}, das ${cfgProsp.horario_inicio} às ${cfgProsp.horario_fim}). Você pode enviar, mas a mensagem pode chegar numa hora ruim.`;
+  $("rHorario").hidden = !fora;
+}
+
+function estado(nome) {
+  R.estado = nome;
+  $("rCarregando").hidden = nome !== "carregando";
+  $("rTrabalho").hidden = !["pronto", "pular", "aguardando"].includes(nome);
+  $("rTeclas").hidden = nome !== "pronto";
+  $("rPular").hidden = nome !== "pular";
+  $("rConf").hidden = nome !== "aguardando";
+  $("rFim").hidden = nome !== "fim";
+  $("rTextoRot").textContent = nome === "aguardando" ? "Texto enviado (ajuste se mudou algo no WhatsApp)" : `Mensagem (modelo "${R.camp?.modelo || ""}")`;
+  if (nome === "pronto") $("rCorpo").focus();
+  if (nome === "pular") $("rMotivos").querySelector("button").focus();
+  if (nome === "aguardando") $("rSim").focus();
+  if (nome === "fim") $("rFimFechar").focus();
+}
+
+async function abrirRapida(c) {
+  Object.assign(R, {camp:c, enviados:0, pulados:0, hoje:c.hoje, limite:c.limite_diario, falhou:null, chave:null});
+  $("rCamp").textContent = c.nome;
+  $("rCont").textContent = "";
+  $("rAtalhos").hidden = true;
+  try { cfgProsp = await api("/api/config"); } catch { /* fica a última configuração lida */ }
+  avisoHorario();
+  estado("carregando");
+  $("rDlg").showModal();
+  carregarProximo();
+}
+
+async function carregarProximo() {
+  estado("carregando");
+  let d;
+  try { d = await api(`/api/campanhas/${R.camp.id}/proximo`); }
+  catch (e) { fim("erro", e.message); return; }
+  if (d.fim) { fim(d.motivo); return; }
+  // proteção: o mesmo item recusado de novo pararia a tela num laço
+  if (R.falhou === d.item.id && d.item.estado !== "aberto") {
+    fim("erro", "Este lead não pode ser aberto agora e a fila não conseguiu passar para o próximo. Feche e confira a campanha.");
+    return;
+  }
+  Object.assign(R, {item:d.item, lead:d.lead, texto:d.texto, faltando:d.faltando, chave:d.item.chave || null, hoje:d.hoje, limite:d.limite});
+  $("rCont").textContent = `Hoje ${d.hoje} de ${d.limite} · ${plural(d.restantes, "lead", "leads")} na fila`;
+  mostrarLead(d.lead);
+  $("rTexto").value = d.texto;
+  avisosTexto();
+  if (d.item.estado !== "aberto") { estado("pronto"); return; }
+  $("rTexto").value = localStorage.getItem(chaveTexto(d.item.id)) || d.texto;  // o texto que foi aberto, se editado
+  // ficou aberto da última vez (LeadFlow fechado no meio): pergunta antes de seguir
+  if (!R.chave) {
+    try { R.chave = (await api(`/api/fila/${d.item.id}/abrir`, {texto:d.texto})).chave; }
+    catch (e) { R.falhou = d.item.id; aviso(e.message + " Pule este lead (P) para seguir.", {erro:true}); estado("pronto"); return; }
+  }
+  $("rConfTitulo").textContent = `Você enviou a mensagem para ${d.lead.nome}?`;
+  $("rConfSub").textContent = "Você abriu o WhatsApp para este lead e não confirmou. Só conta como enviada se você confirmar aqui.";
+  estado("aguardando");
+}
+
+function mostrarLead(l) {
+  const frio = l.contato === "concedida" ? "pediu contato" : "contato frio";
+  const links = [];
+  if (l.maps_url) links.push(el("a", {href:l.maps_url, target:"_blank", rel:"noopener", textContent:"Google Maps"}));
+  if (/^https?:\/\//i.test(l.site_atual || "")) links.push(el("a", {href:l.site_atual, target:"_blank", rel:"noopener",
+    textContent: l.tipo === "site_ruim" ? "Site atual" : "Rede social"}));
+  const det = el("dl", {className:"dados", id:"rDetalhes", hidden:!R.detalhes},
+    el("dt", {textContent:"Endereço"}), el("dd", {textContent:l.endereco || "—"}),
+    el("dt", {textContent:"Observação"}), el("dd", {textContent:l.observacao || "—"}),
+    links.length && el("dt", {textContent:"Links"}), links.length && el("dd", {className:"links"}, ...links));
+  $("rDetBtn").setAttribute("aria-expanded", R.detalhes);
+  $("rLead").replaceChildren(avatar(l), el("div", {},
+    el("h2", {textContent:l.nome}),
+    el("div", {className:"r-linha"}, estrelas(l), l.tipo && selo(l.tipo),
+      el("span", {className:"prio " + nivel(l.prioridade), textContent:l.prioridade, title:"Prioridade de 0 a 100"})),
+    el("div", {className:"r-linha sub"}, `${cap(l.segmento)} · ${l.cidade}, ${l.uf} · ${l.telefone || ""}`,
+      el("span", {className:"frio", title:"Ainda não houve conversa com este número", textContent:frio})),
+    l.problemas && el("span", {className:"probs", textContent:"Problemas no site: " + l.problemas}),
+    det));
+}
+
+const chaveTexto = id => "textoAberto:" + id;
+const esquecerTexto = () => localStorage.removeItem(chaveTexto(R.item.id));
+
+// variável vazia bloqueia até editar; nome comprido do Google só avisa
+const precisaEditar = () => R.faltando.length > 0 && $("rTexto").value === R.texto;
+function avisosTexto() {
+  const nome = R.lead?.nome || "";
+  $("rFalta").textContent = `Este lead não tem ${chaves(R.faltando)}: o espaço ficou vazio no texto. Edite a mensagem (Ctrl+Enter) antes de abrir.`;
+  $("rFalta").hidden = !precisaEditar();
+  const longo = R.texto.includes(nome) && (nome.length > 40 || /\s[|–—-]\s/.test(nome));
+  $("rNomeLongo").textContent = `O nome no Google é comprido ("${nome}"). Confira se ele fica natural na mensagem.`;
+  $("rNomeLongo").hidden = !longo;
+  $("rAbrir").disabled = precisaEditar();
+}
+$("rTexto").oninput = avisosTexto;
+
+// abre a conversa no app do computador ou no WhatsApp Web (Configurações); nada é enviado sozinho
+function abrirWhatsApp(numero, texto) {
+  const t = encodeURIComponent(texto);
+  if (cfgProsp.abrir_em === "web") window.open(`https://web.whatsapp.com/send?phone=${numero}&text=${t}`, "leadflowWhatsApp");
+  else location.href = `whatsapp://send?phone=${numero}&text=${t}`;
+}
+
+async function abrirItem() {
+  if (R.ocupado || R.estado !== "pronto") return;
+  const texto = $("rTexto").value.trim();
+  if (!texto) { aviso("A mensagem está vazia.", {erro:true}); $("rTexto").focus(); return; }
+  if (precisaEditar()) { aviso("Preencha o que faltou no texto antes de abrir.", {erro:true}); $("rTexto").focus(); return; }
+  R.ocupado = true;
+  try {
+    R.chave = (await api(`/api/fila/${R.item.id}/abrir`, {texto})).chave;
+  } catch (e) {
+    R.ocupado = false;
+    if (["limite", "pausada", "encerrada"].includes(e.codigo)) { carregarProximo(); return; }
+    aviso(e.message, {erro:true});
+    if (BLOQUEIOS.includes(e.codigo)) { R.falhou = R.item.id; carregarProximo(); }
+    return;
+  }
+  R.ocupado = false;
+  localStorage.setItem(chaveTexto(R.item.id), texto);  // se o LeadFlow fechar antes da confirmação
+  abrirWhatsApp(R.lead.whatsapp, texto);
+  $("rConfTitulo").textContent = `Você enviou a mensagem para ${R.lead.nome}?`;
+  $("rConfSub").textContent = "Envie no WhatsApp e volte aqui. Abrir a conversa não conta: só conta se você confirmar.";
+  estado("aguardando");
+}
+
+async function confirmarItem() {
+  if (R.ocupado || R.estado !== "aguardando") return;
+  const texto = $("rTexto").value.trim();
+  if (!texto) { aviso("Escreva o texto que você enviou.", {erro:true}); $("rTexto").focus(); return; }
+  R.ocupado = true; $("rSim").disabled = true;
+  let d;
+  try { d = await api(`/api/fila/${R.item.id}/confirmar`, {chave:R.chave, texto}); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  finally { R.ocupado = false; $("rSim").disabled = false; }
+  R.enviados++; R.hoje++; R.chave = null; esquecerTexto();
+  if (d.aviso === "descadastrado") aviso(`Envio registrado, mas ${R.lead.nome} pediu para não receber mais mensagens.`, {erro:true});
+  else aviso(`Envio para ${R.lead.nome} registrado. Retorno em ${dataBr(d.proximo_contato)}.`);
+  carregarProximo();
+}
+
+async function desistirItem() {
+  if (R.ocupado || R.estado !== "aguardando") return;
+  R.ocupado = true;
+  try { await api(`/api/fila/${R.item.id}/desistir`, {}); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  finally { R.ocupado = false; }
+  R.chave = null; R.item.estado = "pendente"; esquecerTexto();
+  aviso("Nada foi registrado. O lead continua na fila.");
+  estado("pronto");
+}
+
+async function pularItem(motivo) {
+  if (R.ocupado || !["pular", "pronto"].includes(R.estado)) return;
+  R.ocupado = true;
+  try { await api(`/api/fila/${R.item.id}/pular`, {motivo}); }
+  catch (e) { aviso(e.message, {erro:true}); estado("pronto"); return; }
+  finally { R.ocupado = false; }
+  R.pulados++; R.chave = null; esquecerTexto();
+  const rotulo = PULAR.find(([m]) => m === motivo)[1].toLowerCase();
+  aviso(motivo === "depois" ? `${R.lead.nome} foi para o fim da fila.` : `${R.lead.nome} saiu da fila (${rotulo}).`);
+  carregarProximo();
+}
+
+const FIM = {
+  limite:["Limite de hoje atingido", "Você chegou ao limite de primeiras mensagens de hoje. Amanhã a fila continua daqui."],
+  vazia:["Fila vazia", "Todos os leads desta campanha já foram vistos. No cartão da campanha, Atualizar fila inclui leads novos que passaram a se encaixar."],
+  pausada:["Campanha pausada", "Retome a campanha na tela de Prospecção para continuar."],
+  encerrada:["Campanha encerrada", "Esta campanha não recebe mais envios."],
+  erro:["Não foi possível continuar", ""],
+};
+function fim(motivo, texto = "") {
+  const [titulo, explicacao] = FIM[motivo] || FIM.vazia;
+  $("rFimTitulo").textContent = titulo;
+  $("rFimTexto").textContent = texto || explicacao;
+  $("rFimResumo").textContent = `Nesta sessão: ${plural(R.enviados, "mensagem enviada", "mensagens enviadas")} e ${plural(R.pulados, "lead pulado", "leads pulados")}. ` +
+    `Hoje nesta campanha: ${R.hoje} de ${R.limite}.`;
+  $("rCont").textContent = `Hoje ${R.hoje} de ${R.limite}`;
+  estado("fim");
+}
+
+PULAR.forEach(([motivo, rotulo], i) => $("rMotivos").append(
+  el("button", {className:"btn", type:"button", onclick: () => pularItem(motivo)}, el("kbd", {textContent:i + 1}), " " + rotulo)));
+$("rMotivos").append(el("button", {className:"btn", type:"button", style:"margin-left:auto", onclick: () => estado("pronto")},
+  "Voltar ", el("kbd", {textContent:"Esc"})));
+
+const editarTexto = () => { const t = $("rTexto"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); };
+function alternarDetalhes() {
+  R.detalhes = !R.detalhes;
+  $("rDetalhes").hidden = !R.detalhes;
+  $("rDetBtn").setAttribute("aria-expanded", R.detalhes);
+}
+const abrirExemplo = () => window.open("/exemplo/" + encodeURIComponent(R.lead.place_id), "_blank", "noopener");
+const alternarAjuda = () => { $("rAtalhos").hidden = !$("rAtalhos").hidden; };
+
+$("rAbrir").onclick = abrirItem;
+$("rPularBtn").onclick = () => estado("pular");
+$("rEditar").onclick = editarTexto;
+$("rExemplo").onclick = abrirExemplo;
+$("rDetBtn").onclick = alternarDetalhes;
+$("rAjudaBtn").onclick = alternarAjuda;
+$("rSim").onclick = confirmarItem;
+$("rNao").onclick = desistirItem;
+$("rReabrir").onclick = () => abrirWhatsApp(R.lead.whatsapp, $("rTexto").value.trim());
+$("rFimFechar").onclick = () => $("rDlg").close();
+
+// atalhos: valem fora dos campos de texto, exceto Esc e Ctrl+Enter
+$("rDlg").addEventListener("cancel", ev => ev.preventDefault());  // o Esc é tratado abaixo
+$("rDlg").addEventListener("keydown", ev => {
+  const campo = ev.target.matches("textarea, input, select");
+  if (ev.key === "Escape") {
+    ev.preventDefault();
+    if (!$("rAtalhos").hidden) return alternarAjuda();
+    if (campo) return $("rCorpo").focus();
+    if (R.estado === "aguardando") return desistirItem();
+    if (R.estado === "pular") return estado("pronto");
+    return $("rDlg").close();
+  }
+  if (ev.key === "Enter" && ev.ctrlKey) {
+    ev.preventDefault();
+    if (R.estado === "aguardando") return confirmarItem();
+    if (R.estado === "pronto") return campo ? abrirItem() : editarTexto();
+    return;
+  }
+  if (campo || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+  if (ev.key === "Enter" && ev.target.matches("button, a")) return;  // o botão em foco faz a ação dele
+  const k = ev.key.toLowerCase();
+  // "?" no teclado americano e no ABNT2 (Shift + a tecla ao lado do Shift direito)
+  if (k === "?" || ev.shiftKey && ["Slash", "IntlRo"].includes(ev.code)) { ev.preventDefault(); return alternarAjuda(); }
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    if (R.estado === "pronto") return abrirItem();
+    if (R.estado === "aguardando") return confirmarItem();
+    if (R.estado === "fim") return $("rDlg").close();
+    return;
+  }
+  if (R.estado === "pular" && ["1", "2", "3"].includes(k)) { ev.preventDefault(); return pularItem(PULAR[Number(k) - 1][0]); }
+  if (R.estado !== "pronto") return;
+  const acoes = {p: () => estado("pular"), e: abrirExemplo, d: alternarDetalhes};
+  if (acoes[k]) { ev.preventDefault(); acoes[k](); }
+});
+$("rDlg").addEventListener("close", () => {
+  if (R.estado === "aguardando")
+    aviso(`${R.lead.nome} ficou aguardando confirmação. Na próxima vez, a fila pergunta por ele primeiro.`);
+  R.estado = "";
+  if (tela === "prospeccao") carregarCampanhas();
+});
+
+// ---------- Configurações: limite, horário e onde abrir o WhatsApp ----------
+const cartaoCfg = el("div", {className:"cartao"});
+cartaoCfg.innerHTML = `
+  <h2>Prospecção</h2>
+  <span class="sub">Vale para todas as campanhas e para os envios fora delas.</span>
+  <div class="cfg-grade">
+    <div><label for="cfgLimite">Limite de primeiras mensagens por dia</label><input id="cfgLimite" type="number" min="1" max="500"></div>
+    <div><label for="cfgAbrir">Abrir as conversas no</label>
+      <select id="cfgAbrir"><option value="desktop">WhatsApp do computador</option><option value="web">WhatsApp Web</option></select></div>
+    <div><label for="cfgDias">Dias de trabalho</label>
+      <select id="cfgDias"><option value="1-5">Segunda a sexta</option><option value="1-6">Segunda a sábado</option><option value="1-7">Todos os dias</option></select></div>
+    <div><label for="cfgIni">Horário comercial</label>
+      <div class="horas"><input id="cfgIni" type="time" aria-label="Início do horário comercial"> às <input id="cfgFim" type="time" aria-label="Fim do horário comercial"></div></div>
+  </div>
+  <p class="sub">Fora do horário, a Prospecção rápida avisa, mas não impede o envio.</p>`;
+$("telaConfig").querySelector(".cartao").before(cartaoCfg);
+
+function mostrarCfg() {
+  $("cfgLimite").value = cfgProsp.limite_global;
+  $("cfgAbrir").value = cfgProsp.abrir_em;
+  if (![...$("cfgDias").options].some(o => o.value === cfgProsp.dias_uteis))
+    $("cfgDias").append(el("option", {value:cfgProsp.dias_uteis, textContent:cfgProsp.dias_uteis}));
+  $("cfgDias").value = cfgProsp.dias_uteis;
+  $("cfgIni").value = cfgProsp.horario_inicio; $("cfgFim").value = cfgProsp.horario_fim;
+}
+async function guardarCfg(dados) {
+  if (await salvarConfig(dados)) { Object.assign(cfgProsp, dados); aviso("Configuração salva."); }
+  else mostrarCfg();  // não gravou: volta ao valor salvo
+}
+$("cfgLimite").onchange = () => {
+  const n = Number($("cfgLimite").value);
+  if (!Number.isInteger(n) || n < 1 || n > 500) { aviso("O limite por dia vai de 1 a 500.", {erro:true}); mostrarCfg(); return; }
+  guardarCfg({limite_global:n});
+};
+$("cfgAbrir").onchange = () => guardarCfg({abrir_em:$("cfgAbrir").value});
+$("cfgDias").onchange = () => guardarCfg({dias_uteis:$("cfgDias").value});
+$("cfgIni").onchange = $("cfgFim").onchange = () => {
+  if (!$("cfgIni").value || !$("cfgFim").value || $("cfgIni").value >= $("cfgFim").value) {
+    aviso("O horário de início precisa vir antes do fim.", {erro:true}); mostrarCfg(); return;
+  }
+  guardarCfg({horario_inicio:$("cfgIni").value, horario_fim:$("cfgFim").value});
+};
+api("/api/config").then(c => { cfgProsp = c; mostrarCfg(); }).catch(() => mostrarCfg());
+
+// ---------- troca de tela (chamado por irPara no index.html) ----------
+window.aoAbrirTela = v => {
+  if (v === "prospeccao") carregarCampanhas();
+  else if (v === "biblioteca") carregarBiblioteca();
+  else if (v === "config") api("/api/config").then(c => { cfgProsp = c; mostrarCfg(); }).catch(() => {});
+};
