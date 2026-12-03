@@ -48,6 +48,13 @@ fieldset.quem:disabled { opacity:.65; }
 #cLimite { width:120px; }
 #cDlg, #mDlg { width:min(700px,94vw); }
 
+/* envios confirmados de uma campanha */
+.enviados { list-style:none; padding:0; margin:14px 0 0; max-height:60vh; overflow:auto; }
+.enviados li { display:flex; gap:14px; align-items:flex-start; justify-content:space-between; padding:12px 0; border-top:1px solid var(--linha); }
+.enviados li > div { min-width:0; }
+.enviados .texto-m { -webkit-line-clamp:2; color:var(--suave); margin-top:4px; }
+.enviados .btn { padding:7px 12px; font-size:14px; flex:none; }
+
 /* Prospecção rápida */
 dialog.foco { width:min(880px,96vw); }
 .r-topo { display:flex; align-items:center; gap:10px 16px; flex-wrap:wrap; padding-right:44px; font-size:14.5px; }

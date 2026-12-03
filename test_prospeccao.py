@@ -321,6 +321,29 @@ class TesteHTTP(BancoTemporario):
         self.assertEqual(self.pedir_json("POST", item + "/pular", {"motivo": "numero_errado"})[0], 409)
         self.assertEqual(self.pedir_json("POST", "/api/fila/999999999999999999999/abrir", {"texto": texto})[0], 404)
 
+    def test_rotas_desfazer_envio(self):
+        with closing(app.conectar()) as con:
+            modelo = prospeccao.criar_modelo(con, "Abordagem", "abordagem", "Oi, {empresa}!")
+            with con:
+                con.execute("UPDATE leads SET nome='Studio', telefone='5514999990001', destinatario='5514999990001'")
+        _, campanha = self.pedir_json("POST", "/api/campanhas", {
+            "nome": "Campanha", "modelo_id": modelo, "filtros": {}, "limite_diario": 5,
+        })
+        _, dados = self.pedir_json("GET", f'/api/campanhas/{campanha["id"]}/proximo')
+        item = f'/api/fila/{dados["item"]["id"]}'
+        _, aberta = self.pedir_json("POST", item + "/abrir", {"texto": "Oi"})
+        self.assertEqual(self.pedir_json("POST", item + "/confirmar", aberta | {"texto": "Oi"})[0], 200)
+        status, enviados = self.pedir_json("GET", f'/api/campanhas/{campanha["id"]}/enviados')
+        self.assertEqual((status, [e["chave"] for e in enviados]), (200, [aberta["chave"]]))
+        self.assertEqual(self.pedir_json("GET", "/api/campanhas/99/enviados")[0], 404)
+
+        status, desfeito = self.pedir_json("POST", "/api/envios/desfazer", {"chave": aberta["chave"]})
+        self.assertEqual((status, desfeito), (200, {"ok": True, "status": "novo", "voltou_para_fila": True}))
+        status, erro = self.pedir_json("POST", "/api/envios/desfazer", {"chave": aberta["chave"]})
+        self.assertEqual((status, erro["codigo"]), (404, "envio_inexistente"))
+        self.assertEqual(self.pedir_json("POST", "/api/envios/desfazer", {})[0], 400)
+        self.assertEqual(self.pedir_json("GET", f'/api/campanhas/{campanha["id"]}/enviados'), (200, []))
+
     def test_abrir_varios_sem_confirmar_respeita_limite(self):
         with closing(app.conectar()) as con:
             modelo = prospeccao.criar_modelo(con, "Abordagem", "abordagem", "Oi")
@@ -731,3 +754,97 @@ class TesteConfirmacao(BancoTemporario):
         self.assertIsNone(self.con.execute("SELECT primeira_abordagem_em FROM destinatarios").fetchone()[0])
         resultado = prospeccao.confirmar_envio(self.con, "a", "Olá", "chave-01")
         self.assertEqual(resultado["proximo_contato"], "2026-12-10")
+
+
+class TesteDesfazerEnvio(BancoCampanhas):
+    """Um "Sim, enviei" clicado por engano pode ser desfeito."""
+
+    def proximo(self, campanha):
+        return prospeccao.proximo_item(self.con, campanha, app.whatsapp)
+
+    def confirmar_pela_fila(self, campanha):
+        item = self.proximo(campanha)["item"]["id"]
+        chave = prospeccao.abrir_item(self.con, item, "Oi")["chave"]
+        prospeccao.confirmar_item(self.con, item, chave, "Oi")
+        return item, chave
+
+    def test_desfazer_envio_da_fila_devolve_lead_e_item(self):
+        telefone = self.lead("a", 1)
+        campanha = self.campanha()
+        item, chave = self.confirmar_pela_fila(campanha)
+        self.assertEqual(prospeccao.abordagens_hoje(self.con), 1)
+        self.assertEqual([e["place_id"] for e in prospeccao.enviados_campanha(self.con, campanha)], ["a"])
+
+        resultado = prospeccao.desfazer_envio(self.con, chave)
+
+        self.assertEqual(resultado, {"ok": True, "status": "novo", "voltou_para_fila": True})
+        lead = self.con.execute("SELECT status, ultimo_contato, proximo_contato FROM leads").fetchone()
+        self.assertEqual(tuple(lead), ("novo", "", ""))
+        fila = self.con.execute("SELECT estado, motivo, chave FROM fila WHERE id=?", (item,)).fetchone()
+        self.assertEqual(tuple(fila), ("pendente", "", None))
+        destino = self.con.execute("SELECT primeira_abordagem_em, ultimo_envio_em FROM destinatarios WHERE telefone=?",
+                                   (telefone,)).fetchone()
+        self.assertEqual(tuple(destino), (None, None))
+        self.assertEqual(prospeccao.abordagens_hoje(self.con), 0)
+        self.assertEqual(prospeccao.listar_campanhas(self.con)[0]["funil"]["abordados"], 0)
+        self.assertEqual(prospeccao.enviados_campanha(self.con, campanha), [])
+        self.assertEqual(app.mensagens_do_lead(self.con, "a"), [])
+        self.assertEqual(self.proximo(campanha)["item"], {"id": item, "estado": "pendente"})
+        with self.assertRaises(prospeccao.EnvioInexistente):
+            prospeccao.desfazer_envio(self.con, chave)
+
+    def test_desfazer_envio_manual_devolve_item_bloqueado_na_fila(self):
+        self.lead("a", 1)
+        campanha = self.campanha()
+        prospeccao.confirmar_envio(self.con, "a", "Oi", "manual-1")
+        self.assertEqual(self.proximo(campanha), {"fim": True, "motivo": "vazia"})
+
+        resultado = prospeccao.desfazer_envio(self.con, "manual-1")
+
+        self.assertEqual(resultado, {"ok": True, "status": "novo", "voltou_para_fila": False})
+        self.assertEqual(self.proximo(campanha)["item"]["estado"], "pendente")
+
+    def test_desfazer_preserva_abordagem_antiga_e_outros_envios(self):
+        telefone = self.lead("a", 1, status="contatado")
+        with self.con:
+            self.con.execute("UPDATE destinatarios SET primeira_abordagem_em='2026-11-01 10:00:00' WHERE telefone=?",
+                             (telefone,))
+        prospeccao.confirmar_envio(self.con, "a", "Retorno", "retorno-1")
+        self.assertEqual(self.con.execute("SELECT tipo FROM eventos").fetchone()[0], "retorno")
+
+        resultado = prospeccao.desfazer_envio(self.con, "retorno-1")
+
+        self.assertEqual(resultado["status"], "contatado")
+        primeira = self.con.execute("SELECT primeira_abordagem_em FROM destinatarios").fetchone()[0]
+        self.assertEqual(primeira, "2026-11-01 10:00:00")
+        tipos = [r[0] for r in self.con.execute("SELECT tipo FROM eventos ORDER BY id")]
+        self.assertEqual(tipos, ["envio_desfeito"])
+
+    def test_chave_invalida(self):
+        with self.assertRaises(ValueError):
+            prospeccao.desfazer_envio(self.con, "")
+        with self.assertRaises(prospeccao.EnvioInexistente):
+            prospeccao.desfazer_envio(self.con, "nao-existe")
+        with self.assertRaises(prospeccao.CampanhaInexistente):
+            prospeccao.enviados_campanha(self.con, 99)
+
+    def test_desfazer_envio_antigo_sem_chave_no_evento(self):
+        self.lead("a", 1)
+        campanha = self.campanha()
+        _, chave = self.confirmar_pela_fila(campanha)
+        with self.con:  # envios confirmados antes desta versão não guardavam a chave no evento
+            self.con.execute("UPDATE eventos SET detalhe='{}'")
+        prospeccao.desfazer_envio(self.con, chave)
+        self.assertEqual(prospeccao.abordagens_hoje(self.con), 0)
+        self.assertEqual(prospeccao.listar_campanhas(self.con)[0]["hoje"], 0)
+
+    def test_desfazer_em_campanha_encerrada_nao_volta_para_a_fila(self):
+        self.lead("a", 1)
+        campanha = self.campanha()
+        item, chave = self.confirmar_pela_fila(campanha)
+        prospeccao.editar_campanha(self.con, campanha, {"estado": "encerrada"})
+        resultado = prospeccao.desfazer_envio(self.con, chave)
+        self.assertEqual(resultado, {"ok": True, "status": "novo", "voltou_para_fila": False})
+        fila = self.con.execute("SELECT estado, motivo FROM fila WHERE id=?", (item,)).fetchone()
+        self.assertEqual(tuple(fila), ("bloqueado", "encerrada"))
+        self.assertEqual(prospeccao.previa_campanha(self.con, {}, app.filtrar_leads)["entram"], 1)

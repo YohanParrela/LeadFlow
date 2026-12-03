@@ -275,12 +275,113 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
                 primeira_abordagem_em=excluded.primeira_abordagem_em, ultimo_envio_em=excluded.ultimo_envio_em
         """, (destinatario, primeira_abordagem or quando, quando))
         evento = "retorno" if primeira_abordagem else "abordado"
-        registrar_evento(con, evento, place_id, destinatario, campanha_id)
+        registrar_evento(con, evento, place_id, destinatario, campanha_id, {"chave": chave})
         con.execute("""
             UPDATE leads SET status=CASE status WHEN 'novo' THEN 'contatado' ELSE status END,
                              ultimo_contato=?, proximo_contato=? WHERE place_id=?
         """, (hoje, retorno, place_id))
         return {"ok": True, "proximo_contato": retorno, "aviso": aviso, "repetida": False}
+
+
+class EnvioInexistente(LookupError):
+    """Não há envio confirmado com essa chave (ou ele já foi desfeito)."""
+
+
+def _evento_do_envio(con, chave, msg):
+    """O evento abordado/retorno gravado junto com a mensagem. Envios antigos não guardam a chave no
+    evento: vale o do mesmo lead e campanha gravado no mesmo instante (mesma transação)."""
+    return con.execute("""
+        SELECT id, destinatario FROM eventos
+        WHERE tipo IN ('abordado', 'retorno') AND place_id=? AND campanha_id IS ?
+          AND (json_extract(detalhe, '$.chave')=?
+               OR (json_extract(detalhe, '$.chave') IS NULL AND quando>=? AND quando<=datetime(?, '+5 seconds')))
+        ORDER BY json_extract(detalhe, '$.chave') IS NULL, quando, id LIMIT 1
+    """, (msg["place_id"], msg["campanha_id"], chave, msg["quando"], msg["quando"])).fetchone()
+
+
+def desfazer_envio(con: sqlite3.Connection, chave: str) -> dict:
+    """Desfaz um "Sim, enviei" dado por engano: a mensagem deixa de contar (fica 'desfeita'), o evento
+    sai do funil e do limite do dia, e o lead volta a ser elegível se este era o único envio."""
+    if not isinstance(chave, str) or not chave.strip():
+        raise ValueError("Informe qual envio desfazer.")
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        msg = con.execute("""
+            SELECT id, place_id, quando, campanha_id FROM mensagens WHERE chave=? AND autor='eu' AND situacao='enviada'
+        """, (chave,)).fetchone()
+        if msg is None:
+            raise EnvioInexistente
+        place_id = msg["place_id"]
+        con.execute("UPDATE mensagens SET situacao='desfeita' WHERE id=?", (msg["id"],))
+        evento = _evento_do_envio(con, chave, msg)
+        if evento is not None:
+            con.execute("DELETE FROM eventos WHERE id=?", (evento["id"],))
+        item = con.execute("SELECT id, destinatario FROM fila WHERE chave=? AND estado='enviado'", (chave,)).fetchone()
+        lead = con.execute("SELECT status, destinatario FROM leads WHERE place_id=?", (place_id,)).fetchone()
+        destinatario = ((item and item["destinatario"]) or (evento and evento["destinatario"])
+                        or (lead and lead["destinatario"]) or None)
+        registrar_evento(con, "envio_desfeito", place_id, destinatario, msg["campanha_id"], {"chave": chave})
+
+        # o número só deixa de estar abordado se este envio foi a primeira abordagem (não apaga a de antes do módulo)
+        abordado = False
+        if destinatario:
+            atual = con.execute("SELECT primeira_abordagem_em, ultimo_envio_em FROM destinatarios WHERE telefone=?",
+                                (destinatario,)).fetchone()
+            if atual is not None:
+                primeira, ultimo = atual
+                restantes = con.execute("""
+                    SELECT MIN(m.quando), MAX(m.quando) FROM mensagens m JOIN leads l ON l.place_id=m.place_id
+                    WHERE l.destinatario=? AND m.autor='eu' AND m.situacao='enviada'
+                """, (destinatario,)).fetchone()
+                if primeira == msg["quando"]:
+                    primeira = restantes[0]
+                if ultimo == msg["quando"]:
+                    ultimo = restantes[1]
+                con.execute("UPDATE destinatarios SET primeira_abordagem_em=?, ultimo_envio_em=? WHERE telefone=?",
+                            (primeira, ultimo, destinatario))
+                abordado = primeira is not None
+
+        status = lead["status"] if lead is not None else None
+        outro_envio = con.execute("""
+            SELECT MAX(quando) FROM mensagens WHERE place_id=? AND autor='eu' AND situacao='enviada'
+        """, (place_id,)).fetchone()[0]
+        if outro_envio:
+            con.execute("UPDATE leads SET ultimo_contato=? WHERE place_id=?", (outro_envio[:10], place_id))
+        elif status == "contatado" and not abordado:
+            con.execute("UPDATE leads SET status='novo', ultimo_contato='', proximo_contato='' WHERE place_id=?",
+                        (place_id,))
+            registrar_evento(con, "status", place_id, destinatario, detalhe={"de": "contatado", "para": "novo"})
+            status = "novo"
+
+        if item is not None:  # volta para a fila; em campanha encerrada fica bloqueado como os outros pendentes
+            con.execute("""
+                UPDATE fila SET chave=NULL, aberto_em=NULL, finalizado_em=NULL,
+                       estado=CASE (SELECT estado FROM campanhas WHERE id=fila.campanha_id)
+                              WHEN 'encerrada' THEN 'bloqueado' ELSE 'pendente' END,
+                       motivo=CASE (SELECT estado FROM campanhas WHERE id=fila.campanha_id)
+                              WHEN 'encerrada' THEN 'encerrada' ELSE '' END
+                WHERE id=?
+            """, (item["id"],))
+        if destinatario and not abordado:  # itens tirados da fila só porque este número tinha sido abordado
+            con.execute("""
+                UPDATE fila SET estado='pendente', motivo='', finalizado_em=NULL
+                WHERE destinatario=? AND estado='bloqueado' AND motivo='ja_abordado'
+                  AND campanha_id IN (SELECT id FROM campanhas WHERE estado IN ('ativa', 'pausada'))
+            """, (destinatario,))
+        voltou = item is not None and con.execute("SELECT estado FROM fila WHERE id=?", (item["id"],)).fetchone()[0] == "pendente"
+        return {"ok": True, "status": status, "voltou_para_fila": voltou}
+
+
+def enviados_campanha(con: sqlite3.Connection, campanha_id: int) -> list[dict]:
+    """Envios confirmados da campanha, do mais recente ao mais antigo (para conferir e desfazer)."""
+    if con.execute("SELECT 1 FROM campanhas WHERE id=?", (campanha_id,)).fetchone() is None:
+        raise CampanhaInexistente
+    return [dict(r) for r in con.execute("""
+        SELECT m.chave, m.quando, m.texto, l.place_id, l.nome, l.cidade, l.telefone
+        FROM mensagens m JOIN leads l ON l.place_id=m.place_id
+        WHERE m.campanha_id=? AND m.autor='eu' AND m.situacao='enviada' AND m.chave IS NOT NULL
+        ORDER BY m.quando DESC, m.id DESC
+    """, (campanha_id,))]
 
 
 class NomeModeloEmUso(ValueError):

@@ -510,8 +510,9 @@ def resultado_versoes(con):
 
 
 def mensagens_do_lead(con, place_id, limite=50):
-    rs = con.execute("SELECT * FROM (SELECT * FROM mensagens WHERE place_id=? ORDER BY id DESC LIMIT ?) ORDER BY id",
-                     (place_id, limite))
+    # envio desfeito (confirmado por engano) não aparece na conversa nem vai para a IA
+    rs = con.execute("SELECT * FROM (SELECT * FROM mensagens WHERE place_id=? AND situacao IS NOT 'desfeita' "
+                     "ORDER BY id DESC LIMIT ?) ORDER BY id", (place_id, limite))
     return [dict(r) for r in rs]
 
 
@@ -721,6 +722,17 @@ class Handler(BaseHTTPRequestHandler):
             with closing(conectar()) as con:
                 campanhas = prospeccao.listar_campanhas(con)
             return self.responder(200, campanhas)
+        m = re.fullmatch(r"/api/campanhas/([0-9]+)/enviados", url.path)
+        if m:
+            campanha_id = id_sqlite(m[1])
+            try:
+                if campanha_id is None:
+                    raise prospeccao.CampanhaInexistente
+                with closing(conectar()) as con:
+                    dados = prospeccao.enviados_campanha(con, campanha_id)
+            except prospeccao.CampanhaInexistente:
+                return self.erro(404, "campanha_inexistente", "Campanha não encontrada.")
+            return self.responder(200, dados)
         m = re.fullmatch(r"/api/campanhas/([0-9]+)/proximo", url.path)
         if m:
             campanha_id = id_sqlite(m[1])
@@ -778,6 +790,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self):
         url = urllib.parse.urlparse(self.path)
+        if url.path == "/api/envios/desfazer":
+            d = self.ler_json()
+            try:
+                with closing(conectar()) as con:
+                    dados = prospeccao.desfazer_envio(con, d.get("chave"))
+            except prospeccao.EnvioInexistente:
+                return self.erro(404, "envio_inexistente", "Esse envio não existe ou já foi desfeito.")
+            except ValueError as e:
+                return self.erro(400, "envio_invalido", str(e))
+            return self.responder(200, dados)
         fila = re.fullmatch(r"/api/fila/([0-9]+)/(abrir|confirmar|desistir|pular)", url.path)
         if fila:
             return self.post_fila(id_sqlite(fila[1]), fila[2])

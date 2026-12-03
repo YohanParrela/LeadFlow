@@ -131,6 +131,13 @@ document.body.insertAdjacentHTML("beforeend", `
   </div>
 </form></dialog>
 
+<dialog id="eDlg" aria-labelledby="eTitulo"><div class="corpo">
+  <button class="btn icone fechar" type="button" data-fecha data-ico="x" aria-label="Fechar"></button>
+  <h2 id="eTitulo">Envios confirmados</h2>
+  <span class="sub">Confirmou um envio por engano? Use "Não enviei": a mensagem deixa de contar e o lead volta para a fila.</span>
+  <ul class="enviados" id="eLista"></ul>
+</div></dialog>
+
 <dialog id="rDlg" class="foco" aria-labelledby="rCampRot"><div class="corpo" id="rCorpo" tabindex="-1">
   <button class="btn icone fechar" type="button" data-fecha data-ico="x" aria-label="Fechar a Prospecção rápida"></button>
   <div class="r-topo">
@@ -187,7 +194,7 @@ document.body.insertAdjacentHTML("beforeend", `
   </div>
 </div></dialog>`);
 
-for (const id of ["telaProsp", "telaBiblio", "mDlg", "cDlg", "rDlg"]) comIcones($(id));
+for (const id of ["telaProsp", "telaBiblio", "mDlg", "cDlg", "eDlg", "rDlg"]) comIcones($(id));
 for (const [v, t] of Object.entries(ETAPAS)) {
   $("bEtapa").append(el("option", {value:v, textContent:t}));
   $("mEtapa").append(el("option", {value:v, textContent:t}));
@@ -357,6 +364,7 @@ function cartaoCampanha(c) {
   } else if (c.pendentes) {  // encerrada com um item que ficou aberto: falta dizer se a mensagem foi enviada
     botoes.push(b("Responder o item aberto", () => abrirRapida(c), true));
   }
+  if (f.abordados) botoes.push(b("Ver enviados", () => verEnviados(c)));
   return el("article", {className:"cartao-p" + (c.estado === "encerrada" ? " apagado" : "")},
     el("div", {className:"topo"}, el("h2", {textContent:c.nome}), el("span", {className:"selo " + c.estado, textContent:ESTADOS[c.estado]})),
     el("span", {className:"sub", textContent:`Mensagem: ${c.modelo}` + (c.audio ? ` · Áudio: ${c.audio}` : "")}),
@@ -378,6 +386,30 @@ async function mudarEstado(c, estado) {
   if (estado === "pausada") aviso(`"${c.nome}" foi pausada.`, {acao:{rotulo:"Desfazer", fn: () => mudarEstado(c, "ativa")}});
   else if (estado === "ativa") aviso(`"${c.nome}" está ativa de novo.`);
   else aviso(`"${c.nome}" foi encerrada.`);
+}
+
+// envios confirmados da campanha; "Não enviei" desfaz um "Sim, enviei" dado por engano
+async function verEnviados(c) {
+  let lista;
+  try { lista = await api(`/api/campanhas/${c.id}/enviados`); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  $("eTitulo").textContent = `Envios confirmados: ${c.nome}`;
+  $("eLista").replaceChildren(...lista.map(m => el("li", {},
+    el("div", {},
+      el("b", {textContent:m.nome}),
+      el("span", {className:"sub", textContent:`${dataBr(m.quando.slice(0, 10))} às ${m.quando.slice(11, 16)} · ${m.telefone || ""}`}),
+      el("p", {className:"texto-m", textContent:m.texto})),
+    el("button", {className:"btn", type:"button", textContent:"Não enviei", ariaLabel:`Não enviei para ${m.nome}`,
+      onclick: async () => {
+        if (!confirm(`Desfazer o envio para ${m.nome}? A mensagem deixa de contar, o limite de hoje ganha a vaga de volta e o lead volta para a fila.`)) return;
+        const d = await desfazerEnvio(m.chave);
+        if (!d) return;
+        avisoDesfeito(m.nome, d);
+        carregarCampanhas();
+        verEnviados(c);
+      }}))));
+  if (!lista.length) $("eLista").append(el("li", {className:"sub", textContent:"Nenhum envio confirmado nesta campanha."}));
+  if (!$("eDlg").open) $("eDlg").showModal();
 }
 
 async function atualizarFila(c) {
@@ -646,9 +678,18 @@ async function confirmarItem() {
   try { d = await api(`/api/fila/${R.item.id}/confirmar`, {chave:R.chave, texto}); }
   catch (e) { aviso(e.message, {erro:true}); return; }
   finally { R.ocupado = false; $("rSim").disabled = false; }
+  const chave = R.chave, nome = R.lead.nome;
   R.enviados++; R.hoje++; R.chave = null; esquecerTexto();
-  if (d.aviso === "descadastrado") aviso(`Envio registrado, mas ${R.lead.nome} pediu para não receber mais mensagens.`, {erro:true});
-  else aviso(`Envio para ${R.lead.nome} registrado. Retorno em ${dataBr(d.proximo_contato)}.`);
+  // Enter a mais por engano: dá para desfazer por 10 segundos (depois, em "Ver enviados" no cartão da campanha)
+  const desfazer = {rotulo:"Desfazer", fn: async () => {
+    const x = await desfazerEnvio(chave);
+    if (!x) return;
+    R.enviados--; R.hoje--;
+    avisoDesfeito(nome, x);
+    if (["pronto", "fim"].includes(R.estado)) carregarProximo();  // a vaga do limite voltou
+  }};
+  if (d.aviso === "descadastrado") aviso(`Envio registrado, mas ${nome} pediu para não receber mais mensagens.`, {erro:true, acao:desfazer});
+  else aviso(`Envio para ${nome} registrado. Retorno em ${dataBr(d.proximo_contato)}.`, {acao:desfazer, segundos:10});
   carregarProximo();
 }
 
