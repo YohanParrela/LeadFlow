@@ -4,7 +4,6 @@ import html
 import http.client
 import io
 import json
-import math
 import os
 import re
 import sqlite3
@@ -154,14 +153,7 @@ def texto_do_site(url):
 
 
 def prioridade(l):
-    """0 a 100: empresa ativa, bem avaliada e fácil de contatar vem primeiro."""
-    p = min(math.log10((l["avaliacoes"] or 0) + 1) / math.log10(301), 1) * 40  # 300+ avaliações = máximo
-    nota = l["nota"] or 0
-    p += 15 if nota >= 4.5 else 8 if nota >= 4 else 0
-    p += 25 if whatsapp(l["telefone"]) else 0
-    # quem já investe em Instagram valoriza presença online; site quebrado é dor concreta
-    p += {"so_rede_social": 20, "site_ruim": 15, "sem_site": 10}.get(l["tipo"], 0)
-    return round(p)
+    return prospeccao.prioridade(l, bool(whatsapp(l["telefone"])))
 
 
 def montar_prompt(l, acao, extra="", vendedor="", historico=(), site_exemplo=None):
@@ -476,7 +468,7 @@ def filtrar_leads(con, q, *, limite=2000):
     if q.get("hoje"):
         sql += " AND " + PARA_HOJE
         args.append(date.today().isoformat())
-    leads = [dict(r) | {"whatsapp": whatsapp(r["telefone"]), "prioridade": prioridade(r)} for r in con.execute(sql, args)]
+    leads = [prospeccao.ficha_lead(r, whatsapp) for r in con.execute(sql, args)]
     leads.sort(key=lambda l: (l["segmento"] or "", -l["prioridade"], l["nome"] or ""))
     return leads[:limite]
 
@@ -729,6 +721,17 @@ class Handler(BaseHTTPRequestHandler):
             with closing(conectar()) as con:
                 campanhas = prospeccao.listar_campanhas(con)
             return self.responder(200, campanhas)
+        m = re.fullmatch(r"/api/campanhas/([0-9]+)/proximo", url.path)
+        if m:
+            campanha_id = id_sqlite(m[1])
+            try:
+                if campanha_id is None:
+                    raise prospeccao.CampanhaInexistente
+                with closing(conectar()) as con:
+                    dados = prospeccao.proximo_item(con, campanha_id, whatsapp)
+            except prospeccao.CampanhaInexistente:
+                return self.erro(404, "campanha_inexistente", "Campanha não encontrada.")
+            return self.responder(200, dados)
         if url.path == "/api/cidades":
             try:
                 return self.responder(200, cidades(q.get("uf", "")))
@@ -775,6 +778,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self):
         url = urllib.parse.urlparse(self.path)
+        fila = re.fullmatch(r"/api/fila/([0-9]+)/(abrir|confirmar|desistir|pular)", url.path)
+        if fila:
+            return self.post_fila(id_sqlite(fila[1]), fila[2])
         campanha = re.fullmatch(r"/api/campanhas(?:/(previa|[0-9]+)(/atualizar-fila)?)?", url.path)
         if campanha and (campanha[1], campanha[2]) != ("previa", "/atualizar-fila"):
             return self.post_campanha(campanha[1], campanha[2] is not None)
@@ -928,6 +934,33 @@ class Handler(BaseHTTPRequestHandler):
             return self.erro(409, e.codigo, str(e))
         except ValueError as e:
             return self.erro(400, "campanha_invalida", str(e))
+        return self.responder(200, dados)
+
+    def post_fila(self, item_id, acao):
+        d = self.ler_json()
+        try:
+            if item_id is None:
+                raise prospeccao.ItemInexistente
+            with closing(conectar()) as con:
+                dados = {"ok": True}
+                if acao == "abrir":
+                    dados = prospeccao.abrir_item(con, item_id, d.get("texto"))
+                elif acao == "confirmar":
+                    dados = prospeccao.confirmar_item(con, item_id, d.get("chave"), d.get("texto"))
+                elif acao == "desistir":
+                    prospeccao.desistir_item(con, item_id)
+                else:
+                    prospeccao.pular_item(con, item_id, d.get("motivo"))
+        except prospeccao.ItemInexistente:
+            return self.erro(404, "item_inexistente", "Item da fila não encontrado.")
+        except prospeccao.ConflitoProspeccao as e:
+            return self.erro(409, e.codigo, str(e))
+        except prospeccao.EnvioInvalido as e:
+            if str(e) == "lead_inexistente":
+                return self.erro(404, "lead_inexistente", "Lead não encontrado.")
+            return self.erro(409, "sem_celular", "Esse lead não tem um celular válido.")
+        except ValueError as e:
+            return self.erro(400, "fila_invalida", str(e))
         return self.responder(200, dados)
 
     def log_message(self, *a):
