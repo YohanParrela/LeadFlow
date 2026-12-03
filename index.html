@@ -111,6 +111,8 @@
   select.status { border:0; border-radius:6px; padding:4px 30px 4px 10px; font-size:13.5px; font-weight:500; background-size:14px; background-position:right 9px center; }
   select.status[data-v=novo] { background-color:#E8EEFF; color:#2F4FC4; }
   select.status[data-v=contatado] { background-color:#E1F0FB; color:#1F6FA8; }
+  select.status[data-v=respondeu] { background-color:#FFF4D6; color:#8A5300; }
+  select.status[data-v=interessado] { background-color:#F0E9FF; color:var(--roxo); }
   select.status[data-v=negociando] { background-color:#E3F6E8; color:#1E7A3C; }
   select.status[data-v=vendido] { background-color:#C9EED6; color:#0F5F2C; font-weight:600; }
   select.status[data-v="sem interesse"] { background-color:#EEF0F3; color:var(--suave); }
@@ -188,6 +190,8 @@
            background:var(--tinta); color:#fff; font-size:14px; box-shadow:0 12px 32px rgba(17,26,46,.25); pointer-events:auto; }
   .aviso.erro { background:var(--perigo); color:#fff; }
   .aviso button { background:none; border:0; padding:0; color:inherit; font-weight:700; text-decoration:underline; cursor:pointer; }
+  kbd { font:600 11.5px/1 inherit; padding:3px 6px; border:1px solid currentColor; border-radius:5px; opacity:.75; }
+  #confTexto { height:130px; }
 
   @media (max-width:1100px) {
     .app { grid-template-columns:210px 1fr; }
@@ -300,7 +304,7 @@
 
 <section id="telaConfig" hidden>
   <h1>Configurações</h1>
-  <p class="lead-sub">O perfil e a mensagem fixa ficam salvos neste navegador.</p>
+  <p class="lead-sub">O perfil fica salvo no LeadFlow. A mensagem fixa fica salva neste navegador.</p>
   <div class="cartao">
     <h2>Seu perfil para a IA</h2>
     <label for="vendedor">Seu nome, cidade e o que você oferece. Se quiser, preço e prazo. A IA usa isso para se apresentar e responder sobre valores.</label>
@@ -313,7 +317,7 @@
   </div>
   <div class="cartao">
     <h2>O que está funcionando</h2>
-    <p class="sub">Para cada primeira mensagem enviada pelo LeadFlow: quantos leads receberam e quantos responderam (mensagem do cliente colada no assistente) ou foram para Negociando ou Vendido.</p>
+    <p class="sub">Para cada primeira mensagem que você confirmou ter enviado: quantos leads receberam e quantos responderam (mensagem do cliente colada no assistente) ou foram para Negociando ou Vendido. Abrir o WhatsApp ou copiar sem confirmar não conta.</p>
     <div id="versoes"></div>
   </div>
   <div class="cartao">
@@ -351,6 +355,18 @@
   <div id="detCorpo"></div>
 </div></dialog>
 
+<dialog id="confirmar" aria-labelledby="confTitulo" aria-describedby="confSub"><div class="corpo">
+  <h2 id="confTitulo">Você enviou a mensagem?</h2>
+  <span class="sub" id="confSub"></span>
+  <label for="confTexto">Texto enviado (ajuste se mudou algo no WhatsApp)</label>
+  <textarea id="confTexto"></textarea>
+  <p id="confErro" class="erro" role="alert"></p>
+  <div class="botoes">
+    <button class="btn primario" id="confSim">Sim, enviei <kbd>Enter</kbd></button>
+    <button class="btn" id="confNao">Não enviei <kbd>Esc</kbd></button>
+  </div>
+</div></dialog>
+
 <dialog id="ia" aria-labelledby="iaTitulo"><div class="corpo">
   <h2 id="iaTitulo"></h2>
   <span class="sub" id="iaSub"></span>
@@ -383,7 +399,8 @@ const SEGMENTOS = ["dentista","advogado","clínica estética","academia","pet sh
   "chaveiro","gráfica","fotógrafo","buffet","espaço de eventos","personal trainer","estúdio de pilates","ótica",
   "despachante","arquiteto","engenheiro civil","estética automotiva","assistência técnica celular","móveis planejados"];
 const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
-const STATUS = {"novo":"Novo", "contatado":"Contatado", "negociando":"Negociando", "vendido":"Vendido", "sem interesse":"Sem interesse"};
+const STATUS = {"novo":"Novo", "contatado":"Contatado", "respondeu":"Respondeu", "interessado":"Interessado",
+                "negociando":"Negociando", "vendido":"Vendido", "sem interesse":"Sem interesse"};
 const TIPOS = {sem_site:"Sem site", so_rede_social:"Só rede social", site_ruim:"Site ruim"};
 const MSG = `Olá, tudo bem? Me chamo Yohan Parrela, sou desenvolvedor de sites aqui de Bauru.
 
@@ -477,10 +494,36 @@ function marcarKpis() {
 
 // configurações
 // chave nova para não trazer de volta o modelo antigo que possa estar salvo em "msg"
-for (const [id, chaveLocal, padrao] of [["vendedor", "vendedor", ""], ["msg", "msgFixa", MSG]]) {
-  $(id).value = localStorage.getItem(chaveLocal) || padrao;
-  $(id).oninput = () => localStorage.setItem(chaveLocal, $(id).value);
+$("msg").value = localStorage.getItem("msgFixa") || MSG;
+$("msg").oninput = () => localStorage.setItem("msgFixa", $("msg").value);
+
+// o perfil para a IA fica no banco (vale em qualquer navegador e entra no backup); o que estava neste navegador vai para lá uma vez
+async function salvarConfig(dados) {
+  try {
+    const r = await fetch("/api/config", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(dados)});
+    if (r.ok) return true;
+    aviso((await r.json().catch(() => ({}))).erro || `Não foi possível salvar as configurações (erro ${r.status}).`, {erro: true});
+  } catch { aviso("Não foi possível salvar as configurações: o LeadFlow parou de responder.", {erro: true}); }
+  return false;
 }
+async function carregarConfig() {
+  const local = localStorage.getItem("vendedor") || "";
+  $("vendedor").value = local;  // aparece já, enquanto o banco responde
+  try {
+    const r = await fetch("/api/config");
+    if (!r.ok) return;  // servidor antigo: segue com o valor deste navegador
+    const cfg = await r.json();
+    if (!cfg.vendedor && local) {
+      if (await salvarConfig({vendedor: local})) localStorage.removeItem("vendedor");
+    } else {
+      $("vendedor").value = cfg.vendedor;
+      localStorage.removeItem("vendedor");
+    }
+  } catch { /* sem resposta: fica o valor deste navegador */ }
+}
+let atrasoPerfil;
+$("vendedor").oninput = () => { clearTimeout(atrasoPerfil); atrasoPerfil = setTimeout(() => salvarConfig({vendedor: $("vendedor").value}), 600); };
+carregarConfig();
 
 // nova busca
 SEGMENTOS.forEach(s => $("segs").append(el("label", {}, el("input", {type:"checkbox", value:s}), s)));
@@ -601,17 +644,65 @@ async function salvar(id, dados) {
   return false;
 }
 const linkZap = (l, texto) => `https://wa.me/${l.whatsapp}` + (texto.trim() ? "?text=" + encodeURIComponent(texto) : "");
-// abrir o WhatsApp conta como contato: status vira "contatado", o follow-up é agendado e a mensagem vai para o histórico
-async function contatou(l, mensagens = []) {
-  if ($("detalhe").open) { avancar = !!fila; $("detalhe").close(); }
-  await salvar(l.place_id, {contatou: true, mensagens});
-  atualizar();
-}
 const textoFixo = l => $("msg").value.replaceAll("{nome}", l.nome).replaceAll("{segmento}", l.segmento || "");
+
+// celulares que já receberam uma abordagem: outra empresa com o mesmo número não deve receber a primeira mensagem de novo
+let abordados = new Set();
+async function carregarAbordados() {
+  try {
+    const ls = await (await fetch("/api/leads")).json();
+    abordados = new Set(ls.filter(x => x.status !== "novo" && x.whatsapp).map(x => x.whatsapp));
+  } catch { /* sem a lista, o aviso só não aparece; o servidor continua registrando certo */ }
+}
+const jaAbordado = l => l.status === "novo" && abordados.has(l.whatsapp);
+const AVISO_REPETIDO = "Este celular já recebeu uma abordagem por outra empresa da lista. Abrir o WhatsApp mesmo assim?";
+
+// abrir o WhatsApp não é enviar: o LeadFlow pergunta "Você enviou?" e só registra com o "Sim"
+let envio = null, confirmando = false;
+function pedirConfirmacao(l, texto, versao) {
+  envio = {l, versao, chave: crypto.randomUUID(), deFila: !!fila};  // a mesma chave em cada nova tentativa: nunca grava duas vezes
+  if ($("detalhe").open) { confirmando = true; $("detalhe").close(); }
+  $("confSub").textContent = `Para ${l.nome}. Só conta como enviada depois que você confirmar aqui.`;
+  $("confTexto").value = texto; $("confErro").textContent = "";
+  $("confirmar").returnValue = "";
+  $("confirmar").showModal();
+  $("confSim").focus();
+}
+$("confSim").onclick = async () => {
+  const e = envio, texto = $("confTexto").value.trim();
+  if (!e) return;
+  if (!texto) { $("confErro").textContent = "Escreva o texto que você enviou."; return; }
+  $("confSim").disabled = true;
+  try {
+    const r = await fetch(`/api/leads/${encodeURIComponent(e.l.place_id)}/enviado`, {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify({chave: e.chave, texto, versao: e.versao})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { $("confErro").textContent = d.erro || `Não foi possível registrar (erro ${r.status}). Tente de novo.`; return; }
+    envio = null;
+    $("confirmar").close("sim");
+    if (d.aviso === "descadastrado") aviso("Envio registrado, mas este número pediu para não receber mais mensagens.", {erro: true});
+    else aviso(`Envio registrado. Retorno marcado para ${dataBr(d.proximo_contato)}.`);
+    atualizar();
+    if (e.deFila) proximoDaFila();
+  } catch {
+    $("confErro").textContent = "O LeadFlow parou de responder. Confira o terminal e tente de novo.";
+  } finally { $("confSim").disabled = false; }
+};
+$("confNao").onclick = () => $("confirmar").close("nao");
+$("confirmar").addEventListener("close", () => {  // "Não enviei", Esc ou fechar: nada é registrado
+  if ($("confirmar").returnValue === "sim" || !envio) return;
+  const e = envio; envio = null;
+  aviso("Nada foi registrado.");
+  if (e.deFila) abrirDetalhe(e.l);  // na fila, volta para o mesmo lead
+});
+
 // WhatsApp abre a conversa com a mensagem fixa; sem celular, só o assistente de IA aparece
 function botaoZap(l) {
   return l.whatsapp && el("a", {className:"btn zap", href:linkZap(l, textoFixo(l)), target:"_blank", rel:"noopener",
-    onclick: () => contatou(l, [{autor:"eu", texto:textoFixo(l), versao:"Mensagem fixa"}])}, ico("zap"), "WhatsApp");
+    onclick: ev => {
+      if (jaAbordado(l) && !confirm(AVISO_REPETIDO)) return ev.preventDefault();
+      pedirConfirmacao(l, textoFixo(l), "Mensagem fixa");
+    }}, ico("zap"), "WhatsApp");
 }
 const botaoIA = (l, rotulo = "IA") => el("button", {className:"btn ia", title:"Assistente de IA", onclick: () => abrirIA(l)}, ico("ia"), rotulo);
 function seletorStatus(l) {
@@ -656,7 +747,7 @@ async function carregarLeads() {
     ...($("fSeg").value ? [] : [el("tr", {className:"grupo"}, el("th", {colSpan:6, scope:"colgroup"}, cap(seg), el("span", {textContent:`${ls.length} leads`})))]),
     ...ls.map(linha)]));
 }
-function atualizar() { carregarResumo(); carregarLeads(); }
+function atualizar() { carregarResumo(); carregarLeads(); carregarAbordados(); }
 
 // detalhes do lead
 let detLead = null, obsOriginal = "";
@@ -733,7 +824,8 @@ async function carregarConversa(l, lista) {
 $("detalhe").addEventListener("close", async () => {
   const obs = $("detObs").value;
   if (obs !== obsOriginal && await salvar(detLead.place_id, {observacao: obs})) detLead.observacao = obsOriginal = obs;
-  if (fila && avancar) proximoDaFila(); else fila = null;  // fechar sem mandar nem pular encerra a fila
+  if (confirmando) confirmando = false;  // fechou para perguntar "Você enviou?": a fila continua
+  else if (fila && avancar) proximoDaFila(); else fila = null;  // fechar sem mandar nem pular encerra a fila
   avancar = false;
   atualizar();
 });
@@ -741,8 +833,10 @@ $("detalhe").addEventListener("close", async () => {
 // modo fila: abre o lead novo de maior prioridade com WhatsApp; mandar ou pular leva ao próximo
 let fila = null, avancar = false;
 async function proximoDaFila() {
-  const leads = await (await fetch("/api/leads?status=novo" + ($("fNota").checked ? "&nota_alta=1" : ""))).json();
-  const l = leads.filter(x => x.whatsapp && !fila.has(x.place_id)).sort((a, b) => b.prioridade - a.prioridade)[0];
+  const [leads] = await Promise.all([
+    fetch("/api/leads?status=novo" + ($("fNota").checked ? "&nota_alta=1" : "")).then(r => r.json()), carregarAbordados()]);
+  const l = leads.filter(x => x.whatsapp && !fila.has(x.place_id) && !abordados.has(x.whatsapp))
+    .sort((a, b) => b.prioridade - a.prioridade)[0];
   if (!l) { fila = null; alert("Fila vazia: nenhum lead novo com WhatsApp."); return; }
   fila.add(l.place_id);
   abrirDetalhe(l);
@@ -798,7 +892,15 @@ function guardarSite() {
   tem ? localStorage.setItem(chaveLocal, $("iaSite").value.trim()) : localStorage.removeItem(chaveLocal);
 }
 $("iaTemSite").onchange = $("iaSite").oninput = guardarSite;
-$("iaZap").onclick = () => { $("ia").close(); contatou(leadIA, mensagensIA()); };
+// a resposta colada do cliente já chegou: grava agora; o seu texto só conta depois do "Sim, enviei"
+$("iaZap").onclick = ev => {
+  const l = leadIA, texto = $("iaTexto").value, versao = iaVersao || "Escrita à mão";
+  if (jaAbordado(l) && !confirm(AVISO_REPETIDO)) return ev.preventDefault();
+  const cliente = mensagensIA().filter(m => m.autor === "cliente");
+  if (cliente.length) salvar(l.place_id, {mensagens: cliente});
+  $("ia").close();
+  pedirConfirmacao(l, texto, versao);
+};
 $("iaFechar").onclick = () => $("ia").close();
 // copiar não é enviar: só a mensagem colada do cliente vai para a conversa; o seu texto não entra no histórico nem nas métricas
 $("iaCopiar").onclick = async () => {
