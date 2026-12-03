@@ -39,7 +39,7 @@ PLATAFORMAS_GRATIS = ("wixsite.com", "sites.google.com", "negocio.site", "blogsp
 NAVEGADOR = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                            "Chrome/130.0 Safari/537.36", "Accept-Language": "pt-BR,pt;q=0.9"}
 STATUS = ("novo", "contatado", "respondeu", "interessado", "negociando", "vendido", "sem interesse")
-DIAS_FOLLOWUP = 3  # ao abrir o WhatsApp, o próximo contato fica para daqui a N dias
+DIAS_FOLLOWUP = prospeccao.DIAS_FOLLOWUP
 IA_URL = "https://api.river.ai/v1/chat/completions"
 IA_MODELO = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
 SITUACAO = {"sem_site": "não tem site", "so_rede_social": "só tem rede social, sem site próprio",
@@ -759,6 +759,28 @@ class Handler(BaseHTTPRequestHandler):
                                  mensagem="Iniciando...")
             threading.Thread(target=executar_busca, args=(segmentos, uf, lista, bool(d.get("refazer"))), daemon=True).start()
             return self.responder(200, {"ok": True})
+        m = re.fullmatch(r"/api/leads/([^/]+)/enviado", url.path)
+        if m:
+            d = self.ler_json()
+            chave_envio, texto, versao = d.get("chave"), d.get("texto"), d.get("versao", "")
+            if not isinstance(chave_envio, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", chave_envio):
+                return self.erro(400, "chave", "A chave de confirmação é inválida.")
+            if not isinstance(texto, str) or not texto.strip():
+                return self.erro(400, "texto_invalido", "Informe o texto enviado.")
+            if not isinstance(versao, str):
+                return self.erro(400, "versao_invalida", "A versão da mensagem deve ser um texto.")
+            place_id = urllib.parse.unquote(m.group(1))
+            try:
+                with closing(conectar()) as con:
+                    resultado = prospeccao.confirmar_envio(con, place_id, texto, chave_envio, versao=versao)
+            except prospeccao.EnvioInvalido as e:
+                if str(e) == "lead_inexistente":
+                    return self.erro(404, "lead_inexistente", "Lead não encontrado.")
+                return self.erro(409, "sem_celular", "Esse lead não tem um celular válido.")
+            resposta = {"ok": resultado["ok"], "proximo_contato": resultado["proximo_contato"]}
+            if resultado["aviso"]:
+                resposta["aviso"] = resultado["aviso"]
+            return self.responder(200, resposta)
         m = re.fullmatch(r"/api/leads/([^/]+)", url.path)
         if m:
             d = self.ler_json()

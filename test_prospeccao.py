@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import closing
+from datetime import datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -173,3 +174,106 @@ class TesteHTTP(BancoTemporario):
             status, corpo = self.pedir_json("GET", "/api/config")
         self.assertEqual((status, corpo["codigo"]), (500, "interno"))
         self.assertNotIn("detalhe privado", corpo["erro"])
+
+    def test_enviado_valida_dados_e_celular(self):
+        rota = "/api/leads/p1/enviado"
+        for chave in (None, 12345678, "curta", "a" * 65, "a b c d e", "ábcdefgh"):
+            with self.subTest(chave=chave):
+                status, corpo = self.pedir_json("POST", rota, {"chave": chave, "texto": "Olá"})
+                self.assertEqual((status, corpo["codigo"]), (400, "chave"))
+        status, corpo = self.pedir_json("POST", rota, {"chave": "chave-01", "texto": " "})
+        self.assertEqual((status, corpo["codigo"]), (400, "texto_invalido"))
+        status, corpo = self.pedir_json("POST", rota, {"chave": "chave-01", "texto": "Olá"})
+        self.assertEqual((status, corpo["codigo"]), (409, "sem_celular"))
+        status, corpo = self.pedir_json("POST", "/api/leads/ausente/enviado", {"chave": "chave-02", "texto": "Olá"})
+        self.assertEqual((status, corpo["codigo"]), (404, "lead_inexistente"))
+
+    def test_enviado_confirma_pela_rota(self):
+        with closing(app.conectar()) as con, con:
+            con.execute("UPDATE leads SET destinatario='5514999990000' WHERE place_id='p1'")
+            con.execute("INSERT INTO destinatarios (telefone) VALUES ('5514999990000')")
+        rota = "/api/leads/p1/enviado"
+        pedido = {"chave": "chave-01", "texto": "  Olá!\n", "versao": "Curta"}
+        with mock.patch.object(prospeccao, "agora", return_value=datetime(2026, 12, 2, 10)):
+            for _ in range(2):
+                self.assertEqual(self.pedir_json("POST", rota, pedido),
+                                 (200, {"ok": True, "proximo_contato": "2026-12-05"}))
+        with closing(app.conectar()) as con:
+            mensagens = app.mensagens_do_lead(con, "p1")
+        self.assertEqual(len(mensagens), 1)
+        self.assertEqual((mensagens[0]["texto"], mensagens[0]["versao"]), ("  Olá!\n", "Curta"))
+
+
+class TesteConfirmacao(BancoTemporario):
+    def setUp(self):
+        super().setUp()
+        self.con = app.conectar()
+        self.addCleanup(self.con.close)
+        with self.con:
+            self.con.execute("INSERT INTO destinatarios (telefone) VALUES ('5514999990000')")
+            self.con.executemany(
+                "INSERT INTO leads (place_id, destinatario, status) VALUES (?, ?, ?)",
+                [("a", "5514999990000", "novo"), ("b", "5514999990000", "novo"), ("c", "", "vendido")],
+            )
+        relogio = mock.patch.object(prospeccao, "agora", return_value=datetime(2026, 12, 2, 10))
+        relogio.start()
+        self.addCleanup(relogio.stop)
+
+    def test_confirmar_idempotente(self):
+        primeira = prospeccao.confirmar_envio(self.con, "a", "Olá", "chave-01", versao="Curta")
+        segunda = prospeccao.confirmar_envio(self.con, "a", "Olá", "chave-01", versao="Curta")
+        self.assertEqual(primeira, {"ok": True, "proximo_contato": "2026-12-05", "aviso": None, "repetida": False})
+        self.assertEqual(segunda, primeira | {"repetida": True})
+        self.assertEqual([tuple(r) for r in self.con.execute(
+            "SELECT autor, texto, versao, origem, situacao, canal, tipo FROM mensagens")],
+            [("eu", "Olá", "Curta", "assistente", "enviada", "whatsapp_manual", "texto")])
+        self.assertEqual([r[0] for r in self.con.execute("SELECT tipo FROM eventos")], ["abordado"])
+        self.assertEqual(prospeccao.abordagens_hoje(self.con), 1)
+
+    def test_mesmo_celular_dois_leads(self):
+        prospeccao.confirmar_envio(self.con, "a", "Olá", "chave-01")
+        self.assertEqual(prospeccao.motivo_bloqueio(self.con, "b"), "ja_abordado")
+        prospeccao.confirmar_envio(self.con, "a", "Olá", "chave-02")
+        self.assertEqual([r[0] for r in self.con.execute("SELECT tipo FROM eventos ORDER BY id")], ["abordado", "retorno"])
+        self.assertEqual(prospeccao.abordagens_hoje(self.con), 1)
+
+    def test_copiar_nao_conta(self):
+        app.atualizar_lead(self.con, "a", {"contatou": True, "mensagens": [{"autor": "eu", "texto": "Olá"}]})
+        lead = self.con.execute("SELECT status, ultimo_contato, proximo_contato FROM leads WHERE place_id='a'").fetchone()
+        self.assertEqual(tuple(lead), ("novo", "", ""))
+        self.assertEqual(prospeccao.abordagens_hoje(self.con), 0)
+        self.assertEqual(self.con.execute("SELECT situacao FROM mensagens").fetchone()[0], "nao_confirmada")
+
+    def test_confirmar_descadastrado_grava_com_aviso(self):
+        with self.con:
+            self.con.execute("UPDATE destinatarios SET contato='negada'")
+        resultado = prospeccao.confirmar_envio(self.con, "a", "Olá", "chave-01")
+        self.assertEqual(resultado["aviso"], "descadastrado")
+        self.assertEqual(prospeccao.motivo_bloqueio(self.con, "a"), "descadastrado")
+        self.assertEqual(self.con.execute("SELECT situacao FROM mensagens").fetchone()[0], "enviada")
+        self.assertEqual(self.con.execute("SELECT contato FROM destinatarios").fetchone()[0], "negada")
+
+    def test_motivos_em_ordem(self):
+        self.assertEqual(prospeccao.motivo_bloqueio(self.con, "ausente"), "lead_inexistente")
+        self.assertEqual(prospeccao.motivo_bloqueio(self.con, "c"), "sem_celular")
+        self.assertIsNone(prospeccao.motivo_bloqueio(self.con, "a"))
+        with self.con:
+            self.con.execute("UPDATE leads SET status='vendido' WHERE place_id='a'")
+        self.assertEqual(prospeccao.motivo_bloqueio(self.con, "a"), "status")
+        with self.con:
+            self.con.execute("UPDATE destinatarios SET primeira_abordagem_em='2026-12-01'")
+        self.assertEqual(prospeccao.motivo_bloqueio(self.con, "a"), "ja_abordado")
+        with self.con:
+            self.con.execute("UPDATE destinatarios SET contato='negada'")
+        self.assertEqual(prospeccao.motivo_bloqueio(self.con, "a"), "descadastrado")
+
+    def test_confirmar_preserva_retorno_futuro_e_reverte_falha(self):
+        with self.con:
+            self.con.execute("UPDATE leads SET proximo_contato='2026-12-10' WHERE place_id='a'")
+        with mock.patch.object(prospeccao, "registrar_evento", side_effect=RuntimeError("falha")):
+            with self.assertRaisesRegex(RuntimeError, "falha"):
+                prospeccao.confirmar_envio(self.con, "a", "Olá", "chave-01")
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM mensagens").fetchone()[0], 0)
+        self.assertIsNone(self.con.execute("SELECT primeira_abordagem_em FROM destinatarios").fetchone()[0])
+        resultado = prospeccao.confirmar_envio(self.con, "a", "Olá", "chave-01")
+        self.assertEqual(resultado["proximo_contato"], "2026-12-10")

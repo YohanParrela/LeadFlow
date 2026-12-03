@@ -1,11 +1,13 @@
 """Persistência e regras da prospecção assistida."""
 import json
 import sqlite3
-from datetime import datetime
+from contextlib import nullcontext
+from datetime import datetime, timedelta
 from typing import Callable
 
 
 VERSAO_BANCO = 1
+DIAS_FOLLOWUP = 3
 CONFIG_PADRAO = {
     "limite_global": 30,
     "horario_inicio": "08:00",
@@ -165,3 +167,81 @@ def registrar_evento(con: sqlite3.Connection, tipo: str, place_id: str | None,
          json.dumps(detalhe if detalhe is not None else {}, ensure_ascii=False)),
     )
     return cur.lastrowid
+
+
+def _lead_para_envio(con: sqlite3.Connection, place_id: str):
+    return con.execute("""
+        SELECT l.destinatario, l.status, l.proximo_contato, d.contato, d.primeira_abordagem_em
+        FROM leads AS l LEFT JOIN destinatarios AS d ON d.telefone=l.destinatario
+        WHERE l.place_id=?
+    """, (place_id,)).fetchone()
+
+
+def motivo_bloqueio(con: sqlite3.Connection, place_id: str) -> str | None:
+    lead = _lead_para_envio(con, place_id)
+    if lead is None:
+        return "lead_inexistente"
+    destinatario, status, _, contato, primeira_abordagem = lead
+    if not destinatario:
+        return "sem_celular"
+    if contato == "negada":
+        return "descadastrado"
+    if primeira_abordagem:
+        return "ja_abordado"
+    if status != "novo":
+        return "status"
+    return None
+
+
+def abordagens_hoje(con: sqlite3.Connection) -> int:
+    hoje = agora().date()
+    amanha = hoje + timedelta(days=1)
+    return con.execute("SELECT COUNT(*) FROM eventos WHERE tipo='abordado' AND quando>=? AND quando<?",
+                       (hoje.isoformat(), amanha.isoformat())).fetchone()[0]
+
+
+class EnvioInvalido(ValueError):
+    """O lead da confirmação não existe ou não tem celular."""
+
+
+def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: str,
+                    campanha_id: int | None = None, modelo_id: int | None = None, versao: str = "") -> dict:
+    # A fila pode confirmar e finalizar o item dentro da mesma transação.
+    iniciar = not con.in_transaction
+    with con if iniciar else nullcontext():
+        if iniciar:
+            con.execute("BEGIN IMMEDIATE")
+        lead = _lead_para_envio(con, place_id)
+        if lead is None:
+            raise EnvioInvalido("lead_inexistente")
+        destinatario, _, retorno, contato, primeira_abordagem = lead
+        if not destinatario:
+            raise EnvioInvalido("sem_celular")
+        aviso = "descadastrado" if contato == "negada" else None
+        if con.execute("SELECT 1 FROM mensagens WHERE chave=?", (chave,)).fetchone():
+            return {"ok": True, "proximo_contato": retorno or "", "aviso": aviso, "repetida": True}
+
+        instante = agora()
+        quando = instante.isoformat(" ", "seconds")
+        hoje = instante.date().isoformat()
+        if not retorno or retorno <= hoje:
+            retorno = (instante.date() + timedelta(days=DIAS_FOLLOWUP)).isoformat()
+        origem = "prospeccao" if campanha_id is not None else "assistente"
+        con.execute("""
+            INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, canal, tipo,
+                                   campanha_id, modelo_id, chave)
+            VALUES (?, ?, 'eu', ?, ?, ?, 'enviada', 'whatsapp_manual', 'texto', ?, ?, ?)
+        """, (place_id, quando, texto, versao, origem, campanha_id, modelo_id, chave))
+        con.execute("""
+            INSERT INTO destinatarios (telefone, primeira_abordagem_em, ultimo_envio_em)
+            VALUES (?, ?, ?)
+            ON CONFLICT(telefone) DO UPDATE SET
+                primeira_abordagem_em=excluded.primeira_abordagem_em, ultimo_envio_em=excluded.ultimo_envio_em
+        """, (destinatario, primeira_abordagem or quando, quando))
+        evento = "retorno" if primeira_abordagem else "abordado"
+        registrar_evento(con, evento, place_id, destinatario, campanha_id)
+        con.execute("""
+            UPDATE leads SET status=CASE status WHEN 'novo' THEN 'contatado' ELSE status END,
+                             ultimo_contato=?, proximo_contato=? WHERE place_id=?
+        """, (hoje, retorno, place_id))
+        return {"ok": True, "proximo_contato": retorno, "aviso": aviso, "repetida": False}

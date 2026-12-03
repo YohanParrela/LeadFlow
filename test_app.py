@@ -160,16 +160,18 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
 
     def test_followup_e_migracao(self):
         import sqlite3, tempfile
-        from datetime import date
+        from datetime import date, timedelta
         from pathlib import Path
         from unittest import mock
         import app
+        import prospeccao
         with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
             velho = sqlite3.connect(app.DB)  # banco no formato antigo, sem as colunas novas
             velho.execute("CREATE TABLE leads (place_id TEXT PRIMARY KEY, nome TEXT, segmento TEXT, cidade TEXT, uf TEXT,"
                           " endereco TEXT, telefone TEXT, site_atual TEXT, tipo TEXT, nota REAL, avaliacoes INTEGER,"
                           " maps_url TEXT, status TEXT DEFAULT 'novo', observacao TEXT DEFAULT '', criado_em TEXT)")
-            velho.execute("INSERT INTO leads (place_id, nome, segmento, tipo, avaliacoes, telefone) VALUES ('a','A','x','sem_site',3,'')")
+            velho.execute("INSERT INTO leads (place_id, nome, segmento, tipo, avaliacoes, telefone) "
+                          "VALUES ('a','A','x','sem_site',3,'(14) 99999-0000')")
             velho.commit()
             velho.close()
             con = app.conectar()
@@ -179,6 +181,11 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             self.assertEqual(l["status"], "novo")
             self.assertEqual(l["ultimo_contato"], "")
             self.assertEqual(l["proximo_contato"], "")
+            prospeccao.confirmar_envio(con, "a", "Olá", "chave-01")
+            l = con.execute("SELECT * FROM leads").fetchone()
+            self.assertEqual(l["status"], "contatado")
+            self.assertEqual(l["ultimo_contato"], date.today().isoformat())
+            self.assertEqual(l["proximo_contato"], (date.today() + timedelta(days=app.DIAS_FOLLOWUP)).isoformat())
             app.atualizar_lead(con, "a", {"proximo_contato": date.today().isoformat()})
             self.assertEqual(app.resumo(con)["hoje"], 1)
             self.assertEqual(len(app.filtrar_leads(con, {"hoje": "1"})), 1)
@@ -230,25 +237,27 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
         from pathlib import Path
         from unittest import mock
         import app
+        import prospeccao
         with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
             con = app.conectar()
-            for pid in "abc":
-                con.execute("INSERT INTO leads (place_id, nome, status) VALUES (?, ?, 'novo')", (pid, pid.upper()))
+            for i, pid in enumerate("abc", 1):
+                con.execute("INSERT INTO leads (place_id, nome, status, destinatario) VALUES (?, ?, 'novo', ?)",
+                            (pid, pid.upper(), f"551499999000{i}"))
             con.commit()
             eu = lambda t, v="": {"autor": "eu", "texto": t, "versao": v}
             app.atualizar_lead(con, "a", {"contatou": True, "mensagens": [eu("Olá A", "Curta e direta")]})
             app.atualizar_lead(con, "a", {"mensagens": [eu("Olá A", "Curta e direta")]})  # repetido: ignorado
+            app.atualizar_lead(con, "b", {"mensagens": [eu("Olá B", "Curta e direta")]})
+            self.assertEqual(app.resultado_versoes(con), {})
+            prospeccao.confirmar_envio(con, "a", "Olá A", "chave-01", versao="Curta e direta")
+            prospeccao.confirmar_envio(con, "b", "Olá B", "chave-02", versao="Curta e direta")
             app.atualizar_lead(con, "a", {"mensagens": [{"autor": "cliente", "texto": "quanto custa?"}, eu("R$ 600", "Resposta"),
                                                         {"autor": "robô", "texto": "x"}, "lixo", eu("  ")]})
-            app.atualizar_lead(con, "b", {"mensagens": [eu("Olá B", "Curta e direta")]})
             app.atualizar_lead(con, "c", {"mensagens": [{"autor": "cliente", "texto": "oi"}]})  # contato antes do histórico
             historico = app.mensagens_do_lead(con, "a")
             self.assertEqual([(m["texto"], m["origem"], m["situacao"]) for m in historico],
-                             [("Olá A", "assistente", "nao_confirmada"), ("quanto custa?", "cliente", "recebida"),
-                              ("R$ 600", "assistente", "nao_confirmada")])
-            self.assertEqual(app.resultado_versoes(con), {})
-            con.execute("UPDATE mensagens SET situacao='enviada' WHERE texto IN ('Olá A', 'Olá B')")
-            con.commit()
+                             [("Olá A", "assistente", "nao_confirmada"), ("Olá A", "assistente", "enviada"),
+                              ("quanto custa?", "cliente", "recebida"), ("R$ 600", "assistente", "nao_confirmada")])
             self.assertEqual(app.resultado_versoes(con), {"Curta e direta": {"enviadas": 2, "respostas": 1}})
             app.atualizar_lead(con, "b", {"status": "negociando"})  # avançou sem colar resposta: conta também
             self.assertEqual(app.resumo(con)["versoes"]["Curta e direta"]["respostas"], 2)
@@ -268,7 +277,7 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             self.assertEqual(arquivos[0], "leads.db.2026-01-03")
             import sqlite3
             copia = sqlite3.connect(pasta / arquivos[1])
-            self.assertEqual(copia.execute("SELECT COUNT(*) FROM mensagens").fetchone()[0], 5)
+            self.assertEqual(copia.execute("SELECT COUNT(*) FROM mensagens").fetchone()[0], 7)
             copia.close()
 
     def test_servidor_bloqueia_outros_sites_e_mostra_exemplo(self):
