@@ -398,21 +398,24 @@ def executar_busca(segmentos, uf, lista_cidades, refazer=False):
                         progresso["mensagem"] = f"Parado: limite de {LIMITE_MENSAL} requisições do mês atingido."
                         return
                     resp = chamar_google(chave_google, f"{seg} em {cidade} - {uf}", token)
-                    con.execute("INSERT INTO uso VALUES (?,1) ON CONFLICT(mes) DO UPDATE SET requisicoes=requisicoes+1",
-                                (mes_atual(),))
-                    for l in extrair_leads(resp):
-                        destinatario = whatsapp(l["telefone"]) or ""
-                        cur = con.execute(
-                            "INSERT OR IGNORE INTO leads (place_id,nome,segmento,cidade,uf,endereco,telefone,site_atual,"
-                            "tipo,nota,avaliacoes,maps_url,problemas,criado_em,destinatario) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            (l["place_id"], l["nome"], seg, cidade, uf, l["endereco"], l["telefone"], l["site_atual"],
-                             l["tipo"], l["nota"], l["avaliacoes"], l["maps_url"], l["problemas"],
-                             datetime.now().isoformat(" ", "seconds"), destinatario))
-                        progresso["novos"] += cur.rowcount
-                        achados += cur.rowcount
-                        if cur.rowcount and destinatario:
-                            con.execute("INSERT OR IGNORE INTO destinatarios (telefone) VALUES (?)", (destinatario,))
-                    con.commit()
+                    leads = extrair_leads(resp)
+                    novos = 0
+                    with con:
+                        con.execute("INSERT INTO uso VALUES (?,1) ON CONFLICT(mes) DO UPDATE SET requisicoes=requisicoes+1",
+                                    (mes_atual(),))
+                        for l in leads:
+                            destinatario = whatsapp(l["telefone"]) or ""
+                            cur = con.execute(
+                                "INSERT OR IGNORE INTO leads (place_id,nome,segmento,cidade,uf,endereco,telefone,site_atual,"
+                                "tipo,nota,avaliacoes,maps_url,problemas,criado_em,destinatario) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                (l["place_id"], l["nome"], seg, cidade, uf, l["endereco"], l["telefone"], l["site_atual"],
+                                 l["tipo"], l["nota"], l["avaliacoes"], l["maps_url"], l["problemas"],
+                                 datetime.now().isoformat(" ", "seconds"), destinatario))
+                            novos += cur.rowcount
+                            if cur.rowcount and destinatario:
+                                con.execute("INSERT OR IGNORE INTO destinatarios (telefone) VALUES (?)", (destinatario,))
+                    progresso["novos"] += novos
+                    achados += novos
                     token = resp.get("nextPageToken")
                     if not token:
                         break
@@ -426,7 +429,6 @@ def executar_busca(segmentos, uf, lista_cidades, refazer=False):
     except Exception as e:  # mostra na página em vez de morrer calado
         progresso["mensagem"] = f"Erro: {e}"
     finally:
-        con.commit()
         con.close()
         progresso["rodando"] = False
 

@@ -80,6 +80,37 @@ class TesteChecarSite(unittest.TestCase):
 
 
 class TesteBusca(unittest.TestCase):
+    def test_busca_nao_bloqueia_gravacao(self):
+        import sqlite3, tempfile
+        from contextlib import closing
+        from functools import partial
+        from pathlib import Path
+        from unittest import mock
+        import app
+
+        def checar_site(_url):
+            with closing(sqlite3.connect(app.DB, timeout=0.2)) as con, con:
+                con.execute("UPDATE leads SET observacao='x' WHERE place_id='existente'")
+            return ["sem HTTPS"]
+
+        resposta = {"places": [{"id": "novo", "websiteUri": "https://exemplo.com",
+                               "nationalPhoneNumber": "(14) 99999-0000"}]}
+        extrair = partial(app.extrair_leads, checar=checar_site)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"), \
+                mock.patch.object(app, "chamar_google", return_value=resposta), \
+                mock.patch.object(app, "extrair_leads", side_effect=extrair), \
+                mock.patch.object(app, "chave", return_value="teste"):
+            with closing(app.conectar()) as con, con:
+                con.execute("INSERT INTO leads (place_id) VALUES ('existente')")
+            app.executar_busca(["dentista"], "SP", ["Campinas"])
+            self.assertEqual(app.progresso["mensagem"], "Concluído.")
+            with closing(app.conectar()) as con:
+                self.assertEqual(con.execute("SELECT observacao FROM leads WHERE place_id='existente'").fetchone()[0], "x")
+                self.assertEqual(con.execute("SELECT destinatario FROM leads WHERE place_id='novo'").fetchone()[0],
+                                 "5514999990000")
+                self.assertEqual(con.execute("SELECT telefone FROM destinatarios").fetchone()[0], "5514999990000")
+                self.assertEqual(app.uso_mes(con), 1)
+
     def test_busca_nao_repete_e_respeita_limite(self):
         import os, tempfile
         from pathlib import Path
