@@ -344,6 +344,17 @@ class TesteHTTP(BancoTemporario):
         self.assertEqual(self.pedir_json("POST", "/api/envios/desfazer", {})[0], 400)
         self.assertEqual(self.pedir_json("GET", f'/api/campanhas/{campanha["id"]}/enviados'), (200, []))
 
+    def test_rota_excluir_campanha(self):
+        with closing(app.conectar()) as con:
+            modelo = prospeccao.criar_modelo(con, "Abordagem", "abordagem", "Oi!")
+        _, campanha = self.pedir_json("POST", "/api/campanhas", {
+            "nome": "Campanha", "modelo_id": modelo, "filtros": {}, "limite_diario": 5,
+        })
+        rota = f'/api/campanhas/{campanha["id"]}/excluir'
+        self.assertEqual(self.pedir_json("POST", rota, {}), (200, {"ok": True}))
+        self.assertEqual(self.pedir_json("POST", rota, {})[1]["codigo"], "campanha_inexistente")
+        self.assertEqual(self.pedir_json("GET", "/api/campanhas"), (200, []))
+
     def test_abrir_varios_sem_confirmar_respeita_limite(self):
         with closing(app.conectar()) as con:
             modelo = prospeccao.criar_modelo(con, "Abordagem", "abordagem", "Oi")
@@ -848,3 +859,37 @@ class TesteDesfazerEnvio(BancoCampanhas):
         fila = self.con.execute("SELECT estado, motivo FROM fila WHERE id=?", (item,)).fetchone()
         self.assertEqual(tuple(fila), ("bloqueado", "encerrada"))
         self.assertEqual(prospeccao.previa_campanha(self.con, {}, app.filtrar_leads)["entram"], 1)
+
+
+class TesteExcluirCampanha(BancoCampanhas):
+    def test_excluir_apaga_fila_e_mantem_envios_dos_leads(self):
+        telefone = self.lead("a", 1)
+        self.lead("b", 2)
+        campanha = self.campanha()
+        item = prospeccao.proximo_item(self.con, campanha, app.whatsapp)["item"]["id"]
+        chave = prospeccao.abrir_item(self.con, item, "Oi")["chave"]
+        prospeccao.confirmar_item(self.con, item, chave, "Oi")
+
+        self.assertTrue(prospeccao.excluir_campanha(self.con, campanha))
+
+        self.assertEqual(prospeccao.listar_campanhas(self.con), [])
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM fila").fetchone()[0], 0)
+        envio = self.con.execute("SELECT situacao, campanha_id FROM mensagens").fetchone()
+        self.assertEqual(tuple(envio), ("enviada", None))
+        self.assertEqual(prospeccao.abordagens_hoje(self.con), 1)  # o envio aconteceu: continua contando
+        self.assertIsNotNone(self.con.execute("SELECT primeira_abordagem_em FROM destinatarios WHERE telefone=?",
+                                              (telefone,)).fetchone()[0])
+        self.assertEqual(prospeccao.previa_campanha(self.con, {}, app.filtrar_leads)["entram"], 1)
+        self.assertEqual(prospeccao.desfazer_envio(self.con, chave)["status"], "novo")
+        self.assertFalse(prospeccao.excluir_campanha(self.con, campanha))
+
+    def test_nao_exclui_com_item_aberto(self):
+        self.lead("a", 1)
+        campanha = self.campanha()
+        item = prospeccao.proximo_item(self.con, campanha, app.whatsapp)["item"]["id"]
+        prospeccao.abrir_item(self.con, item, "Oi")
+        with self.assertRaises(prospeccao.ConflitoProspeccao) as erro:
+            prospeccao.excluir_campanha(self.con, campanha)
+        self.assertEqual(erro.exception.codigo, "item_aberto")
+        prospeccao.desistir_item(self.con, item)
+        self.assertTrue(prospeccao.excluir_campanha(self.con, campanha))

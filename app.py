@@ -803,6 +803,16 @@ class Handler(BaseHTTPRequestHandler):
         fila = re.fullmatch(r"/api/fila/([0-9]+)/(abrir|confirmar|desistir|pular)", url.path)
         if fila:
             return self.post_fila(id_sqlite(fila[1]), fila[2])
+        m = re.fullmatch(r"/api/campanhas/([0-9]+)/excluir", url.path)
+        if m:
+            campanha_id = id_sqlite(m[1])
+            try:
+                with closing(conectar()) as con:
+                    if campanha_id is None or not prospeccao.excluir_campanha(con, campanha_id):
+                        return self.erro(404, "campanha_inexistente", "Campanha não encontrada.")
+            except prospeccao.ConflitoProspeccao as e:
+                return self.erro(409, e.codigo, str(e))
+            return self.responder(200, {"ok": True})
         campanha = re.fullmatch(r"/api/campanhas(?:/(previa|[0-9]+)(/atualizar-fila)?)?", url.path)
         if campanha and (campanha[1], campanha[2]) != ("previa", "/atualizar-fila"):
             return self.post_campanha(campanha[1], campanha[2] is not None)

@@ -627,6 +627,23 @@ def atualizar_fila(con, id: int, filtrar: Callable) -> int:
         return len(candidatos)
 
 
+def excluir_campanha(con, id: int) -> bool:
+    """Apaga a campanha e a fila dela. Envios confirmados continuam no histórico dos leads (e o número
+    continua abordado), só deixam de apontar para a campanha. Com item aberto, pede para resolver antes."""
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        if con.execute("SELECT 1 FROM campanhas WHERE id=?", (id,)).fetchone() is None:
+            return False
+        if con.execute("SELECT 1 FROM fila WHERE campanha_id=? AND estado='aberto'", (id,)).fetchone():
+            raise ConflitoProspeccao("item_aberto", "Há um lead aberto no WhatsApp sem confirmação nesta campanha. "
+                                                    "Responda se enviou ou não antes de excluir.")
+        con.execute("DELETE FROM fila WHERE campanha_id=?", (id,))
+        con.execute("UPDATE mensagens SET campanha_id=NULL WHERE campanha_id=?", (id,))
+        con.execute("UPDATE eventos SET campanha_id=NULL WHERE campanha_id=?", (id,))
+        con.execute("DELETE FROM campanhas WHERE id=?", (id,))
+        return True
+
+
 def listar_campanhas(con) -> list[dict]:
     hoje = agora().date()
     campanhas = con.execute("""

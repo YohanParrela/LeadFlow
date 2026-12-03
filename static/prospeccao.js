@@ -365,6 +365,7 @@ function cartaoCampanha(c) {
     botoes.push(b("Responder o item aberto", () => abrirRapida(c), true));
   }
   if (f.abordados) botoes.push(b("Ver enviados", () => verEnviados(c)));
+  botoes.push(b("Excluir", () => excluirCampanha(c)));
   return el("article", {className:"cartao-p" + (c.estado === "encerrada" ? " apagado" : "")},
     el("div", {className:"topo"}, el("h2", {textContent:c.nome}), el("span", {className:"selo " + c.estado, textContent:ESTADOS[c.estado]})),
     el("span", {className:"sub", textContent:`Mensagem: ${c.modelo}` + (c.audio ? ` · Áudio: ${c.audio}` : "")}),
@@ -386,6 +387,17 @@ async function mudarEstado(c, estado) {
   if (estado === "pausada") aviso(`"${c.nome}" foi pausada.`, {acao:{rotulo:"Desfazer", fn: () => mudarEstado(c, "ativa")}});
   else if (estado === "ativa") aviso(`"${c.nome}" está ativa de novo.`);
   else aviso(`"${c.nome}" foi encerrada.`);
+}
+
+// apaga a campanha e a fila; os envios confirmados ficam no histórico dos leads (para desfazer um envio, use Ver enviados)
+async function excluirCampanha(c) {
+  const envios = c.funil.abordados;
+  if (!confirm(`Excluir a campanha "${c.nome}"? A fila dela é apagada e isso não pode ser desfeito.` +
+    (envios ? `\n\n${plural(envios, "envio confirmado continua", "envios confirmados continuam")} no histórico dos leads e esses números seguem como já abordados. Se algum foi confirmado por engano, cancele e use "Ver enviados" antes.` : ""))) return;
+  try { await api(`/api/campanhas/${c.id}/excluir`, {}); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  aviso(`Campanha "${c.nome}" excluída.`);
+  carregarCampanhas();
 }
 
 // envios confirmados da campanha; "Não enviei" desfaz um "Sim, enviei" dado por engano
