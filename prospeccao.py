@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 
-VERSAO_BANCO = 2
+VERSAO_BANCO = 3
 DIAS_FOLLOWUP = 3
 VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
@@ -19,6 +19,8 @@ CAMPO_MODELO = re.compile(r"\{([^{}]*)\}")
 FILTROS_CAMPANHA = ("segmento", "cidade", "uf", "tipo", "nota_alta")
 ESTADOS_CAMPANHA = ("ativa", "pausada", "encerrada")
 MODOS_CAMPANHA = ("manual", "automatico")
+# lead com site próprio que o Yohan ainda não revisou (f = fila, l = leads); o disparo automático pula
+AGUARDA_REVISAO = "l.tipo='site_ruim' AND l.site_decisao=''"
 MOTIVOS_PREVIA = ("descadastrado", "ja_abordado", "sem_celular", "repetido", "em_outra_campanha", "status")
 MOTIVOS_PULAR = ("numero_errado", "fora_do_perfil", "depois")
 CONFIG_PADRAO = {
@@ -167,6 +169,18 @@ def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> 
             if con.execute("PRAGMA user_version").fetchone()[0] < 2:
                 _aplicar_esquema(con, ESQUEMA_V2)
                 con.execute("PRAGMA user_version=2")
+    if versao < 3 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 3:
+                # decisão do Yohan sobre o site do lead: '' = não revisado, 'mandar' ou 'nao_mandar'
+                con.execute("ALTER TABLE leads ADD COLUMN site_decisao TEXT NOT NULL DEFAULT ''")
+                # leads com site bloqueados pela trava de 04/12 voltam para a fila, agora para revisão
+                con.execute("""
+                    UPDATE fila SET estado='pendente', motivo='', finalizado_em=NULL
+                    WHERE estado='bloqueado' AND motivo='tem_site'
+                """)
+                con.execute("PRAGMA user_version=3")
 
 
 def _migrar_v1(con, normalizar):
@@ -480,6 +494,29 @@ def enviados_campanha(con: sqlite3.Connection, campanha_id: int) -> list[dict]:
     """, (campanha_id,))]
 
 
+DECISOES_SITE = ("mandar", "nao_mandar", "")
+
+
+def sites_para_revisar(con: sqlite3.Connection, campanha_id: int) -> list[dict]:
+    """Leads com site próprio na fila da campanha que esperam o Yohan olhar o site (o disparo pula esses)."""
+    if con.execute("SELECT 1 FROM campanhas WHERE id=?", (campanha_id,)).fetchone() is None:
+        raise CampanhaInexistente
+    return [dict(r) for r in con.execute(f"""
+        SELECT l.place_id, l.nome, l.cidade, l.nota, l.avaliacoes, l.site_atual, l.problemas
+        FROM fila f JOIN leads l ON l.place_id=f.place_id
+        WHERE f.campanha_id=? AND f.estado='pendente' AND {AGUARDA_REVISAO}
+        ORDER BY f.ordem DESC, f.id
+    """, (campanha_id,))]
+
+
+def decidir_site(con: sqlite3.Connection, place_id: str, decisao: str) -> bool:
+    """Grava se o disparo automático pode mandar para esse lead com site ('' desfaz). False se o lead não existe."""
+    if decisao not in DECISOES_SITE:
+        raise ValueError("Escolha mandar ou não mandar.")
+    with con:
+        return con.execute("UPDATE leads SET site_decisao=? WHERE place_id=?", (decisao, place_id)).rowcount > 0
+
+
 class NomeModeloEmUso(ValueError):
     """Já existe um modelo ativo com esse nome."""
 
@@ -771,7 +808,7 @@ def excluir_campanha(con, id: int) -> bool:
 
 def listar_campanhas(con) -> list[dict]:
     hoje = agora().date()
-    campanhas = con.execute("""
+    campanhas = con.execute(f"""
         WITH funis AS (
             SELECT campanha_id,
                    COUNT(DISTINCT CASE WHEN tipo='abordado' THEN destinatario END) AS abordados,
@@ -787,7 +824,11 @@ def listar_campanhas(con) -> list[dict]:
                COALESCE(f.hoje, 0) AS hoje, COALESCE(f.abordados, 0) AS abordados,
                COALESCE(f.responderam, 0) AS responderam, COALESCE(f.audio_aceito, 0) AS audio_aceito,
                COALESCE(f.interessados, 0) AS interessados, COALESCE(f.vendas, 0) AS vendas,
-               (SELECT COUNT(*) FROM fila WHERE campanha_id=c.id AND estado IN ('pendente', 'aberto')) AS pendentes
+               (SELECT COUNT(*) FROM fila WHERE campanha_id=c.id AND estado IN ('pendente', 'aberto')) AS pendentes,
+               CASE c.modo WHEN 'automatico' THEN (
+                   SELECT COUNT(*) FROM fila f JOIN leads l ON l.place_id=f.place_id
+                   WHERE f.campanha_id=c.id AND f.estado='pendente' AND {AGUARDA_REVISAO}
+               ) ELSE 0 END AS para_revisar
         FROM campanhas c JOIN modelos m ON m.id=c.modelo_id LEFT JOIN audios a ON a.id=c.audio_id
                          LEFT JOIN funis f ON f.campanha_id=c.id
         ORDER BY c.id DESC

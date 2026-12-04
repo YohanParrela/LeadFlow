@@ -9,9 +9,6 @@ from datetime import datetime, timedelta
 import prospeccao
 from prospeccao import ConflitoProspeccao
 
-# Quem tem site próprio (mesmo com problema) não recebe mensagem automática: fica para a abordagem manual.
-TIPOS_AUTOMATICO = ("sem_site", "so_rede_social")
-
 
 def ler_estado(con, chave: str, padrao=None):
     registro = con.execute("SELECT valor FROM config WHERE chave=?", (chave,)).fetchone()
@@ -69,10 +66,12 @@ def _reserva_campanha(con, campanha, instante, config, rng):
             continue
         if prospeccao._destinatario_em_envio(con, item, automatico=True):
             continue
-        lead = con.execute("SELECT nome, segmento, cidade, nota, avaliacoes, tipo FROM leads WHERE place_id=?",
+        lead = con.execute("SELECT nome, segmento, cidade, nota, avaliacoes, tipo, site_decisao FROM leads WHERE place_id=?",
                            (item["place_id"],)).fetchone()
-        if lead["tipo"] not in TIPOS_AUTOMATICO:
-            prospeccao._bloquear_item(con, item["id"], "tem_site", instante)
+        # lead com site próprio só sai depois que o Yohan olhar o site e aprovar (sites_para_revisar)
+        if lead["tipo"] == "site_ruim" and lead["site_decisao"] != "mandar":
+            if lead["site_decisao"] == "nao_mandar":
+                prospeccao._bloquear_item(con, item["id"], "site_recusado", instante)
             continue
         texto, faltando = prospeccao.renderizar(prospeccao.escolher_versao(campanha["texto"], rng), lead)
         if faltando or not texto.strip():
@@ -137,7 +136,14 @@ def reservar(con, instante: datetime, rng: random.Random) -> dict:
                 reserva = _reserva_campanha(con, campanha, instante, config, rng)
                 if reserva is not None:
                     return reserva
-        return {"nada": True, "motivo": "vazia" if alguma_com_saldo else "limite"}
+        if not alguma_com_saldo:
+            return {"nada": True, "motivo": "limite"}
+        aguardando = con.execute(f"""
+            SELECT 1 FROM fila f JOIN leads l ON l.place_id=f.place_id JOIN campanhas c ON c.id=f.campanha_id
+            WHERE c.modo='automatico' AND c.estado='ativa' AND f.estado='pendente' AND {prospeccao.AGUARDA_REVISAO}
+            LIMIT 1
+        """).fetchone()
+        return {"nada": True, "motivo": "revisar" if aguardando else "vazia"}
 
 
 def _item_automatico(con, item_id):

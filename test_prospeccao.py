@@ -50,7 +50,7 @@ class TesteMigracao(BancoTemporario):
     def test_banco_antigo_migra_direto_para_v2(self):
         self.banco_antigo()
         with closing(app.conectar()) as con:
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], prospeccao.VERSAO_BANCO)
             self.assertEqual(con.execute("PRAGMA journal_mode").fetchone()[0], "wal")
             self.assertEqual(con.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
             self.assertEqual(con.execute("PRAGMA foreign_keys").fetchone()[0], 1)
@@ -81,7 +81,7 @@ class TesteMigracao(BancoTemporario):
                     VALUES (3, 2, 'a', '5514999990000', 42, 'aberto', 'chave-v1', '2026-12-03 10:00:00')
                 """)
         with closing(app.conectar()) as con, con:
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], prospeccao.VERSAO_BANCO)
             self.assertEqual(tuple(con.execute("SELECT modo, pausa_motivo FROM campanhas").fetchone()),
                              ("manual", ""))
             self.assertEqual(tuple(con.execute("""
@@ -95,9 +95,31 @@ class TesteMigracao(BancoTemporario):
             con.execute("INSERT INTO mensagens (id_externo) VALUES (NULL), (NULL), ('msg-1')")
             with self.assertRaises(sqlite3.IntegrityError):
                 con.execute("INSERT INTO mensagens (id_externo) VALUES ('msg-1')")
-        with closing(sqlite3.connect(self.pasta / "backups" / "leads.db.antes-v2")) as copia:
+        with closing(sqlite3.connect(self.pasta / "backups" / f"leads.db.antes-v{prospeccao.VERSAO_BANCO}")) as copia:
             self.assertEqual(copia.execute("PRAGMA user_version").fetchone()[0], 1)
             self.assertEqual(copia.execute("SELECT id, estado, chave FROM fila").fetchone(), (3, "aberto", "chave-v1"))
+
+    def test_migracao_v3_cria_decisao_e_solta_tem_site(self):
+        with mock.patch.object(prospeccao, "VERSAO_BANCO", 2):
+            with closing(app.conectar()) as con, con:
+                con.execute("INSERT INTO leads (place_id, tipo) VALUES ('a', 'site_ruim')")
+                con.execute("""
+                    INSERT INTO modelos (id, nome, etapa, texto, criado_em, atualizado_em)
+                    VALUES (1, 'Modelo', 'abordagem', 'Oi', '', '')
+                """)
+                con.execute("""
+                    INSERT INTO campanhas (id, nome, modelo_id, criada_em, atualizada_em, modo)
+                    VALUES (2, 'Campanha', 1, '', '', 'automatico')
+                """)
+                con.execute("""
+                    INSERT INTO fila (id, campanha_id, place_id, destinatario, ordem, estado, motivo, finalizado_em)
+                    VALUES (3, 2, 'a', '5514999990000', 42, 'bloqueado', 'tem_site', '2026-12-04 10:00:00')
+                """)
+        with closing(app.conectar()) as con:
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(con.execute("SELECT site_decisao FROM leads").fetchone()[0], "")
+            self.assertEqual(tuple(con.execute("SELECT estado, motivo, finalizado_em FROM fila").fetchone()),
+                             ("pendente", "", None))
 
     def test_config_do_chip_valida(self):
         with closing(app.conectar()) as con:
@@ -131,7 +153,7 @@ class TesteMigracao(BancoTemporario):
         self.banco_antigo()
         for _ in range(3):
             with closing(app.conectar()) as con:
-                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 2)
+                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], prospeccao.VERSAO_BANCO)
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM destinatarios").fetchone()[0], 1)
 
     def test_backup_antes_da_migracao_inclui_wal_e_nao_sobrescreve(self):
@@ -173,7 +195,7 @@ class TesteMigracao(BancoTemporario):
             self.assertIsNone(con.execute("SELECT name FROM sqlite_master WHERE name='destinatarios'").fetchone())
             self.assertEqual(con.execute("SELECT COUNT(*) FROM mensagens").fetchone()[0], 2)
         with closing(app.conectar()) as con:
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], prospeccao.VERSAO_BANCO)
 
     def test_config_padrao_e_salvar(self):
         with closing(app.conectar()) as con:
@@ -406,6 +428,25 @@ class TesteHTTP(BancoTemporario):
         self.assertEqual((status, erro["codigo"]), (404, "envio_inexistente"))
         self.assertEqual(self.pedir_json("POST", "/api/envios/desfazer", {})[0], 400)
         self.assertEqual(self.pedir_json("GET", f'/api/campanhas/{campanha["id"]}/enviados'), (200, []))
+
+    def test_rotas_revisar_site(self):
+        with closing(app.conectar()) as con:
+            modelo = prospeccao.criar_modelo(con, "Abordagem", "abordagem", "Oi, {empresa}!")
+            with con:
+                con.execute("UPDATE leads SET tipo='site_ruim', telefone='5514999990001', destinatario='5514999990001'")
+            pid = con.execute("SELECT place_id FROM leads").fetchone()[0]
+        _, campanha = self.pedir_json("POST", "/api/campanhas", {
+            "nome": "Auto", "modelo_id": modelo, "filtros": {}, "limite_diario": 5, "modo": "automatico",
+        })
+        revisar = f'/api/campanhas/{campanha["id"]}/revisar'
+        status, lista = self.pedir_json("GET", revisar)
+        self.assertEqual((status, [s["place_id"] for s in lista]), (200, [pid]))
+        self.assertEqual(self.pedir_json("GET", "/api/campanhas/99/revisar")[0], 404)
+        site = f"/api/leads/{pid}/site"
+        self.assertEqual(self.pedir_json("POST", site, {"decisao": "talvez"})[1]["codigo"], "decisao_invalida")
+        self.assertEqual(self.pedir_json("POST", "/api/leads/zzz/site", {"decisao": "mandar"})[0], 404)
+        self.assertEqual(self.pedir_json("POST", site, {"decisao": "mandar"}), (200, {"ok": True}))
+        self.assertEqual(self.pedir_json("GET", revisar), (200, []))
 
     def test_rota_excluir_campanha(self):
         with closing(app.conectar()) as con:
@@ -828,6 +869,58 @@ class TesteConfirmacao(BancoTemporario):
         self.assertIsNone(self.con.execute("SELECT primeira_abordagem_em FROM destinatarios").fetchone()[0])
         resultado = prospeccao.confirmar_envio(self.con, "a", "Olá", "chave-01")
         self.assertEqual(resultado["proximo_contato"], "2026-12-10")
+
+
+class TesteRevisarSite(BancoCampanhas):
+    """Lead com site próprio só entra no disparo automático depois que o Yohan aprova o site."""
+
+    def com_site(self, pid, numero, decisao=""):
+        self.lead(pid, numero)
+        with self.con:
+            self.con.execute("UPDATE leads SET tipo='site_ruim', site_atual='http://x.com.br', problemas='sem HTTPS', "
+                             "site_decisao=? WHERE place_id=?", (decisao, pid))
+
+    def automatica(self, nome="Auto", filtros=None):
+        return prospeccao.criar_campanha(self.con, nome, self.modelo, None, filtros or {}, 30,
+                                         app.filtrar_leads, modo="automatico")["id"]
+
+    def revisar(self, campanha):
+        return [s["place_id"] for s in prospeccao.sites_para_revisar(self.con, campanha)]
+
+    def test_lista_so_sites_sem_decisao(self):
+        self.lead("sem", 1)
+        self.com_site("a", 2)
+        self.com_site("b", 3, "mandar")
+        campanha = self.automatica()
+        site, = prospeccao.sites_para_revisar(self.con, campanha)
+        self.assertEqual({k: site[k] for k in ("place_id", "nome", "site_atual", "problemas")},
+                         {"place_id": "a", "nome": "A", "site_atual": "http://x.com.br", "problemas": "sem HTTPS"})
+        para_revisar = {c["id"]: c["para_revisar"] for c in prospeccao.listar_campanhas(self.con)}
+        self.assertEqual(para_revisar[campanha], 1)
+
+    def test_decidir_tira_da_lista_e_desfazer_devolve(self):
+        self.com_site("a", 1)
+        campanha = self.automatica()
+        self.assertTrue(prospeccao.decidir_site(self.con, "a", "nao_mandar"))
+        self.assertEqual(self.revisar(campanha), [])
+        self.assertTrue(prospeccao.decidir_site(self.con, "a", ""))
+        self.assertEqual(self.revisar(campanha), ["a"])
+
+    def test_decisao_vale_em_outra_campanha(self):
+        self.com_site("a", 1)
+        primeira = self.automatica("Um")
+        prospeccao.decidir_site(self.con, "a", "mandar")
+        prospeccao.excluir_campanha(self.con, primeira)
+        segunda = self.automatica("Dois")
+        self.assertEqual(self.revisar(segunda), [])
+
+    def test_decisao_invalida_e_lead_inexistente(self):
+        self.com_site("a", 1)
+        with self.assertRaises(ValueError):
+            prospeccao.decidir_site(self.con, "a", "talvez")
+        self.assertFalse(prospeccao.decidir_site(self.con, "zzz", "mandar"))
+        with self.assertRaises(prospeccao.CampanhaInexistente):
+            prospeccao.sites_para_revisar(self.con, 99)
 
 
 class TesteDesfazerEnvio(BancoCampanhas):

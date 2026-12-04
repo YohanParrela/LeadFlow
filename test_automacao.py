@@ -143,19 +143,39 @@ class TesteAutomacao(BancoCampanhas):
         self.avancar()
         self.assertEqual(self.reservar()["motivo"], "limite")
 
-    def test_lead_com_site_nao_sai_no_automatico(self):
+    def fila_com_site(self, decisao="", com_rede=True):
+        """Lead com site na frente da fila e, atrás dele, um lead só com rede social."""
         self.lead("com_site", 1)
-        self.lead("rede", 2)
+        if com_rede:
+            self.lead("rede", 2)
         with self.con:
-            self.con.execute("UPDATE leads SET tipo='site_ruim' WHERE place_id='com_site'")
+            self.con.execute("UPDATE leads SET tipo='site_ruim', site_decisao=? WHERE place_id='com_site'", (decisao,))
             self.con.execute("UPDATE leads SET tipo='so_rede_social' WHERE place_id='rede'")
         self.campanha()
-        with self.con:  # o lead com site fica na frente da fila
+        with self.con:
             self.con.execute("UPDATE fila SET ordem=99 WHERE place_id='com_site'")
-        reserva = self.reservar()
-        self.assertEqual(self.item(reserva)["place_id"], "rede")
-        estado, motivo = self.con.execute("SELECT estado, motivo FROM fila WHERE place_id='com_site'").fetchone()
-        self.assertEqual((estado, motivo), ("bloqueado", "tem_site"))
+
+    def estado_com_site(self):
+        return tuple(self.con.execute("SELECT estado, motivo FROM fila WHERE place_id='com_site'").fetchone())
+
+    def test_site_ruim_sem_decisao_e_pulado(self):
+        self.fila_com_site()
+        self.assertEqual(self.item(self.reservar())["place_id"], "rede")
+        self.assertEqual(self.estado_com_site(), ("pendente", ""))
+
+    def test_site_ruim_aprovado_sai(self):
+        self.fila_com_site("mandar")
+        self.assertEqual(self.item(self.reservar())["place_id"], "com_site")
+
+    def test_site_ruim_recusado_bloqueia(self):
+        self.fila_com_site("nao_mandar")
+        self.assertEqual(self.item(self.reservar())["place_id"], "rede")
+        self.assertEqual(self.estado_com_site(), ("bloqueado", "site_recusado"))
+
+    def test_so_site_para_revisar_responde_revisar(self):
+        self.fila_com_site(com_rede=False)
+        self.assertEqual(self.reservar(), {"nada": True, "motivo": "revisar"})
+        self.assertEqual(self.estado_com_site(), ("pendente", ""))
 
     def test_campanha_manual_nao_e_reservada(self):
         self.lead("a", 1)

@@ -54,6 +54,10 @@ fieldset.quem:disabled { opacity:.65; }
 .enviados li > div { min-width:0; }
 .enviados .texto-m { -webkit-line-clamp:2; color:var(--suave); margin-top:4px; }
 .enviados .btn { padding:7px 12px; font-size:14px; flex:none; }
+.sites li > div:first-child { display:flex; flex-direction:column; gap:2px; }
+.sites .site { font-size:14px; word-break:break-all; }
+.sites .acoes { display:flex; gap:8px; flex:none; align-items:center; }
+.sites .decidido { font-size:14px; color:var(--suave); }
 
 /* Prospecção rápida */
 dialog.foco { width:min(880px,96vw); }

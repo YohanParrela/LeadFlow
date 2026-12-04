@@ -746,6 +746,17 @@ class Handler(BaseHTTPRequestHandler):
             except prospeccao.CampanhaInexistente:
                 return self.erro(404, "campanha_inexistente", "Campanha não encontrada.")
             return self.responder(200, dados)
+        m = re.fullmatch(r"/api/campanhas/([0-9]+)/revisar", url.path)
+        if m:
+            campanha_id = id_sqlite(m[1])
+            try:
+                if campanha_id is None:
+                    raise prospeccao.CampanhaInexistente
+                with closing(conectar()) as con:
+                    dados = prospeccao.sites_para_revisar(con, campanha_id)
+            except prospeccao.CampanhaInexistente:
+                return self.erro(404, "campanha_inexistente", "Campanha não encontrada.")
+            return self.responder(200, dados)
         m = re.fullmatch(r"/api/campanhas/([0-9]+)/proximo", url.path)
         if m:
             campanha_id = id_sqlite(m[1])
@@ -878,6 +889,16 @@ class Handler(BaseHTTPRequestHandler):
                 progresso.update(rodando=True, feitas=0, total=len(segmentos) * len(lista), novos=0, pulados=0,
                                  mensagem="Iniciando...")
             threading.Thread(target=executar_busca, args=(segmentos, uf, lista, bool(d.get("refazer"))), daemon=True).start()
+            return self.responder(200, {"ok": True})
+        m = re.fullmatch(r"/api/leads/([^/]+)/site", url.path)
+        if m:
+            d = self.ler_json()
+            try:
+                with closing(conectar()) as con:
+                    if not prospeccao.decidir_site(con, urllib.parse.unquote(m.group(1)), d.get("decisao")):
+                        return self.erro(404, "lead_inexistente", "Lead não encontrado.")
+            except ValueError as e:
+                return self.erro(400, "decisao_invalida", str(e))
             return self.responder(200, {"ok": True})
         m = re.fullmatch(r"/api/leads/([^/]+)/enviado", url.path)
         if m:

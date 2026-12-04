@@ -150,6 +150,13 @@ document.body.insertAdjacentHTML("beforeend", `
   <ul class="enviados" id="eLista"></ul>
 </div></dialog>
 
+<dialog id="sDlg" aria-labelledby="sTitulo"><div class="corpo">
+  <button class="btn icone fechar" type="button" data-fecha data-ico="x" aria-label="Fechar"></button>
+  <h2 id="sTitulo">Revisar sites</h2>
+  <span class="sub">Essas empresas já têm site. Abra o site e decida: só recebem a mensagem automática se você mandar. Enquanto isso, o disparo segue com os outros.</span>
+  <ul class="enviados sites" id="sLista"></ul>
+</div></dialog>
+
 <dialog id="rDlg" class="foco" aria-labelledby="rCampRot"><div class="corpo" id="rCorpo" tabindex="-1">
   <button class="btn icone fechar" type="button" data-fecha data-ico="x" aria-label="Fechar a Prospecção rápida"></button>
   <div class="r-topo">
@@ -206,7 +213,7 @@ document.body.insertAdjacentHTML("beforeend", `
   </div>
 </div></dialog>`);
 
-for (const id of ["telaProsp", "telaBiblio", "mDlg", "cDlg", "eDlg", "rDlg"]) comIcones($(id));
+for (const id of ["telaProsp", "telaBiblio", "mDlg", "cDlg", "eDlg", "sDlg", "rDlg"]) comIcones($(id));
 for (const [v, t] of Object.entries(ETAPAS)) {
   $("bEtapa").append(el("option", {value:v, textContent:t}));
   $("mEtapa").append(el("option", {value:v, textContent:t}));
@@ -429,6 +436,7 @@ function cartaoCampanha(c) {
   } else if (c.pendentes) {  // encerrada com um item que ficou aberto: falta dizer se a mensagem foi enviada
     botoes.push(b("Responder o item aberto", () => abrirRapida(c), true));
   }
+  if (auto && c.para_revisar > 0 && c.estado !== "encerrada") botoes.push(b(`Revisar sites (${c.para_revisar})`, () => revisarSites(c)));
   if (f.abordados) botoes.push(b("Ver enviados", () => verEnviados(c)));
   botoes.push(b("Excluir", () => excluirCampanha(c)));
   return el("article", {className:"cartao-p" + (c.estado === "encerrada" ? " apagado" : "")},
@@ -440,7 +448,8 @@ function cartaoCampanha(c) {
     el("span", {className:"sub", textContent:resumoFiltros(c.filtros)}),
     el("div", {className:"numeros"},
       el("div", {}, el("b", {textContent:`${c.hoje} de ${c.limite_diario}`}), el("span", {textContent:auto ? "enviadas hoje" : "primeiras mensagens hoje"})),
-      el("div", {}, el("b", {textContent:c.pendentes}), el("span", {textContent:"na fila"}))),
+      el("div", {}, el("b", {textContent:c.pendentes}), el("span", {textContent:"na fila"})),
+      auto && c.para_revisar > 0 && el("div", {}, el("b", {textContent:c.para_revisar}), el("span", {textContent:"para revisar"}))),
     el("ol", {className:"funil", ariaLabel:"Funil da campanha"},
       ...[["abordados", "abordados"], ["responderam", "respostas"], ["interessados", "interessados"], ["vendas", "vendas"]]
         .map(([k, t]) => el("li", {title:`${f[k]} ${t}`}, el("b", {textContent:f[k]}), t))),
@@ -499,6 +508,41 @@ async function verEnviados(c) {
       }}))));
   if (!lista.length) $("eLista").append(el("li", {className:"sub", textContent:"Nenhum envio confirmado nesta campanha."}));
   if (!$("eDlg").open) $("eDlg").showModal();
+}
+
+// leads com site próprio esperam o Yohan olhar o site; só "Mandar" libera o disparo automático para eles.
+// A decisão fica na linha com "Desfazer" (o aviso flutuante fica atrás da janela e não recebe clique).
+async function revisarSites(c) {
+  let lista;
+  try { lista = await api(`/api/campanhas/${c.id}/revisar`); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  $("sTitulo").textContent = `Revisar sites: ${c.nome}`;
+  $("sLista").replaceChildren(...lista.map(s => {
+    const acoes = el("div", {className:"acoes"});
+    const decidir = async decisao => {
+      try { await api(`/api/leads/${encodeURIComponent(s.place_id)}/site`, {decisao}); }
+      catch (e) { aviso(e.message, {erro:true}); return; }
+      mostrar(decisao);
+      carregarCampanhas();
+    };
+    const mostrar = decisao => acoes.replaceChildren(...(decisao ? [
+      el("span", {className:"decidido", textContent:decisao === "mandar" ? "Vai receber" : "Não vai receber"}),
+      el("button", {className:"btn", type:"button", textContent:"Desfazer", ariaLabel:`Desfazer a decisão sobre ${s.nome}`, onclick: () => decidir("")})
+    ] : [
+      el("button", {className:"btn", type:"button", textContent:"Não mandar", ariaLabel:`Não mandar para ${s.nome}`, onclick: () => decidir("nao_mandar")}),
+      el("button", {className:"btn primario", type:"button", textContent:"Mandar", ariaLabel:`Mandar para ${s.nome}`, onclick: () => decidir("mandar")})
+    ]));
+    mostrar("");
+    return el("li", {},
+      el("div", {},
+        el("b", {textContent:s.nome}),
+        el("span", {className:"sub", textContent:[s.cidade, s.nota != null && `★${String(s.nota).replace(".", ",")} (${s.avaliacoes || 0})`].filter(Boolean).join(" · ")}),
+        el("a", {className:"site", href:s.site_atual, target:"_blank", rel:"noopener noreferrer", textContent:s.site_atual.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") + " ↗"}),
+        s.problemas && el("span", {className:"sub", textContent:`Problemas: ${s.problemas}`})),
+      acoes);
+  }));
+  if (!lista.length) $("sLista").append(el("li", {className:"sub", textContent:"Nenhum site esperando revisão."}));
+  if (!$("sDlg").open) $("sDlg").showModal();
 }
 
 async function atualizarFila(c) {
