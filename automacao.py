@@ -9,6 +9,9 @@ from datetime import datetime, timedelta
 import prospeccao
 from prospeccao import ConflitoProspeccao
 
+# Quem tem site próprio (mesmo com problema) não recebe mensagem automática: fica para a abordagem manual.
+TIPOS_AUTOMATICO = ("sem_site", "so_rede_social")
+
 
 def ler_estado(con, chave: str, padrao=None):
     registro = con.execute("SELECT valor FROM config WHERE chave=?", (chave,)).fetchone()
@@ -66,8 +69,11 @@ def _reserva_campanha(con, campanha, instante, config, rng):
             continue
         if prospeccao._destinatario_em_envio(con, item, automatico=True):
             continue
-        lead = con.execute("SELECT nome, segmento, cidade, nota, avaliacoes FROM leads WHERE place_id=?",
+        lead = con.execute("SELECT nome, segmento, cidade, nota, avaliacoes, tipo FROM leads WHERE place_id=?",
                            (item["place_id"],)).fetchone()
+        if lead["tipo"] not in TIPOS_AUTOMATICO:
+            prospeccao._bloquear_item(con, item["id"], "tem_site", instante)
+            continue
         texto, faltando = prospeccao.renderizar(prospeccao.escolher_versao(campanha["texto"], rng), lead)
         if faltando or not texto.strip():
             prospeccao._bloquear_item(con, item["id"], "dados_incompletos", instante)
