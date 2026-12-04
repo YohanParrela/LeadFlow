@@ -1,0 +1,77 @@
+# Disparo automático do LeadFlow: Evolution API (WhatsApp do chip) + n8n.
+# O LeadFlow continua rodando fora do Docker (python app.py). Veja "Disparo automático" no README.
+# Tudo só em 127.0.0.1: nada fica visível na rede.
+name: leadflow
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina no .env}
+      POSTGRES_DB: evolution
+    healthcheck:  # sem isso a Evolution sobe antes do banco e falha na migração
+      test: ["CMD-SHELL", "pg_isready -U evolution"]
+      interval: 3s
+      retries: 20
+    volumes: [postgres:/var/lib/postgresql/data]
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    volumes: [redis:/data]
+
+  evolution:
+    image: evoapicloud/evolution-api:v2.3.8
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_started}
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      SERVER_URL: http://localhost:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?defina no .env}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${POSTGRES_PASSWORD}@postgres:5432/evolution?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: evolution
+      # Guardar só a sessão do chip: mensagens, contatos e conversas ficam no celular e no LeadFlow.
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
+      DATABASE_SAVE_MESSAGE_UPDATE: "false"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      DATABASE_SAVE_DATA_LABELS: "false"
+      DATABASE_SAVE_DATA_HISTORIC: "false"
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: redis://redis:6379/6
+      CACHE_REDIS_PREFIX_KEY: evolution
+      CACHE_LOCAL_ENABLED: "false"
+      LOG_LEVEL: ERROR,WARN,INFO
+    volumes: [evolution:/evolution/instances]
+
+  n8n:
+    image: n8nio/n8n:2.50.6
+    restart: unless-stopped
+    ports: ["127.0.0.1:5679:5678"]  # 5679 no PC: a 5678 pode já estar em uso por outro n8n
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?defina no .env}
+      GENERIC_TIMEZONE: America/Sao_Paulo
+      TZ: America/Sao_Paulo
+      N8N_SECURE_COOKIE: "false"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"  # o fluxo Disparo lê as variáveis abaixo
+      LEADFLOW_URL: ${LEADFLOW_URL:-http://host.docker.internal:8001}
+      LEADFLOW_TOKEN: ${LEADFLOW_TOKEN:?defina no .env}
+      EVOLUTION_URL: http://evolution:8080
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY}
+      EVOLUTION_INSTANCIA: ${EVOLUTION_INSTANCIA:-leadflow}
+    volumes:
+      - n8n:/home/node/.n8n
+      - ./n8n:/fluxos:ro  # fluxos do repositório, para importar
+
+volumes:
+  postgres: {}
+  redis: {}
+  evolution: {}
+  n8n: {}

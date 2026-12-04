@@ -76,6 +76,80 @@ setx RIVER_API_KEY "SUA_CHAVE_AQUI"
 
 Depois preencha **"Seu perfil para a IA"** na barra lateral: seu nome, cidade, o que você oferece e, se quiser, preço e prazo. Cada clique no botão é uma chamada paga à API. Leia o texto antes de enviar.
 
+## Disparo automático (opcional)
+
+Uma campanha pode ser **automática**: o LeadFlow manda sozinho a primeira mensagem curta (por exemplo, "Oi! Aqui é o Yohan. Falo com o responsável pela {empresa}?") pelo WhatsApp de um **chip só para isso**, nos dias, horários e intervalos que você escolher em Configurações. Quem responder, você atende pelo celular desse chip.
+
+**Risco:** o envio usa a Evolution API, que conecta o WhatsApp como se fosse o WhatsApp Web. Não é oficial e vai contra os termos do WhatsApp. Mensagem para quem não conhece o número pode levar ao bloqueio do chip. Por isso: **nunca use seu número principal**, comece com poucos envios por dia e aumente aos poucos.
+
+Como funciona: o n8n roda um fluxo a cada minuto. Ele confere se o chip está conectado, pede ao LeadFlow o próximo lead, manda a mensagem pela Evolution e avisa o LeadFlow do resultado. As regras (horário, intervalo, limite, quem pode receber, nunca repetir) ficam no LeadFlow. Se o chip desconectar ou der 3 erros seguidos, as campanhas automáticas pausam e só voltam quando você clicar em **Iniciar**. Se um envio ficar sem confirmação por 10 minutos, ele aparece em **Não sei se saiu** para você conferir no celular do chip. O LeadFlow nunca reenvia sozinho.
+
+### 1. Instale o Docker Desktop
+
+Baixe em <https://www.docker.com/products/docker-desktop/> e instale com a opção WSL 2. Abra o Docker Desktop e espere ele dizer que está rodando.
+
+### 2. Crie o arquivo `.env`
+
+Na pasta do projeto, copie o exemplo:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Abra o `.env` e troque cada `troque-por...` por um valor aleatório. Para gerar um:
+
+```powershell
+python -c "import secrets; print(secrets.token_hex(24))"
+```
+
+Guarde o mesmo `LEADFLOW_TOKEN` no Windows e feche e abra o terminal depois:
+
+```powershell
+setx LEADFLOW_TOKEN "O_MESMO_VALOR_DO_ENV"
+```
+
+### 3. Suba a Evolution e o n8n
+
+```powershell
+docker compose up -d
+```
+
+Na primeira vez ele baixa as imagens (alguns minutos). Depois disso, o Docker Desktop religa tudo sozinho quando o PC liga. A Evolution fica em <http://127.0.0.1:8080> e o n8n em <http://127.0.0.1:5679>, só neste PC.
+
+### 4. Conecte o chip
+
+Troque `5514999999999` pelo número do chip (55 + DDD + número) e `SUA_EVOLUTION_API_KEY` pelo valor do `.env`:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/instance/create -Headers @{apikey="SUA_EVOLUTION_API_KEY"} -ContentType "application/json" -Body '{"instanceName":"leadflow","integration":"WHATSAPP-BAILEYS","qrcode":true,"number":"5514999999999"}' | Select-Object -ExpandProperty qrcode | Select-Object pairingCode
+```
+
+No celular do chip: WhatsApp → **Aparelhos conectados** → **Conectar aparelho** → **Conectar com número de telefone**, e digite o código de 8 letras. Ele vence em poucos minutos. Se vencer, ou se o chip desconectar um dia, apague a instância e rode o comando de cima de novo:
+
+```powershell
+Invoke-RestMethod -Method Delete -Uri http://127.0.0.1:8080/instance/delete/leadflow -Headers @{apikey="SUA_EVOLUTION_API_KEY"}
+```
+
+### 5. Ligue o fluxo no n8n
+
+```powershell
+docker compose exec n8n n8n import:workflow --input=/fluxos/disparo.json
+```
+
+Abra <http://127.0.0.1:5679>, crie seu usuário do n8n (fica só no seu PC), abra o fluxo **LeadFlow · Disparo** e ative a chave **Active** no canto de cima.
+
+### 6. Rode o LeadFlow
+
+```powershell
+python app.py
+```
+
+O terminal deve mostrar `Disparo automático ligado em http://127.0.0.1:8001`. Crie uma campanha com **Envio: Automático** e clique em **Iniciar**. O cartão do chip, no topo da tela Prospecção, mostra se está conectado, se está no horário, o próximo envio e quantos já saíram hoje.
+
+Para escrever várias versões da mensagem, separe-as na Biblioteca com uma linha só com `---`. Cada envio sorteia uma.
+
+O sistema mostra que usa a Evolution API (condição da licença dela) em Configurações.
+
 ## Bom saber
 
 - Cada busca de "segmento + cidade" traz até 60 empresas e gasta de 1 a 3 consultas. Repetir uma busca já feita não gasta nada. Para buscar de novo, marque **Refazer buscas já feitas**.
