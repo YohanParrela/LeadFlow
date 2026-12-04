@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 
-VERSAO_BANCO = 1
+VERSAO_BANCO = 2
 DIAS_FOLLOWUP = 3
 VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
@@ -26,6 +26,12 @@ CONFIG_PADRAO = {
     "dias_uteis": "1-6",
     "abrir_em": "desktop",
     "vendedor": "",
+    "auto_dias": "1-5",
+    "auto_janelas": "09:00-12:00,14:00-17:00",
+    "auto_intervalo_min": 3,
+    "auto_intervalo_max": 8,
+    "auto_limite_diario": 20,
+    "pausar_ao_desconectar": True,
 }
 
 ESQUEMA_V1 = """
@@ -110,32 +116,73 @@ CREATE INDEX idx_eventos_tipo_quando ON eventos(tipo, quando);
 CREATE TABLE config (chave TEXT PRIMARY KEY, valor TEXT);
 """
 
+ESQUEMA_V2 = """
+ALTER TABLE campanhas ADD COLUMN modo TEXT NOT NULL DEFAULT 'manual' CHECK (modo IN ('manual','automatico'));
+ALTER TABLE campanhas ADD COLUMN pausa_motivo TEXT NOT NULL DEFAULT '';
+ALTER TABLE mensagens ADD COLUMN id_externo TEXT;
+CREATE UNIQUE INDEX idx_mensagens_id_externo ON mensagens(id_externo) WHERE id_externo IS NOT NULL;
+
+CREATE TABLE fila_v2 (
+  id INTEGER PRIMARY KEY,
+  campanha_id INTEGER NOT NULL REFERENCES campanhas(id),
+  place_id TEXT NOT NULL REFERENCES leads(place_id),
+  destinatario TEXT NOT NULL,
+  ordem INTEGER NOT NULL,
+  estado TEXT NOT NULL DEFAULT 'pendente'
+        CHECK (estado IN ('pendente','aberto','enviado','pulado','bloqueado','incerto')),
+  motivo TEXT NOT NULL DEFAULT '',
+  chave TEXT,
+  aberto_em TEXT, finalizado_em TEXT,
+  automatico INTEGER NOT NULL DEFAULT 0,
+  texto TEXT,
+  UNIQUE (campanha_id, destinatario)
+);
+INSERT INTO fila_v2 (id, campanha_id, place_id, destinatario, ordem, estado, motivo, chave, aberto_em, finalizado_em)
+SELECT id, campanha_id, place_id, destinatario, ordem, estado, motivo, chave, aberto_em, finalizado_em FROM fila;
+DROP TABLE fila;
+ALTER TABLE fila_v2 RENAME TO fila;
+CREATE INDEX idx_fila_campanha_estado ON fila(campanha_id, estado, ordem);
+"""
+
+
+def _aplicar_esquema(con, esquema):
+    # executescript confirmaria a transação antes de executar o esquema.
+    for instrucao in esquema.strip().rstrip(";").split(";"):
+        con.execute(instrucao)
+
 
 def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> None:
-    if con.execute("PRAGMA user_version").fetchone()[0] >= VERSAO_BANCO:
-        return
-    with con:
-        con.execute("BEGIN IMMEDIATE")
-        if con.execute("PRAGMA user_version").fetchone()[0] >= VERSAO_BANCO:
-            return
-        existentes = {c[1] for c in con.execute("PRAGMA table_info(leads)")}
-        for coluna in ("problemas", "proximo_contato", "ultimo_contato", "exemplo"):
-            if coluna not in existentes:
-                con.execute(f"ALTER TABLE leads ADD COLUMN {coluna} TEXT DEFAULT ''")
-        # executescript confirmaria a transação antes de executar o esquema.
-        for instrucao in ESQUEMA_V1.strip().rstrip(";").split(";"):
-            con.execute(instrucao)
-        leads = con.execute("SELECT place_id, telefone FROM leads").fetchall()
-        con.executemany(
-            "UPDATE leads SET destinatario=? WHERE place_id IS ?",
-            ((normalizar(telefone) or "", place_id) for place_id, telefone in leads),
-        )
-        con.execute("""
-            INSERT INTO destinatarios (telefone, primeira_abordagem_em)
-            SELECT destinatario, MIN(CASE WHEN status='contatado' THEN NULLIF(ultimo_contato, '') END)
-            FROM leads WHERE destinatario<>'' GROUP BY destinatario
-        """)
-        con.execute(f"PRAGMA user_version={VERSAO_BANCO}")
+    versao = con.execute("PRAGMA user_version").fetchone()[0]
+    if versao < 1 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 1:
+                _migrar_v1(con, normalizar)
+                con.execute("PRAGMA user_version=1")
+    if versao < 2 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 2:
+                _aplicar_esquema(con, ESQUEMA_V2)
+                con.execute("PRAGMA user_version=2")
+
+
+def _migrar_v1(con, normalizar):
+    existentes = {c[1] for c in con.execute("PRAGMA table_info(leads)")}
+    for coluna in ("problemas", "proximo_contato", "ultimo_contato", "exemplo"):
+        if coluna not in existentes:
+            con.execute(f"ALTER TABLE leads ADD COLUMN {coluna} TEXT DEFAULT ''")
+    _aplicar_esquema(con, ESQUEMA_V1)
+    leads = con.execute("SELECT place_id, telefone FROM leads").fetchall()
+    con.executemany(
+        "UPDATE leads SET destinatario=? WHERE place_id IS ?",
+        ((normalizar(telefone) or "", place_id) for place_id, telefone in leads),
+    )
+    con.execute("""
+        INSERT INTO destinatarios (telefone, primeira_abordagem_em)
+        SELECT destinatario, MIN(CASE WHEN status='contatado' THEN NULLIF(ultimo_contato, '') END)
+        FROM leads WHERE destinatario<>'' GROUP BY destinatario
+    """)
 
 
 def ler_config(con: sqlite3.Connection) -> dict:
@@ -146,18 +193,52 @@ def ler_config(con: sqlite3.Connection) -> dict:
     return config
 
 
+def dias_config(texto: str) -> set[int]:
+    if isinstance(texto, str) and re.fullmatch(r"[1-7]-[1-7]", texto):
+        inicio, fim = map(int, texto.split("-"))
+        if inicio <= fim:
+            return set(range(inicio, fim + 1))
+    if isinstance(texto, str) and re.fullmatch(r"[1-7](?:,[1-7])*", texto):
+        return set(map(int, texto.split(",")))
+    raise ValueError("Informe os dias do chip como 1-5 ou 1,3,5 (segunda=1, domingo=7).")
+
+
+def janelas_config(texto: str) -> list[tuple[str, str]]:
+    horario = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+    if isinstance(texto, str) and re.fullmatch(fr"{horario}-{horario}(?:,{horario}-{horario})*", texto):
+        janelas = [(janela[:5], janela[6:]) for janela in texto.split(",")]
+        if all(inicio < fim for inicio, fim in janelas):
+            return janelas
+    raise ValueError("Informe as janelas do chip como 09:00-12:00,14:00-17:00, com início antes do fim.")
+
+
 def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
     alteracoes = {chave: dados[chave] for chave in CONFIG_PADRAO if chave in dados}
     for chave, valor in alteracoes.items():
-        if chave == "limite_global":
+        if chave in ("limite_global", "auto_limite_diario"):
             if type(valor) is not int or not 1 <= valor <= 500:
                 raise ValueError("O limite diário deve ser um número inteiro entre 1 e 500.")
+        elif chave in ("auto_intervalo_min", "auto_intervalo_max"):
+            if type(valor) is not int or not 1 <= valor <= 120:
+                raise ValueError("O intervalo do chip deve ser um número inteiro entre 1 e 120 minutos.")
+        elif chave == "auto_janelas":
+            janelas_config(valor)
+        elif chave == "auto_dias":
+            dias_config(valor)
+        elif chave == "pausar_ao_desconectar":
+            if type(valor) is not bool:
+                raise ValueError("Informe se o disparo deve pausar quando o chip desconectar.")
         elif chave == "abrir_em":
             if valor not in ("desktop", "web"):
                 raise ValueError("Escolha abrir o WhatsApp no Desktop ou na Web.")
         elif not isinstance(valor, str):
             raise ValueError("Horário, dias de trabalho e perfil devem ser textos.")
     with con:
+        con.execute("BEGIN IMMEDIATE")
+        if "auto_intervalo_min" in alteracoes or "auto_intervalo_max" in alteracoes:
+            config = ler_config(con) | alteracoes
+            if config["auto_intervalo_min"] > config["auto_intervalo_max"]:
+                raise ValueError("O intervalo mínimo do chip deve ser menor ou igual ao máximo.")
         con.executemany(
             "INSERT INTO config (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
             ((chave, json.dumps(valor, ensure_ascii=False)) for chave, valor in alteracoes.items()),
@@ -684,7 +765,7 @@ def _limite_fila(con, campanha_id, limite_diario):
     data = agora().date()
     confirmados = abordagens_hoje(con, campanha_id, hoje=data)
     abertos_campanha, abertos_global = con.execute("""
-        SELECT COUNT(CASE WHEN campanha_id=? THEN 1 END), COUNT(*) FROM fila WHERE estado='aberto'
+        SELECT COUNT(CASE WHEN campanha_id=? THEN 1 END), COUNT(*) FROM fila WHERE estado IN ('aberto','incerto')
     """, (campanha_id,)).fetchone()
     usados = confirmados + abertos_campanha
     usados_global = abordagens_hoje(con, hoje=data) + abertos_global

@@ -47,10 +47,10 @@ class TesteMigracao(BancoTemporario):
                     (2, 'a', 'eu', 'Primeira'), (5, 'a', 'eu', 'Segunda');
             """)
 
-    def test_migra_banco_antigo(self):
+    def test_banco_antigo_migra_direto_para_v2(self):
         self.banco_antigo()
         with closing(app.conectar()) as con:
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 2)
             self.assertEqual(con.execute("PRAGMA journal_mode").fetchone()[0], "wal")
             self.assertEqual(con.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
             self.assertEqual(con.execute("PRAGMA foreign_keys").fetchone()[0], 1)
@@ -64,11 +64,74 @@ class TesteMigracao(BancoTemporario):
                 "SELECT id, texto, origem, situacao FROM mensagens ORDER BY id")],
                 [(2, "Primeira", "legado", "nao_confirmada"), (5, "Segunda", "legado", "nao_confirmada")])
 
+    def test_migra_v1_para_v2(self):
+        with mock.patch.object(prospeccao, "VERSAO_BANCO", 1):
+            with closing(app.conectar()) as con, con:
+                con.execute("INSERT INTO leads (place_id) VALUES ('a')")
+                con.execute("""
+                    INSERT INTO modelos (id, nome, etapa, texto, criado_em, atualizado_em)
+                    VALUES (1, 'Modelo', 'abordagem', 'Oi', '', '')
+                """)
+                con.execute("""
+                    INSERT INTO campanhas (id, nome, modelo_id, criada_em, atualizada_em)
+                    VALUES (2, 'Campanha', 1, '', '')
+                """)
+                con.execute("""
+                    INSERT INTO fila (id, campanha_id, place_id, destinatario, ordem, estado, chave, aberto_em)
+                    VALUES (3, 2, 'a', '5514999990000', 42, 'aberto', 'chave-v1', '2026-12-03 10:00:00')
+                """)
+        with closing(app.conectar()) as con, con:
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(tuple(con.execute("SELECT modo, pausa_motivo FROM campanhas").fetchone()),
+                             ("manual", ""))
+            self.assertEqual(tuple(con.execute("""
+                SELECT id, campanha_id, place_id, ordem, estado, chave, aberto_em, automatico, texto FROM fila
+            """).fetchone()), (3, 2, 'a', 42, 'aberto', 'chave-v1', '2026-12-03 10:00:00', 0, None))
+            con.execute("UPDATE fila SET estado='incerto'")
+            self.assertEqual(list(con.execute("PRAGMA foreign_key_check")), [])
+            self.assertIsNotNone(con.execute("""
+                SELECT name FROM sqlite_master WHERE name='idx_fila_campanha_estado'
+            """).fetchone())
+            con.execute("INSERT INTO mensagens (id_externo) VALUES (NULL), (NULL), ('msg-1')")
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute("INSERT INTO mensagens (id_externo) VALUES ('msg-1')")
+        with closing(sqlite3.connect(self.pasta / "backups" / "leads.db.antes-v2")) as copia:
+            self.assertEqual(copia.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(copia.execute("SELECT id, estado, chave FROM fila").fetchone(), (3, "aberto", "chave-v1"))
+
+    def test_config_do_chip_valida(self):
+        with closing(app.conectar()) as con:
+            self.assertEqual(prospeccao.ler_config(con)["auto_janelas"], "09:00-12:00,14:00-17:00")
+            for invalido in (
+                {"auto_intervalo_min": 9, "auto_intervalo_max": 8},
+                {"auto_intervalo_min": True},
+                {"auto_intervalo_max": 121},
+                {"auto_janelas": "9h-12h"},
+                {"auto_janelas": "12:00-12:00"},
+                {"auto_janelas": "23:59-24:00"},
+                {"auto_dias": "segunda"},
+                {"auto_dias": "7-1"},
+                {"auto_limite_diario": 0},
+                {"pausar_ao_desconectar": "sim"},
+            ):
+                with self.subTest(invalido=invalido), self.assertRaises(ValueError):
+                    prospeccao.salvar_config(con, invalido)
+            dados = {"auto_dias": "1,3,7", "auto_janelas": "10:00-11:00,15:30-17:00",
+                     "auto_intervalo_min": 9, "auto_intervalo_max": 12,
+                     "auto_limite_diario": 500, "pausar_ao_desconectar": False}
+            prospeccao.salvar_config(con, dados)
+            for parcial in ({"auto_intervalo_min": 13}, {"auto_intervalo_max": 8}):
+                with self.subTest(parcial=parcial), self.assertRaises(ValueError):
+                    prospeccao.salvar_config(con, parcial)
+        with closing(app.conectar()) as con:
+            config = prospeccao.ler_config(con)
+            self.assertEqual({chave: config[chave] for chave in dados}, dados)
+
     def test_migracao_roda_uma_vez(self):
         self.banco_antigo()
         for _ in range(3):
             with closing(app.conectar()) as con:
-                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 1)
+                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 2)
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM destinatarios").fetchone()[0], 1)
 
     def test_backup_antes_da_migracao_inclui_wal_e_nao_sobrescreve(self):
@@ -110,7 +173,7 @@ class TesteMigracao(BancoTemporario):
             self.assertIsNone(con.execute("SELECT name FROM sqlite_master WHERE name='destinatarios'").fetchone())
             self.assertEqual(con.execute("SELECT COUNT(*) FROM mensagens").fetchone()[0], 2)
         with closing(app.conectar()) as con:
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 2)
 
     def test_config_padrao_e_salvar(self):
         with closing(app.conectar()) as con:

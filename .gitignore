@@ -1,6 +1,7 @@
 # Dados dos leads (pessoais, ficam só no PC)
 leads.db
 leads.db.*
+.env
 *.db-journal
 *.db-wal
 *.db-shm
