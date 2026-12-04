@@ -338,10 +338,14 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
         if not destinatario:
             raise EnvioInvalido("sem_celular")
         aviso = "descadastrado" if contato == "negada" else None
-        if con.execute("SELECT 1 FROM mensagens WHERE chave=?", (chave,)).fetchone():
+        registrada = con.execute("SELECT id_externo FROM mensagens WHERE chave=?", (chave,)).fetchone()
+        if id_externo is not None and (registrada is None or registrada[0] is None):
+            if con.execute("SELECT 1 FROM mensagens WHERE id_externo=?", (id_externo,)).fetchone():
+                raise ConflitoProspeccao("id_externo", "Esse identificador já pertence a outro envio.")
+            if registrada is not None:
+                con.execute("UPDATE mensagens SET id_externo=? WHERE chave=?", (id_externo, chave))
+        if registrada is not None:
             return {"ok": True, "proximo_contato": retorno or "", "aviso": aviso, "repetida": True}
-        if id_externo is not None and con.execute("SELECT 1 FROM mensagens WHERE id_externo=?", (id_externo,)).fetchone():
-            raise ConflitoProspeccao("id_externo", "Esse identificador já pertence a outro envio.")
 
         instante = agora()
         quando = instante.isoformat(" ", "seconds")
@@ -778,7 +782,8 @@ def listar_campanhas(con) -> list[dict]:
                    COUNT(CASE WHEN tipo='abordado' AND quando>=? AND quando<? THEN 1 END) AS hoje
             FROM eventos WHERE campanha_id IS NOT NULL GROUP BY campanha_id
         )
-        SELECT c.id, c.nome, c.estado, m.nome AS modelo, a.nome AS audio, c.filtros, c.limite_diario,
+        SELECT c.id, c.nome, c.estado, c.modo, c.pausa_motivo,
+               m.nome AS modelo, a.nome AS audio, c.filtros, c.limite_diario,
                COALESCE(f.hoje, 0) AS hoje, COALESCE(f.abordados, 0) AS abordados,
                COALESCE(f.responderam, 0) AS responderam, COALESCE(f.audio_aceito, 0) AS audio_aceito,
                COALESCE(f.interessados, 0) AS interessados, COALESCE(f.vendas, 0) AS vendas,

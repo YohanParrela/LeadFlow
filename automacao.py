@@ -142,8 +142,9 @@ def _item_automatico(con, item_id):
 
 
 def _confirmar(con, item, texto, id_externo=None):
-    prospeccao._confirmar_envio_fila(con, item, texto, canal="evolution", id_externo=id_externo)
-    gravar_estado(con, "falhas_seguidas", 0)
+    resultado = prospeccao._confirmar_envio_fila(con, item, texto, canal="evolution", id_externo=id_externo)
+    if not resultado["repetida"]:
+        gravar_estado(con, "falhas_seguidas", 0)
     return {"ok": True}
 
 
@@ -155,9 +156,7 @@ def confirmar(con, item_id: int, chave: str, texto: str, id_externo: str) -> dic
         con.execute("BEGIN IMMEDIATE")
         item = _item_automatico(con, item_id)
         prospeccao._validar_chave_item(item, chave)
-        if item["estado"] == "enviado":
-            return {"ok": True}
-        if item["estado"] not in ("aberto", "incerto"):
+        if item["estado"] not in ("aberto", "incerto", "enviado"):
             raise ConflitoProspeccao("item_finalizado", "Esse item já saiu da fila.")
         return _confirmar(con, item, texto, id_externo)
 
@@ -248,22 +247,25 @@ def falhou(con, item_id: int, chave: str, motivo: str, detalhe: str = "") -> dic
         raise ValueError("O detalhe da falha deve ser um texto.")
     with con:
         con.execute("BEGIN IMMEDIATE")
+        instante = prospeccao.agora()
+        marcar_incertos(con, instante)
         item = _item_automatico(con, item_id)
         prospeccao._validar_chave_item(item, chave)
-        if item["estado"] != "aberto":
-            raise ConflitoProspeccao("item_finalizado", "Esse item já saiu da fila de envios em aberto.")
-        pausou = []
-        if motivo == "sem_whatsapp":
-            prospeccao._bloquear_item(con, item_id, motivo, prospeccao.agora())
-        else:
-            _voltar_para_fila(con, item_id)
-            falhas = ler_estado(con, "falhas_seguidas", 0) + 1
-            gravar_estado(con, "falhas_seguidas", falhas)
-            if falhas >= 3:
-                pausou = pausar_automaticas(con, "erros")
-        prospeccao.registrar_evento(con, "falha_envio", item["place_id"], item["destinatario"],
-                                   item["campanha_id"], {"motivo": motivo, "detalhe": detalhe})
-        return {"ok": True, "pausou": pausou}
+        if item["estado"] == "aberto":
+            pausou = []
+            if motivo == "sem_whatsapp":
+                prospeccao._bloquear_item(con, item_id, motivo, instante)
+            else:
+                _voltar_para_fila(con, item_id)
+                falhas = ler_estado(con, "falhas_seguidas", 0) + 1
+                gravar_estado(con, "falhas_seguidas", falhas)
+                if falhas >= 3:
+                    pausou = pausar_automaticas(con, "erros")
+            prospeccao.registrar_evento(con, "falha_envio", item["place_id"], item["destinatario"],
+                                       item["campanha_id"], {"motivo": motivo, "detalhe": detalhe})
+            return {"ok": True, "pausou": pausou}
+    # A transação precisa preservar a mudança para incerto antes de responder com conflito.
+    raise ConflitoProspeccao("item_finalizado", "Esse item já saiu da fila de envios em aberto.")
 
 
 def resolver_incerto(con, item_id: int, saiu: bool) -> dict:

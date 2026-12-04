@@ -1,10 +1,12 @@
 """LeadFlow: busca empresas sem site (ou com site ruim) no Google Maps. Rode: python app.py e abra http://127.0.0.1:8000"""
 import csv
 import html
+import hmac
 import http.client
 import io
 import json
 import os
+import random
 import re
 import sqlite3
 import ssl
@@ -20,6 +22,7 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import automacao
 import prospeccao
 
 LIMITE_MENSAL = 900  # requisições ao Google por mês; ajuste conforme sua cota grátis
@@ -683,9 +686,15 @@ class Handler(BaseHTTPRequestHandler):
         self.tratar(self.post)
 
     def tratar(self, rota):
-        try:
+        def com_origem():
             if not self.origem_ok():
-                return self.erro(403, "acesso_bloqueado", "Acesso bloqueado.")
+                raise ErroHTTP(403, "acesso_bloqueado", "Acesso bloqueado.")
+            rota()
+
+        self._tratar_rota(com_origem)
+
+    def _tratar_rota(self, rota):
+        try:
             rota()
         except ErroHTTP as e:
             self.erro(e.http, e.codigo, e.texto)
@@ -710,6 +719,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/config":
             with closing(conectar()) as con:
                 dados = prospeccao.ler_config(con)
+            return self.responder(200, dados)
+        if url.path == "/api/automacao":
+            with closing(conectar()) as con:
+                dados = automacao.estado_automacao(con, prospeccao.agora())
             return self.responder(200, dados)
         if url.path == "/api/modelos":
             try:
@@ -800,9 +813,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.erro(400, "envio_invalido", str(e))
             return self.responder(200, dados)
-        fila = re.fullmatch(r"/api/fila/([0-9]+)/(abrir|confirmar|desistir|pular)", url.path)
+        fila = re.fullmatch(r"/api/fila/([0-9]+)/(abrir|confirmar|desistir|pular|incerto)", url.path)
         if fila:
             return self.post_fila(id_sqlite(fila[1]), fila[2])
+        controle = re.fullmatch(r"/api/campanhas/([0-9]+)/(iniciar|pausar)", url.path)
+        if controle:
+            return self.post_controle_campanha(id_sqlite(controle[1]), controle[2])
         m = re.fullmatch(r"/api/campanhas/([0-9]+)/excluir", url.path)
         if m:
             campanha_id = id_sqlite(m[1])
@@ -947,7 +963,8 @@ class Handler(BaseHTTPRequestHandler):
             with closing(conectar()) as con:
                 if alvo is None:
                     dados = prospeccao.criar_campanha(con, d.get("nome"), d.get("modelo_id"), d.get("audio_id"),
-                                                     d.get("filtros", {}), d.get("limite_diario"), filtrar)
+                                                     d.get("filtros", {}), d.get("limite_diario"), filtrar,
+                                                     modo=d.get("modo", "manual"))
                 elif alvo == "previa":
                     dados = prospeccao.previa_campanha(con, d.get("filtros", {}), filtrar)
                 else:
@@ -968,6 +985,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.erro(400, "campanha_invalida", str(e))
         return self.responder(200, dados)
 
+    def post_controle_campanha(self, campanha_id, acao):
+        self.ler_json()
+        try:
+            if campanha_id is None:
+                raise prospeccao.CampanhaInexistente
+            with closing(conectar()) as con:
+                controlar = automacao.iniciar_campanha if acao == "iniciar" else automacao.pausar_campanha
+                controlar(con, campanha_id)
+        except prospeccao.CampanhaInexistente:
+            return self.erro(404, "campanha_inexistente", "Campanha não encontrada.")
+        except prospeccao.ConflitoProspeccao as e:
+            return self.erro(409, e.codigo, str(e))
+        return self.responder(200, {"ok": True})
+
     def post_fila(self, item_id, acao):
         d = self.ler_json()
         try:
@@ -981,6 +1012,8 @@ class Handler(BaseHTTPRequestHandler):
                     dados = prospeccao.confirmar_item(con, item_id, d.get("chave"), d.get("texto"))
                 elif acao == "desistir":
                     prospeccao.desistir_item(con, item_id)
+                elif acao == "incerto":
+                    dados = automacao.resolver_incerto(con, item_id, d.get("saiu"))
                 else:
                     prospeccao.pular_item(con, item_id, d.get("motivo"))
         except prospeccao.ItemInexistente:
@@ -999,11 +1032,96 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class HandlerAuto(Handler):
+    ROTAS = {"/api/auto/reservar", "/api/auto/confirmar", "/api/auto/falhou", "/api/auto/conexao"}
+
+    def tratar(self, _rota):
+        self._tratar_rota(self.post_auto)
+
+    def send_error(self, code, message=None, explain=None):
+        if code == 501:
+            return self.erro(404, "nao_encontrado", "Página não encontrada.")
+        return super().send_error(code, message, explain)
+
+    def post_auto(self):
+        caminho = urllib.parse.urlparse(self.path).path
+        if self.command != "POST" or caminho not in self.ROTAS:
+            return self.erro(404, "nao_encontrado", "Página não encontrada.")
+        tokens = self.headers.get_all("X-LeadFlow-Token", [])
+        if len(tokens) != 1 or not hmac.compare_digest(tokens[0].encode("utf-8"), self.server.token_auto):
+            return self.erro(401, "token", "Token de automação inválido.")
+        d = self.ler_json()
+        try:
+            with closing(conectar()) as con:
+                dados = self._executar_disparo(con, caminho, d)
+        except prospeccao.ItemInexistente:
+            return self.erro(404, "item_inexistente", "Item da fila não encontrado.")
+        except prospeccao.ConflitoProspeccao as e:
+            return self.erro(409, e.codigo, str(e))
+        except prospeccao.EnvioInvalido as e:
+            if str(e) == "lead_inexistente":
+                return self.erro(404, "lead_inexistente", "Lead não encontrado.")
+            return self.erro(409, "sem_celular", "Esse lead não tem um celular válido.")
+        except ValueError as e:
+            return self.erro(400, "auto_invalido", str(e))
+        return self.responder(200, dados)
+
+    @staticmethod
+    def _executar_disparo(con, caminho, dados):
+        if caminho == "/api/auto/reservar":
+            reserva = automacao.reservar(con, prospeccao.agora(), random.Random())
+            if reserva.get("motivo") == "conectando":
+                reserva["motivo"] = "desconectado"
+            return reserva
+        if caminho == "/api/auto/conexao":
+            conexao = automacao.registrar_conexao(con, dados.get("estado"), prospeccao.agora())
+            return conexao | {"avisar": bool(conexao["pausou"])}
+        item_id, chave_envio = dados.get("item_id"), dados.get("chave")
+        if type(item_id) is not int or not 1 <= item_id < 2**63:
+            raise ValueError("Informe um identificador válido do item.")
+        if not isinstance(chave_envio, str) or not chave_envio.strip():
+            raise ValueError("Informe a chave do item reservado.")
+        if caminho == "/api/auto/confirmar":
+            return automacao.confirmar(con, item_id, chave_envio, dados.get("texto"), dados.get("id_externo"))
+        automacao.falhou(con, item_id, chave_envio, dados.get("motivo"), dados.get("detalhe", ""))
+        return {"ok": True}
+
+
+def iniciar_servidor_auto() -> ThreadingHTTPServer | None:
+    token = os.environ.get("LEADFLOW_TOKEN")
+    if not token:
+        return None
+    if len(token) < 32:
+        print("O disparo automático exige LEADFLOW_TOKEN com pelo menos 32 caracteres.")
+        return None
+    host = os.environ.get("LEADFLOW_AUTO_HOST") or "127.0.0.1"
+    try:
+        porta = int(os.environ.get("LEADFLOW_AUTO_PORTA") or 8001)
+        servidor = ThreadingHTTPServer((host, porta), HandlerAuto)
+    except (OSError, OverflowError, ValueError):
+        print("Não foi possível abrir a porta do disparo automático. Confira LEADFLOW_AUTO_HOST e LEADFLOW_AUTO_PORTA.")
+        return None
+    servidor.token_auto = token.encode("utf-8")
+    threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+    return servidor
+
+
 if __name__ == "__main__":
     conectar().close()
     fazer_backup()
+    servidor_auto = iniciar_servidor_auto()
+    if servidor_auto is None:
+        print("Disparo automático desligado.")
+    else:
+        host, porta = servidor_auto.server_address
+        print(f"Disparo automático ligado em http://{host}:{porta}")
     print(f"LeadFlow rodando em http://127.0.0.1:{PORTA}  (Ctrl+C para sair)")
     try:
-        ThreadingHTTPServer(("127.0.0.1", PORTA), Handler).serve_forever()
+        with ThreadingHTTPServer(("127.0.0.1", PORTA), Handler) as servidor:
+            servidor.serve_forever()
     except KeyboardInterrupt:
         print("LeadFlow parado.")
+    finally:
+        if servidor_auto is not None:
+            servidor_auto.shutdown()
+            servidor_auto.server_close()

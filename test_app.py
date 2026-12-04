@@ -1,6 +1,7 @@
 import unittest
 
 from app import analisar_html, checar_site, classificar, extrair_leads, whatsapp
+from test_prospeccao import BancoCampanhas
 
 
 class Testes(unittest.TestCase):
@@ -384,6 +385,192 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+class TesteAutomacaoHTTP(BancoCampanhas):
+    TOKEN = "token-de-teste-para-o-leadflow-001"
+
+    def setUp(self):
+        import os
+        from datetime import datetime
+        from unittest import mock
+        import app
+
+        super().setUp()
+        self.app = app
+        self.agora = datetime(2026, 12, 7, 10)
+        relogio = mock.patch.object(app.prospeccao, "agora", side_effect=lambda: self.agora)
+        relogio.start()
+        self.addCleanup(relogio.stop)
+        ambiente = mock.patch.dict(os.environ, {"LEADFLOW_AUTO_HOST": "127.0.0.1", "LEADFLOW_AUTO_PORTA": "0"})
+        ambiente.start()
+        self.addCleanup(ambiente.stop)
+        os.environ.pop("LEADFLOW_TOKEN", None)
+
+    def servidor_auto(self):
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"LEADFLOW_TOKEN": self.TOKEN}):
+            servidor = self.app.iniciar_servidor_auto()
+        self.assertIsNotNone(servidor)
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        return servidor.server_port
+
+    def servidor_navegador(self):
+        import threading
+        from http.server import ThreadingHTTPServer
+
+        servidor = ThreadingHTTPServer(("127.0.0.1", 0), self.app.Handler)
+        thread = threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(servidor.shutdown)
+        return servidor.server_port
+
+    def pedir(self, porta, metodo, caminho, dados=None, **cabecalhos):
+        import http.client
+        import json
+        from contextlib import closing
+
+        corpo = json.dumps(dados).encode("utf-8") if dados is not None else None
+        with closing(http.client.HTTPConnection("127.0.0.1", porta, timeout=5)) as cliente:
+            cliente.request(metodo, caminho, body=corpo, headers=cabecalhos)
+            resposta = cliente.getresponse()
+            return resposta.status, json.loads(resposta.read())
+
+    def auto(self, porta, rota, dados=None):
+        return self.pedir(porta, "POST", "/api/auto/" + rota, dados, **{"X-LeadFlow-Token": self.TOKEN})
+
+    def campanha_auto(self):
+        return self.app.prospeccao.criar_campanha(self.con, "Auto", self.modelo, None, {}, 30,
+                                                  self.app.filtrar_leads, modo="automatico")["id"]
+
+    def test_auto_sem_token_401_e_token_errado_401(self):
+        porta = self.servidor_auto()
+        for cabecalhos in ({}, {"X-LeadFlow-Token": "inválido"}):
+            with self.subTest(cabecalhos=cabecalhos):
+                status, dados = self.pedir(porta, "POST", "/api/auto/reservar", **cabecalhos)
+                self.assertEqual((status, dados["codigo"]), (401, "token"))
+                self.assertEqual(set(dados), {"erro", "codigo"})
+
+    def test_auto_nao_existe_sem_variavel(self):
+        from unittest import mock
+
+        self.assertIsNone(self.app.iniciar_servidor_auto())
+        with mock.patch.dict("os.environ", {"LEADFLOW_TOKEN": "curto"}), mock.patch("builtins.print") as saida:
+            self.assertIsNone(self.app.iniciar_servidor_auto())
+        self.assertIn("32", str(saida.call_args.args[0]))
+
+    def test_auto_nao_responde_na_porta_do_navegador(self):
+        navegador, auto = self.servidor_navegador(), self.servidor_auto()
+        self.assertEqual(self.auto(navegador, "reservar")[0], 404)
+        for metodo, rota in (("GET", "/api/auto/reservar"), ("GET", "/api/leads"), ("POST", "/api/auto/mensagem"),
+                             ("POST", "/api/config"), ("OPTIONS", "/api/auto/conexao")):
+            with self.subTest(metodo=metodo, rota=rota):
+                status, dados = self.pedir(auto, metodo, rota, **{"X-LeadFlow-Token": self.TOKEN})
+                self.assertEqual((status, dados["codigo"]), (404, "nao_encontrado"))
+
+    def test_auto_fluxo_completo(self):
+        telefone = self.lead("a", 1)
+        campanha = self.campanha_auto()
+        porta = self.servidor_auto()
+        status, conexao = self.pedir(porta, "POST", "/api/auto/conexao", {"estado": "open"},
+                                    Host="host.docker.internal:8001", **{"X-LeadFlow-Token": self.TOKEN})
+        self.assertEqual((status, conexao), (200, {"ok": True, "pausou": [], "avisar": False}))
+        status, reserva = self.auto(porta, "reservar")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(reserva), {"item", "telefone", "texto", "campanha_id"})
+        self.assertEqual(set(reserva["item"]), {"id", "chave"})
+        self.assertEqual((reserva["telefone"], reserva["campanha_id"]), (telefone, campanha))
+        envio = {"item_id": reserva["item"]["id"], "chave": reserva["item"]["chave"],
+                 "texto": reserva["texto"], "id_externo": "evolution-1"}
+        for _ in range(2):
+            self.assertEqual(self.auto(porta, "confirmar", envio), (200, {"ok": True}))
+        self.assertEqual(self.con.execute("SELECT status FROM leads WHERE place_id='a'").fetchone()[0], "contatado")
+        self.assertEqual([tuple(row) for row in self.con.execute("SELECT canal, id_externo FROM mensagens")],
+                         [("evolution", "evolution-1")])
+
+    def test_auto_falhou_e_conexao_validam_entrada(self):
+        self.lead("a", 1)
+        self.campanha_auto()
+        porta = self.servidor_auto()
+        self.assertEqual(self.auto(porta, "conexao", {"estado": "incorreto"})[0], 400)
+        self.auto(porta, "conexao", {"estado": "open"})
+        _, reserva = self.auto(porta, "reservar")
+        falha = {"item_id": reserva["item"]["id"], "chave": reserva["item"]["chave"], "motivo": "incorreto"}
+        self.assertEqual(self.auto(porta, "falhou", falha)[0], 400)
+        falha["motivo"] = "sem_whatsapp"
+        for item_id in (True, "1", 2**63):
+            with self.subTest(item_id=item_id):
+                self.assertEqual(self.auto(porta, "falhou", falha | {"item_id": item_id})[0], 400)
+        self.assertEqual(self.auto(porta, "falhou", falha), (200, {"ok": True}))
+
+    def test_auto_preserva_contrato_ao_conectar_e_pausar(self):
+        campanha = self.campanha_auto()
+        porta = self.servidor_auto()
+        self.auto(porta, "conexao", {"estado": "connecting"})
+        self.assertEqual(self.auto(porta, "reservar"), (200, {"nada": True, "motivo": "desconectado"}))
+        self.assertEqual(self.auto(porta, "conexao", {"estado": "close"}),
+                         (200, {"ok": True, "pausou": [campanha], "avisar": True}))
+
+    def test_auto_falha_tardia_mantem_item_incerto(self):
+        from datetime import timedelta
+
+        self.lead("a", 1)
+        self.campanha_auto()
+        porta = self.servidor_auto()
+        self.auto(porta, "conexao", {"estado": "open"})
+        _, reserva = self.auto(porta, "reservar")
+        self.agora += timedelta(minutes=11)
+        falha = {"item_id": reserva["item"]["id"], "chave": reserva["item"]["chave"], "motivo": "erro_envio"}
+        self.assertEqual(self.auto(porta, "falhou", falha)[0], 409)
+        self.assertEqual(self.con.execute("SELECT estado FROM fila").fetchone()[0], "incerto")
+        self.assertEqual(self.auto(porta, "reservar"), (200, {"nada": True, "motivo": "vazia"}))
+
+    def test_rotas_iniciar_pausar_e_incerto(self):
+        from datetime import timedelta
+
+        self.lead("a", 1)
+        campanha = self.campanha_auto()
+        navegador, auto = self.servidor_navegador(), self.servidor_auto()
+        caminho = f"/api/campanhas/{campanha}"
+        status, dados = self.pedir(navegador, "POST", caminho + "/iniciar")
+        self.assertEqual((status, dados["codigo"]), (409, "desconectado"))
+        self.auto(auto, "conexao", {"estado": "open"})
+        self.assertEqual(self.pedir(navegador, "POST", caminho + "/iniciar"), (200, {"ok": True}))
+        _, reserva = self.auto(auto, "reservar")
+        self.assertEqual(self.pedir(navegador, "POST", caminho + "/pausar", Origin="https://outro.exemplo")[0], 403)
+        self.assertEqual(self.pedir(navegador, "POST", caminho + "/pausar"), (200, {"ok": True}))
+        self.agora += timedelta(minutes=11)
+        status, estado = self.pedir(navegador, "GET", "/api/automacao")
+        self.assertEqual(status, 200)
+        self.assertEqual((estado["hoje"], estado["incertos"][0]["item_id"]), (1, reserva["item"]["id"]))
+        item = f"/api/fila/{reserva['item']['id']}/incerto"
+        self.assertEqual(self.pedir(navegador, "POST", item, {"saiu": "sim"})[0], 400)
+        self.assertEqual(self.pedir(navegador, "POST", item, {"saiu": True}), (200, {"ok": True}))
+        self.assertEqual(self.pedir(navegador, "GET", "/api/automacao")[1]["incertos"], [])
+        envio = {"item_id": reserva["item"]["id"], "chave": reserva["item"]["chave"],
+                 "texto": reserva["texto"], "id_externo": "evolution-atrasado"}
+        self.assertEqual(self.auto(auto, "confirmar", envio), (200, {"ok": True}))
+        self.assertEqual([row[0] for row in self.con.execute("SELECT id_externo FROM mensagens")],
+                         ["evolution-atrasado"])
+
+    def test_campanha_aceita_modo(self):
+        porta = self.servidor_navegador()
+        caminho = "/api/campanhas"
+        corpo = {"nome": "Campanha", "modelo_id": self.modelo, "limite_diario": 20, "modo": "automatico"}
+        self.assertEqual(self.pedir(porta, "POST", caminho, corpo | {"modo": "outro"})[0], 400)
+        status, campanha = self.pedir(porta, "POST", caminho, corpo)
+        self.assertEqual(status, 200)
+        _, campanhas = self.pedir(porta, "GET", caminho)
+        self.assertEqual((campanhas[0]["modo"], campanhas[0]["pausa_motivo"]), ("automatico", ""))
+        editar = f"{caminho}/{campanha['id']}"
+        self.assertEqual(self.pedir(porta, "POST", editar, {"modo": "manual"}), (200, {"ok": True}))
+        self.assertEqual(self.pedir(porta, "POST", editar, {"modo": "outro"})[0], 400)
+        self.assertEqual(self.pedir(porta, "GET", caminho)[1][0]["modo"], "manual")
 
 
 if __name__ == "__main__":
