@@ -356,10 +356,12 @@ async function carregarCampanhas() {
     $("pLista").replaceChildren(el("div", {className:"vazio-p"},
       el("p", {textContent:"Nenhuma campanha ainda. Uma campanha junta os leads novos de um segmento e cidade com a sua mensagem de abordagem, para você enviar um por vez, só no teclado."}),
       el("button", {className:"btn primario", type:"button", textContent:"Criar a primeira campanha", onclick: () => abrirCampanha()})));
+    carregarChip(false);
     return;
   }
   $("pLista").replaceChildren(...campanhas.map(cartaoCampanha));
-  carregarChip(campanhas.some(c => c.modo === "automatico" && c.estado !== "encerrada"));
+  // encerrada também: um envio "Não sei se saiu" dela precisa continuar visível para ser resolvido
+  carregarChip(campanhas.some(c => c.modo === "automatico"));
 }
 
 // ---------- cartão do chip (envio automático) ----------
@@ -612,10 +614,14 @@ $("cForm").onsubmit = async ev => {
   try {
     if (campEditada) {
       const dados = {nome, limite_diario:limite};
-      if ($("cModo").value !== (campEditada.modo || "manual")) dados.modo = $("cModo").value;
+      if ($("cModo").value !== (campEditada.modo || "manual")) {
+        dados.modo = $("cModo").value;
+        // virar automática nunca começa a enviar sozinho: fica pausada até o Iniciar (que confere o chip)
+        if (dados.modo === "automatico" && campEditada.estado === "ativa") dados.estado = "pausada";
+      }
       if ($("cModelo").value) dados.modelo_id = Number($("cModelo").value);  // vazio = manter a mensagem atual
       await api(`/api/campanhas/${campEditada.id}`, dados);
-      aviso("Campanha salva.");
+      aviso(dados.estado === "pausada" ? "Campanha salva como automática e pausada. Clique em Iniciar quando quiser que o chip comece a enviar." : "Campanha salva.");
     } else {
       const d = await api("/api/campanhas", {nome, modelo_id:Number($("cModelo").value), audio_id:null,
                                              filtros:filtrosCampanha(), limite_diario:limite, modo:$("cModo").value});

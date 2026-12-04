@@ -125,6 +125,18 @@
     },
     {
       "parameters": {
+        "jsCode": "// Guarda quando a reserva foi feita. Se alguém usar Retry nesta execução mais tarde,\n// esta saída antiga é reaproveitada e o nó 'Reserva ainda vale?' bloqueia o envio.\nreturn $input.all().map(i => ({ json: { ...i.json, reservado_em: Date.now() } }));"
+      },
+      "name": "Marcar hora da reserva",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
         "conditions": {
           "options": {
             "caseSensitive": true,
@@ -151,7 +163,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        880,
+        1100,
         300
       ],
       "notes": "Não: horário, intervalo, limite ou fila vazia. Espera o próximo minuto.",
@@ -181,7 +193,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1100,
+        1320,
         200
       ],
       "retryOnFail": false
@@ -214,9 +226,44 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        1320,
+        1540,
         200
-      ]
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "reserva-recente",
+              "leftValue": "={{ Date.now() - $('Marcar hora da reserva').item.json.reservado_em < 120000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Reserva ainda vale?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        100
+      ],
+      "notes": "Não: execução antiga repetida (Retry). Não envia; o item vira 'Não sei se saiu' no LeadFlow.",
+      "notesInFlow": true
     },
     {
       "parameters": {
@@ -242,7 +289,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1540,
+        1760,
         360
       ],
       "retryOnFail": false
@@ -261,7 +308,7 @@
           ]
         },
         "options": {
-          "timeout": 30000
+          "timeout": 90000
         },
         "sendBody": true,
         "specifyBody": "json",
@@ -271,13 +318,14 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1540,
-        100
+        1980,
+        0
       ],
       "retryOnFail": false,
-      "notes": "Nunca ligue 'Retry On Fail' aqui: repetir pode mandar a mensagem duas vezes.",
+      "notes": "Nunca ligue 'Retry On Fail' e nunca use Retry na execução: repetir pode mandar a mensagem duas vezes.",
       "notesInFlow": true,
-      "onError": "continueErrorOutput"
+      "onError": "continueErrorOutput",
+      "executeOnce": true
     },
     {
       "parameters": {
@@ -303,10 +351,56 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1760,
-        0
+        2200,
+        -100
       ],
       "retryOnFail": false
+    },
+    {
+      "parameters": {
+        "jsCode": "// Só é seguro devolver o lead para a fila quando a Evolution recusou ANTES de enviar\n// (visto no spike: 500 \"Connection Closed\" com o chip fora; 400 número sem WhatsApp; 401/403 chave errada).\n// Tempo esgotado, rede caída ou outro erro: a mensagem pode ter saído. Não avisa nada:\n// o LeadFlow marca o item como \"Não sei se saiu\" depois de 10 minutos e espera você conferir.\nconst e = $json.error || {};\nconst texto = JSON.stringify(e);\nconst codigo = String(e.httpCode || e.status || (e.response && e.response.status) || (texto.match(/\"(?:httpCode|status|statusCode)\":\"?(\\d{3})/) || [])[1] || '');\nconst antes = ['400', '401', '403'].includes(codigo) || (codigo === '500' && texto.includes('Connection Closed'));\nreturn [{ json: { antes_de_sair: antes, codigo, detalhe: (e.message || texto).slice(0, 500) } }];"
+      },
+      "name": "Erro foi antes de sair?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "antes",
+              "leftValue": "={{ $json.antes_de_sair }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Devolver para a fila?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        120
+      ],
+      "notes": "Não: pode ter saído. Fica 'Não sei se saiu' no LeadFlow.",
+      "notesInFlow": true
     },
     {
       "parameters": {
@@ -326,14 +420,14 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ item_id: $('Pedir lead ao LeadFlow').item.json.item.id, chave: $('Pedir lead ao LeadFlow').item.json.item.chave, motivo: 'erro_envio', detalhe: String(($json.error && ($json.error.message || JSON.stringify($json.error))) || '').slice(0, 500) }) }}"
+        "jsonBody": "={{ JSON.stringify({ item_id: $('Pedir lead ao LeadFlow').item.json.item.id, chave: $('Pedir lead ao LeadFlow').item.json.item.chave, motivo: 'erro_envio', detalhe: $json.detalhe }) }}"
       },
       "name": "Falhou: erro de envio",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1760,
-        200
+        2640,
+        40
       ],
       "retryOnFail": false
     }
@@ -376,7 +470,7 @@
       "main": [
         [
           {
-            "node": "Tem lead agora?",
+            "node": "Marcar hora da reserva",
             "type": "main",
             "index": 0
           }
@@ -410,7 +504,7 @@
       "main": [
         [
           {
-            "node": "Enviar mensagem",
+            "node": "Reserva ainda vale?",
             "type": "main",
             "index": 0
           }
@@ -435,7 +529,7 @@
         ],
         [
           {
-            "node": "Falhou: erro de envio",
+            "node": "Erro foi antes de sair?",
             "type": "main",
             "index": 0
           }
@@ -451,6 +545,52 @@
             "index": 0
           }
         ]
+      ]
+    },
+    "Marcar hora da reserva": {
+      "main": [
+        [
+          {
+            "node": "Tem lead agora?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reserva ainda vale?": {
+      "main": [
+        [
+          {
+            "node": "Enviar mensagem",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Erro foi antes de sair?": {
+      "main": [
+        [
+          {
+            "node": "Devolver para a fila?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Devolver para a fila?": {
+      "main": [
+        [
+          {
+            "node": "Falhou: erro de envio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
       ]
     }
   },

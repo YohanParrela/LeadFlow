@@ -138,6 +138,8 @@ docker compose exec n8n n8n import:workflow --input=/fluxos/disparo.json
 
 Abra <http://127.0.0.1:5679>, crie seu usuário do n8n (fica só no seu PC), abra o fluxo **LeadFlow · Disparo** e ative a chave **Active** no canto de cima.
 
+**Nunca use "Retry" numa execução que falhou nem ligue "Retry On Fail" no nó de envio:** repetir pode mandar a mesma mensagem duas vezes. Se o envio der erro sem a certeza de que a mensagem não saiu (tempo esgotado, rede caída), o fluxo não devolve o lead para a fila. Depois de 10 minutos ele aparece em **Não sei se saiu** para você conferir no celular do chip.
+
 ### 6. Rode o LeadFlow
 
 ```powershell
