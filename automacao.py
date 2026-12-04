@@ -82,11 +82,27 @@ def _reserva_campanha(con, campanha, instante, config, rng):
     return None
 
 
+def _conectando_ha_muito(con, instante):
+    desde = ler_estado(con, "conexao_em")
+    return desde is not None and instante - datetime.fromisoformat(desde) >= timedelta(minutes=5)
+
+
+def _pausar_por_desconexao(con):
+    if prospeccao.ler_config(con)["pausar_ao_desconectar"]:
+        return pausar_automaticas(con, "desconectado")
+    return []
+
+
 def reservar(con, instante: datetime, rng: random.Random) -> dict:
     with con:
         con.execute("BEGIN IMMEDIATE")
         marcar_incertos(con, instante)
-        if ler_estado(con, "conexao_estado") != "open":
+        conexao = ler_estado(con, "conexao_estado")
+        if conexao == "connecting":
+            if not _conectando_ha_muito(con, instante):
+                return {"nada": True, "motivo": "conectando"}
+            _pausar_por_desconexao(con)
+        if conexao != "open":
             return {"nada": True, "motivo": "desconectado"}
         campanhas = con.execute("""
             SELECT c.id, c.limite_diario, m.texto FROM campanhas c JOIN modelos m ON m.id=c.modelo_id
@@ -166,6 +182,63 @@ def pausar_automaticas(con, motivo: str) -> list[int]:
             WHERE modo='automatico' AND estado='ativa'
         """, (motivo, prospeccao.agora().isoformat(" ", "seconds")))
     return ids
+
+
+def registrar_conexao(con, estado: str, instante: datetime) -> dict:
+    if estado not in ("open", "connecting", "close"):
+        raise ValueError("Informe um estado válido da conexão do chip.")
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        if ler_estado(con, "conexao_estado") != estado:
+            gravar_estado(con, "conexao_estado", estado)
+            gravar_estado(con, "conexao_em", instante.isoformat(" "))
+        pausou = []
+        if estado == "close" or (estado == "connecting" and _conectando_ha_muito(con, instante)):
+            pausou = _pausar_por_desconexao(con)
+        return {"ok": True, "pausou": pausou}
+
+
+def _mudar_estado_campanha(con, campanha_id, estado, pausa_motivo):
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        campanha = con.execute("SELECT modo, estado FROM campanhas WHERE id=?", (campanha_id,)).fetchone()
+        if campanha is None:
+            raise prospeccao.CampanhaInexistente
+        if campanha["estado"] == "encerrada":
+            raise ConflitoProspeccao("encerrada", "Essa campanha foi encerrada.")
+        if estado == "ativa" and campanha["modo"] == "automatico" and ler_estado(con, "conexao_estado") != "open":
+            raise ConflitoProspeccao("desconectado", "Conecte o chip antes de iniciar.")
+        con.execute("UPDATE campanhas SET estado=?, pausa_motivo=?, atualizada_em=? WHERE id=?",
+                    (estado, pausa_motivo, prospeccao.agora().isoformat(" ", "seconds"), campanha_id))
+
+
+def iniciar_campanha(con, campanha_id: int) -> None:
+    _mudar_estado_campanha(con, campanha_id, "ativa", "")
+
+
+def pausar_campanha(con, campanha_id: int) -> None:
+    _mudar_estado_campanha(con, campanha_id, "pausada", "manual")
+
+
+def estado_automacao(con, instante: datetime) -> dict:
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        marcar_incertos(con, instante)
+        config = prospeccao.ler_config(con)
+        incertos = con.execute("""
+            SELECT f.id AS item_id, l.nome AS empresa, f.destinatario AS telefone, f.texto, f.aberto_em, c.nome AS campanha
+            FROM fila f JOIN leads l ON l.place_id=f.place_id JOIN campanhas c ON c.id=f.campanha_id
+            WHERE f.automatico=1 AND f.estado='incerto' ORDER BY f.aberto_em, f.id
+        """)
+        return {
+            "conexao": ler_estado(con, "conexao_estado", "close"),
+            "conexao_em": ler_estado(con, "conexao_em"),
+            "dentro_da_janela": dentro_da_janela(config, instante),
+            "proximo_envio_em": ler_estado(con, "proximo_envio_em"),
+            "hoje": _envios_do_chip_hoje(con, instante),
+            "limite": config["auto_limite_diario"],
+            "incertos": [dict(item) for item in incertos],
+        }
 
 
 def falhou(con, item_id: int, chave: str, motivo: str, detalhe: str = "") -> dict:

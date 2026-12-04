@@ -703,7 +703,7 @@ def editar_campanha(con, id: int, dados: dict) -> bool:
                   if campo in dados}
     with con:
         con.execute("BEGIN IMMEDIATE")
-        atual = con.execute("SELECT nome, modelo_id, audio_id, limite_diario, estado, modo FROM campanhas WHERE id=?",
+        atual = con.execute("SELECT nome, modelo_id, audio_id, limite_diario, estado, modo, pausa_motivo FROM campanhas WHERE id=?",
                             (id,)).fetchone()
         if atual is None:
             return False
@@ -711,10 +711,16 @@ def editar_campanha(con, id: int, dados: dict) -> bool:
         novos = dict(atual) | alteracoes
         if novos["modo"] != atual["modo"] and _tem_item_sem_confirmacao(con, id):
             raise ConflitoProspeccao("item_aberto", "Resolva o envio sem confirmação antes de alterar o modo.")
+        if novos["estado"] != atual["estado"]:
+            if "automatico" in (atual["modo"], novos["modo"]) and atual["estado"] == "encerrada":
+                raise ConflitoProspeccao("encerrada", "Essa campanha foi encerrada.")
+            if novos["modo"] == "automatico" and novos["estado"] == "ativa":
+                raise ConflitoProspeccao("iniciar_campanha", "Use Iniciar para retomar a campanha automática.")
+            novos["pausa_motivo"] = "manual" if novos["estado"] == "pausada" else ""
         quando = agora().isoformat(" ", "seconds")
         con.execute("""
             UPDATE campanhas SET nome=:nome, modelo_id=:modelo_id, audio_id=:audio_id, limite_diario=:limite_diario,
-                                 estado=:estado, modo=:modo, atualizada_em=:quando WHERE id=:id
+                                 estado=:estado, modo=:modo, pausa_motivo=:pausa_motivo, atualizada_em=:quando WHERE id=:id
         """, novos | {"quando": quando, "id": id})
         if novos["estado"] == "encerrada":
             con.execute("""

@@ -338,3 +338,95 @@ class TesteAutomacao(BancoCampanhas):
         self.assertEqual(tuple(mensagem), (saiu["texto"], "evolution"))
         self.assertEqual(self.item(nao_saiu)["estado"], "pendente")
         self.assertIsNone(self.item(nao_saiu)["chave"])
+
+    def test_sem_estado_de_conexao_nao_reserva(self):
+        self.lead("a", 1)
+        self.campanha()
+        with self.con:
+            self.con.execute("DELETE FROM config WHERE chave='conexao_estado'")
+        self.assertEqual(self.reservar(), {"nada": True, "motivo": "desconectado"})
+
+    def test_close_pausa_na_hora(self):
+        auto = self.campanha()
+        manual = self.campanha("Manual", modo="manual")
+        self.assertEqual(self.auto.registrar_conexao(self.con, "close", self.instante),
+                         {"ok": True, "pausou": [auto]})
+        self.assertEqual([tuple(row) for row in self.con.execute("""
+            SELECT id, estado, pausa_motivo FROM campanhas ORDER BY id
+        """)], [(auto, "pausada", "desconectado"), (manual, "ativa", "")])
+        self.assertEqual(self.reservar()["motivo"], "desconectado")
+
+    def test_connecting_pausa_so_depois_de_5_min(self):
+        campanha = self.campanha()
+        self.auto.registrar_conexao(self.con, "connecting", self.instante)
+        self.avancar(4)
+        self.assertEqual(self.auto.registrar_conexao(self.con, "connecting", self.instante)["pausou"], [])
+        self.assertEqual(self.reservar()["motivo"], "conectando")
+        self.assertEqual(self.con.execute("SELECT estado FROM campanhas WHERE id=?", (campanha,)).fetchone()[0], "ativa")
+        self.avancar(1)
+        self.assertEqual(self.reservar()["motivo"], "desconectado")
+        self.assertEqual(tuple(self.con.execute("""
+            SELECT estado, pausa_motivo FROM campanhas WHERE id=?
+        """, (campanha,)).fetchone()), ("pausada", "desconectado"))
+
+    def test_volta_da_conexao_nao_reativa(self):
+        self.lead("a", 1)
+        campanha = self.campanha()
+        self.auto.registrar_conexao(self.con, "close", self.instante)
+        self.avancar()
+        self.assertEqual(self.auto.registrar_conexao(self.con, "open", self.instante)["pausou"], [])
+        self.assertEqual(self.reservar()["motivo"], "sem_campanha")
+        self.assertEqual(self.con.execute("SELECT estado FROM campanhas WHERE id=?", (campanha,)).fetchone()[0], "pausada")
+
+    def test_pausar_ao_desconectar_desligado(self):
+        self.campanha()
+        prospeccao.salvar_config(self.con, {"pausar_ao_desconectar": False})
+        for estado in ("close", "connecting"):
+            with self.subTest(estado=estado):
+                self.assertEqual(self.auto.registrar_conexao(self.con, estado, self.instante)["pausou"], [])
+                self.avancar(5)
+                self.assertEqual(self.reservar()["motivo"], "desconectado")
+                self.assertEqual(self.con.execute("SELECT estado FROM campanhas").fetchone()[0], "ativa")
+
+    def test_iniciar_exige_conexao_e_limpa_motivo(self):
+        campanha = self.campanha()
+        self.auto.pausar_campanha(self.con, campanha)
+        self.assertEqual(tuple(self.con.execute("SELECT estado, pausa_motivo FROM campanhas").fetchone()),
+                         ("pausada", "manual"))
+        self.auto.registrar_conexao(self.con, "close", self.instante)
+        with self.assertRaises(prospeccao.ConflitoProspeccao) as erro:
+            self.auto.iniciar_campanha(self.con, campanha)
+        self.assertEqual(erro.exception.codigo, "desconectado")
+        with self.assertRaises(prospeccao.ConflitoProspeccao):
+            prospeccao.editar_campanha(self.con, campanha, {"estado": "ativa"})
+        self.auto.registrar_conexao(self.con, "open", self.instante)
+        self.auto.iniciar_campanha(self.con, campanha)
+        self.assertEqual(tuple(self.con.execute("SELECT estado, pausa_motivo FROM campanhas").fetchone()), ("ativa", ""))
+
+    def test_campanha_encerrada_nao_reinicia_por_iniciar_ou_pausar(self):
+        campanha = self.campanha()
+        prospeccao.editar_campanha(self.con, campanha, {"estado": "encerrada"})
+        for acao in (self.auto.iniciar_campanha, self.auto.pausar_campanha):
+            with self.assertRaises(prospeccao.ConflitoProspeccao) as erro:
+                acao(self.con, campanha)
+            self.assertEqual(erro.exception.codigo, "encerrada")
+        self.assertEqual(self.con.execute("SELECT estado FROM campanhas").fetchone()[0], "encerrada")
+
+    def test_estado_automacao_lista_incertos(self):
+        telefone = self.lead("a", 1)
+        self.campanha()
+        self.auto.registrar_conexao(self.con, "close", self.instante)
+        self.auto.registrar_conexao(self.con, "open", self.instante)
+        campanha, = self.con.execute("SELECT id FROM campanhas").fetchone()
+        self.auto.iniciar_campanha(self.con, campanha)
+        reserva = self.reservar()
+        self.avancar(11)
+        estado = self.auto.estado_automacao(self.con, self.instante)
+        self.assertEqual((estado["conexao"], estado["conexao_em"], estado["hoje"], estado["limite"]),
+                         ("open", "2026-12-07 10:00:00", 1, 20))
+        self.assertTrue(estado["dentro_da_janela"])
+        self.assertLess(datetime.fromisoformat(estado["proximo_envio_em"]), self.instante)
+        self.assertEqual(estado["incertos"], [{"item_id": reserva["item"]["id"], "empresa": "A",
+                                              "telefone": telefone, "texto": reserva["texto"],
+                                              "aberto_em": "2026-12-07 10:00:00", "campanha": "Campanha"}])
+        self.assertEqual(self.item(reserva)["estado"], "incerto")
