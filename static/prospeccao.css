@@ -94,3 +94,25 @@ dialog.foco { width:min(880px,96vw); }
   .teclas kbd { display:none; }
   .numeros { gap:18px; }
 }
+
+/* envio automático: cartão do chip e selos */
+.selos { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+.selo.auto { background:var(--azul-claro); color:#2F4FC4; }
+.cartao-p .alerta { margin:0; }
+.chip { margin-top:20px; border:1px solid var(--linha); border-radius:14px; padding:14px 18px; background:var(--papel); }
+.chip-linha { display:flex; gap:8px 18px; align-items:center; flex-wrap:wrap; font-size:14.5px; }
+.chip-estado { font-weight:600; padding:4px 12px; border-radius:20px; }
+.chip-estado::before { content:"●"; margin-right:6px; }
+.chip-estado.ok { background:#E3F6E8; color:#1E7A3C; }
+.chip-estado.medio { background:#FFF4D6; color:#8A5300; }
+.chip-estado.ruim { background:#FDE8E8; color:#9B1C14; }
+.chip-num b { font-size:17px; }
+.incertos { margin-top:14px; padding-top:12px; border-top:1px solid var(--linha); }
+.incertos h3 { margin:0 0 2px; font-size:16px; }
+.incertos ul { list-style:none; padding:0; margin:8px 0 0; }
+.incertos li { display:flex; gap:14px; align-items:flex-start; justify-content:space-between; padding:10px 0; border-top:1px solid var(--linha); }
+.incertos li > div:first-child { min-width:0; }
+.incertos .texto-m { -webkit-line-clamp:2; color:var(--suave); margin-top:4px; }
+.incertos .botoes { flex:none; gap:8px; margin:0; }
+.incertos .btn { padding:7px 12px; font-size:14px; }
+@media (max-width:760px) { .incertos li { flex-direction:column; } }

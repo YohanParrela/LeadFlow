@@ -13,6 +13,11 @@ const FORA = {descadastrado:["descadastrado", "descadastrados"], ja_abordado:["j
 const PULAR = [["numero_errado", "Número errado"], ["fora_do_perfil", "Não é o perfil"], ["depois", "Depois"],
                ["ja_falei", "Já falei com ele antes"]];
 const ESTADOS = {ativa:"Ativa", pausada:"Pausada", encerrada:"Encerrada"};
+// por que uma campanha automática parou (campanhas.pausa_motivo)
+const PAUSAS = {manual:"Pausada por você.", desconectado:"Pausada: o chip desconectou. Conecte de novo e clique em Iniciar.",
+                erros:"Pausada: 3 falhas de envio seguidas. Confira o chip e clique em Iniciar.",
+                descadastros:"Pausada: muitos pedidos para parar hoje."};
+const CONEXAO = {open:["Conectado", "ok"], connecting:["Conectando…", "medio"], close:["Desconectado", "ruim"]};
 // a fila recusou o item por uma regra: ele sai da fila e vem o próximo
 const BLOQUEIOS = ["descadastrado", "ja_abordado", "sem_celular", "status", "lead_inexistente", "numero_alterado", "item_finalizado"];
 
@@ -48,6 +53,8 @@ function preencher(texto, l) {
   return {pronto, faltando, desconhecidas};
 }
 const chaves = vs => vs.map(v => `{${v}}`).join(", ");
+// mesma divisão do servidor (prospeccao.versoes_modelo): linhas só com --- separam as versões
+const versoes = t => t.split(/^[ 	]*---[ 	]*$/m).map(v => v.trim()).filter(Boolean);
 
 function comIcones(raiz) {
   raiz.querySelectorAll("[data-ico]").forEach(e => e.prepend(ico(e.dataset.ico)));
@@ -59,10 +66,11 @@ $("telaProsp").innerHTML = `
   <header>
     <div class="titulo">
       <h1>Prospecção</h1>
-      <p class="lead-sub">Primeira mensagem para leads novos, um por vez. Você envia pelo seu WhatsApp e confirma aqui: só conta o que você confirmar.</p>
+      <p class="lead-sub">Primeira mensagem para leads novos. Nas campanhas manuais você envia pelo seu WhatsApp e confirma aqui; nas automáticas o chip conectado envia sozinho, no horário configurado.</p>
     </div>
     <div class="acoes-topo"><button class="btn primario" id="pNova" data-ico="alvo">Nova campanha</button></div>
   </header>
+  <section class="chip" id="pChip" aria-label="Chip do envio automático" hidden></section>
   <div class="grade" id="pLista"></div>`;
 
 $("telaBiblio").innerHTML = `
@@ -89,8 +97,9 @@ document.body.insertAdjacentHTML("beforeend", `
   </div>
   <label for="mTexto">Texto</label>
   <div class="vars" role="group" aria-label="Inserir variável no texto"></div>
-  <textarea id="mTexto" maxlength="4000" aria-describedby="mConta"></textarea>
+  <textarea id="mTexto" maxlength="4000" aria-describedby="mConta mVersoes"></textarea>
   <span class="sub" id="mConta"></span>
+  <span class="sub" id="mVersoes">Para variar o texto, escreva versões separadas por uma linha só com <code>---</code>. Cada envio sorteia uma.</span>
   <label id="mPreviaRot">Prévia</label>
   <p class="previa" id="mPrevia" aria-labelledby="mPreviaRot"></p>
   <p class="alerta" id="mAlerta" hidden></p>
@@ -107,6 +116,9 @@ document.body.insertAdjacentHTML("beforeend", `
   <span class="sub">Entram só leads com status Novo e celular, que nunca receberam uma primeira mensagem.</span>
   <label for="cNome">Nome</label>
   <input id="cNome" maxlength="80" placeholder="Ex.: Barbearias de Bauru">
+  <label for="cModo">Envio</label>
+  <select id="cModo" aria-describedby="cModoSub"><option value="manual">Manual: eu envio e confirmo</option><option value="automatico">Automático: o chip envia sozinho</option></select>
+  <span class="sub" id="cModoSub"></span>
   <fieldset class="quem" id="cQuem"><legend>Quem entra</legend>
     <div class="tres">
       <div><label for="cSeg">Segmento</label><select id="cSeg"></select></div>
@@ -347,13 +359,64 @@ async function carregarCampanhas() {
     return;
   }
   $("pLista").replaceChildren(...campanhas.map(cartaoCampanha));
+  carregarChip(campanhas.some(c => c.modo === "automatico" && c.estado !== "encerrada"));
+}
+
+// ---------- cartão do chip (envio automático) ----------
+let temAutomatica = false, relogioChip = null;
+const hora = t => t ? t.slice(11, 16) : "";
+const quandoChip = t => !t ? "" : t.slice(0, 10) === new Date().toLocaleDateString("sv") ? `às ${hora(t)}` : `em ${dataBr(t.slice(0, 10))} às ${hora(t)}`;
+
+async function carregarChip(mostrar = temAutomatica) {
+  temAutomatica = mostrar;
+  clearTimeout(relogioChip);
+  if (!mostrar) { $("pChip").hidden = true; return; }
+  let a;
+  try { a = await api("/api/automacao"); }
+  catch (e) { $("pChip").hidden = false; $("pChip").replaceChildren(el("p", {className:"erro", textContent:e.message})); return; }
+  finally { if (tela === "prospeccao") relogioChip = setTimeout(() => carregarChip(), 30000); }
+  const [rotulo, nivelC] = CONEXAO[a.conexao] || CONEXAO.close;
+  const proximo = a.conexao !== "open" ? "Sem envios até o chip conectar." :
+    !a.dentro_da_janela ? "Fora do horário de envio." :
+    a.hoje >= a.limite ? "Limite de hoje atingido." :
+    a.proximo_envio_em && a.proximo_envio_em > new Date().toLocaleString("sv") ? `Próximo envio a partir das ${hora(a.proximo_envio_em)}.` : "Pronto para o próximo envio.";
+  $("pChip").hidden = false;
+  $("pChip").replaceChildren(
+    el("div", {className:"chip-linha"},
+      el("span", {className:"chip-estado " + nivelC, textContent:rotulo}),
+      a.conexao_em && el("span", {className:"sub", textContent:`desde ${quandoChip(a.conexao_em)}`}),
+      el("span", {className:"chip-num"}, el("b", {textContent:`${a.hoje} de ${a.limite}`}), " enviadas hoje pelo chip"),
+      el("span", {className:"sub", textContent:proximo})),
+    a.incertos.length ? el("div", {className:"incertos"},
+      el("h3", {textContent:"Não sei se saiu"}),
+      el("p", {className:"sub", textContent:"O envio começou e não teve confirmação. Confira no WhatsApp do chip se a mensagem está lá. O LeadFlow nunca reenvia sozinho."}),
+      el("ul", {}, ...a.incertos.map(i => el("li", {},
+        el("div", {}, el("b", {textContent:i.empresa}),
+          el("span", {className:"sub", textContent:` ${i.telefone} · ${i.campanha} · ${quandoChip(i.aberto_em)}`}),
+          el("p", {className:"texto-m", textContent:i.texto || ""})),
+        el("div", {className:"botoes"},
+          el("button", {className:"btn primario", type:"button", textContent:"Saiu", ariaLabel:`A mensagem para ${i.empresa} saiu`, onclick: () => resolverIncerto(i, true)}),
+          el("button", {className:"btn", type:"button", textContent:"Não saiu", ariaLabel:`A mensagem para ${i.empresa} não saiu`, onclick: () => resolverIncerto(i, false)})))))) : "");
+}
+
+async function resolverIncerto(i, saiu) {
+  if (!saiu && !confirm(`Confirma que a mensagem para ${i.empresa} NÃO está no WhatsApp do chip? O lead volta para a fila e pode receber a mensagem depois.`)) return;
+  try { await api(`/api/fila/${i.item_id}/incerto`, {saiu}); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  aviso(saiu ? `Envio para ${i.empresa} registrado.` : `${i.empresa} voltou para a fila.`);
+  carregarCampanhas();
 }
 
 function cartaoCampanha(c) {
   const f = c.funil, b = (texto, fn, primario = false) =>
     el("button", {className:"btn" + (primario ? " primario" : ""), type:"button", textContent:texto, onclick:fn});
-  const botoes = [];
-  if (c.estado === "ativa") {
+  const botoes = [], auto = c.modo === "automatico";
+  if (auto && c.estado === "ativa") {
+    botoes.push(b("Pausar", () => controlar(c, "pausar")), b("Editar", () => abrirCampanha(c)),
+                b("Atualizar fila", () => atualizarFila(c)), b("Encerrar", () => mudarEstado(c, "encerrada")));
+  } else if (auto && c.estado === "pausada") {
+    botoes.push(b("Iniciar", () => controlar(c, "iniciar"), true), b("Editar", () => abrirCampanha(c)), b("Encerrar", () => mudarEstado(c, "encerrada")));
+  } else if (c.estado === "ativa") {
     const rotulo = !c.pendentes ? "Fila vazia" : c.hoje >= c.limite_diario ? "Limite de hoje atingido" : f.abordados ? "Continuar" : "Começar";
     const continuar = b(rotulo, () => abrirRapida(c), true);
     continuar.disabled = !c.pendentes;
@@ -367,16 +430,28 @@ function cartaoCampanha(c) {
   if (f.abordados) botoes.push(b("Ver enviados", () => verEnviados(c)));
   botoes.push(b("Excluir", () => excluirCampanha(c)));
   return el("article", {className:"cartao-p" + (c.estado === "encerrada" ? " apagado" : "")},
-    el("div", {className:"topo"}, el("h2", {textContent:c.nome}), el("span", {className:"selo " + c.estado, textContent:ESTADOS[c.estado]})),
+    el("div", {className:"topo"}, el("h2", {textContent:c.nome}),
+      el("div", {className:"selos"}, auto && el("span", {className:"selo auto", textContent:"Automática"}),
+        el("span", {className:"selo " + c.estado, textContent:ESTADOS[c.estado]}))),
+    auto && c.estado === "pausada" && c.pausa_motivo && el("p", {className:"alerta" + (c.pausa_motivo === "manual" ? "" : " forte"), textContent:PAUSAS[c.pausa_motivo] || "Pausada."}),
     el("span", {className:"sub", textContent:`Mensagem: ${c.modelo}` + (c.audio ? ` · Áudio: ${c.audio}` : "")}),
     el("span", {className:"sub", textContent:resumoFiltros(c.filtros)}),
     el("div", {className:"numeros"},
-      el("div", {}, el("b", {textContent:`${c.hoje} de ${c.limite_diario}`}), el("span", {textContent:"primeiras mensagens hoje"})),
+      el("div", {}, el("b", {textContent:`${c.hoje} de ${c.limite_diario}`}), el("span", {textContent:auto ? "enviadas hoje" : "primeiras mensagens hoje"})),
       el("div", {}, el("b", {textContent:c.pendentes}), el("span", {textContent:"na fila"}))),
     el("ol", {className:"funil", ariaLabel:"Funil da campanha"},
       ...[["abordados", "abordados"], ["responderam", "respostas"], ["interessados", "interessados"], ["vendas", "vendas"]]
         .map(([k, t]) => el("li", {title:`${f[k]} ${t}`}, el("b", {textContent:f[k]}), t))),
     botoes.length && el("div", {className:"botoes"}, ...botoes));
+}
+
+// campanhas automáticas: Iniciar confere se o chip está conectado
+async function controlar(c, acao) {
+  try { await api(`/api/campanhas/${c.id}/${acao}`, {}); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  carregarCampanhas();
+  if (acao === "pausar") aviso(`"${c.nome}" foi pausada.`, {acao:{rotulo:"Desfazer", fn: () => controlar(c, "iniciar")}});
+  else aviso(`"${c.nome}" está ativa. Os envios saem sozinhos no horário configurado.`);
 }
 
 async function mudarEstado(c, estado) {
@@ -451,6 +526,8 @@ async function abrirCampanha(c = null) {
   $("cSalvar").disabled = false;
   $("cErro").textContent = ""; $("cConta").textContent = "";
   $("cNome").value = c?.nome || "";
+  $("cModo").value = c?.modo || "manual";
+  explicarModo();
   opcoes($("cSeg"), "Todos os segmentos", res.segmento, cap);
   opcoes($("cCid"), "Todas as cidades", res.cidade || {});
   const f = c?.filtros || {};
@@ -463,6 +540,13 @@ async function abrirCampanha(c = null) {
   $("cNome").focus();
   if (!c) contarCampanha();
 }
+
+function explicarModo() {
+  $("cModoSub").textContent = $("cModo").value === "automatico"
+    ? "O chip conectado manda sozinho, nos dias, horários e intervalos de Configurações → Envio automático. Quem responder, você atende pelo celular do chip."
+    : "Você abre cada conversa na Prospecção rápida, envia pelo seu WhatsApp e confirma.";
+}
+$("cModo").onchange = explicarModo;
 
 function filtrosCampanha() {
   const f = {};
@@ -498,8 +582,12 @@ function previaCampanha() {
       "Você ainda não tem mensagem de primeira abordagem. Crie uma em Nova mensagem.";
     return;
   }
+  const vs = versoes(m.texto);
   $("cPreviaRot").textContent = l ? `Prévia com ${l.nome}` : "Prévia";
-  $("cPrevia").textContent = preencher(m.texto, l).pronto;
+  $("cPrevia").textContent = preencher(vs[0] || "", l).pronto +
+    (vs.length > 1 ? `
+
+(+ ${plural(vs.length - 1, "outra versão", "outras versões")}: cada envio sorteia uma)` : "");
 }
 
 for (const id of ["cSeg", "cCid", "cTipo", "cNota"])
@@ -524,13 +612,15 @@ $("cForm").onsubmit = async ev => {
   try {
     if (campEditada) {
       const dados = {nome, limite_diario:limite};
+      if ($("cModo").value !== (campEditada.modo || "manual")) dados.modo = $("cModo").value;
       if ($("cModelo").value) dados.modelo_id = Number($("cModelo").value);  // vazio = manter a mensagem atual
       await api(`/api/campanhas/${campEditada.id}`, dados);
       aviso("Campanha salva.");
     } else {
       const d = await api("/api/campanhas", {nome, modelo_id:Number($("cModelo").value), audio_id:null,
-                                             filtros:filtrosCampanha(), limite_diario:limite});
-      aviso(`Campanha criada com ${plural(d.entram, "lead", "leads")} na fila.`);
+                                             filtros:filtrosCampanha(), limite_diario:limite, modo:$("cModo").value});
+      aviso(`Campanha criada com ${plural(d.entram, "lead", "leads")} na fila.` +
+            ($("cModo").value === "automatico" ? " Os envios começam sozinhos quando o chip estiver conectado e no horário." : ""));
     }
   } catch (e) { erro(e.message); $("cSalvar").disabled = false; return; }
   $("cDlg").close();
@@ -845,6 +935,36 @@ cartaoCfg.innerHTML = `
   <p class="sub">Fora do horário, a Prospecção rápida avisa, mas não impede o envio.</p>`;
 $("telaConfig").querySelector(".cartao").before(cartaoCfg);
 
+const cartaoAuto = el("div", {className:"cartao"});
+cartaoAuto.innerHTML = `
+  <h2>Envio automático (chip)</h2>
+  <span class="sub">Vale para todas as campanhas automáticas, somadas. O limite geral de cima também conta.</span>
+  <div class="cfg-grade">
+    <div><label for="aDias">Dias de envio</label>
+      <select id="aDias"><option value="1-5">Segunda a sexta</option><option value="1-6">Segunda a sábado</option><option value="1-7">Todos os dias</option></select></div>
+    <div><label for="aLimite">Mensagens por dia pelo chip</label><input id="aLimite" type="number" min="1" max="500"></div>
+    <div><label for="aJanelas">Horários de envio</label><input id="aJanelas" placeholder="09:00-12:00,14:00-17:00" aria-describedby="aJanelasSub">
+      <span class="sub" id="aJanelasSub">Um ou mais períodos, separados por vírgula.</span></div>
+    <div><label for="aMin">Intervalo entre envios (minutos)</label>
+      <div class="horas"><input id="aMin" type="number" min="1" max="120" aria-label="Intervalo mínimo em minutos"> a <input id="aMax" type="number" min="1" max="120" aria-label="Intervalo máximo em minutos"></div></div>
+  </div>
+  <label class="marcar"><input type="checkbox" id="aPausar"> Pausar as campanhas automáticas se o chip desconectar</label>
+  <p class="sub">Comece com poucas mensagens por dia e aumente aos poucos: o chip pode ser bloqueado. Envio via <b>Evolution API</b>.</p>`;
+cartaoCfg.after(cartaoAuto);
+
+function mostrarCfgAuto() {
+  if (![...$("aDias").options].some(o => o.value === cfgProsp.auto_dias))
+    $("aDias").append(el("option", {value:cfgProsp.auto_dias, textContent:cfgProsp.auto_dias}));
+  $("aDias").value = cfgProsp.auto_dias; $("aLimite").value = cfgProsp.auto_limite_diario;
+  $("aJanelas").value = cfgProsp.auto_janelas; $("aMin").value = cfgProsp.auto_intervalo_min; $("aMax").value = cfgProsp.auto_intervalo_max;
+  $("aPausar").checked = !!cfgProsp.pausar_ao_desconectar;
+}
+$("aDias").onchange = () => guardarCfg({auto_dias:$("aDias").value});
+$("aLimite").onchange = () => guardarCfg({auto_limite_diario:Number($("aLimite").value)});
+$("aJanelas").onchange = () => guardarCfg({auto_janelas:$("aJanelas").value.replace(/\s+/g, "")});
+$("aMin").onchange = $("aMax").onchange = () => guardarCfg({auto_intervalo_min:Number($("aMin").value), auto_intervalo_max:Number($("aMax").value)});
+$("aPausar").onchange = () => guardarCfg({pausar_ao_desconectar:$("aPausar").checked});
+
 function mostrarCfg() {
   $("cfgLimite").value = cfgProsp.limite_global;
   $("cfgAbrir").value = cfgProsp.abrir_em;
@@ -852,6 +972,7 @@ function mostrarCfg() {
     $("cfgDias").append(el("option", {value:cfgProsp.dias_uteis, textContent:cfgProsp.dias_uteis}));
   $("cfgDias").value = cfgProsp.dias_uteis;
   $("cfgIni").value = cfgProsp.horario_inicio; $("cfgFim").value = cfgProsp.horario_fim;
+  if ("auto_dias" in cfgProsp) mostrarCfgAuto();
 }
 async function guardarCfg(dados) {
   if (await salvarConfig(dados)) { Object.assign(cfgProsp, dados); aviso("Configuração salva."); }
@@ -874,6 +995,7 @@ api("/api/config").then(c => { cfgProsp = c; mostrarCfg(); }).catch(() => mostra
 
 // ---------- troca de tela (chamado por irPara no index.html) ----------
 window.aoAbrirTela = v => {
+  if (v !== "prospeccao") clearTimeout(relogioChip);
   if (v === "prospeccao") carregarCampanhas();
   else if (v === "biblioteca") carregarBiblioteca();
   else if (v === "config") api("/api/config").then(c => { cfgProsp = c; mostrarCfg(); }).catch(() => {});
