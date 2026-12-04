@@ -1,6 +1,7 @@
 """Persistência e regras da prospecção assistida."""
 import json
 import math
+import random
 import re
 import secrets
 import sqlite3
@@ -17,6 +18,7 @@ ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
 CAMPO_MODELO = re.compile(r"\{([^{}]*)\}")
 FILTROS_CAMPANHA = ("segmento", "cidade", "uf", "tipo", "nota_alta")
 ESTADOS_CAMPANHA = ("ativa", "pausada", "encerrada")
+MODOS_CAMPANHA = ("manual", "automatico")
 MOTIVOS_PREVIA = ("descadastrado", "ja_abordado", "sem_celular", "repetido", "em_outra_campanha", "status")
 MOTIVOS_PULAR = ("numero_errado", "fora_do_perfil", "depois")
 CONFIG_PADRAO = {
@@ -317,7 +319,8 @@ class EnvioInvalido(ValueError):
 
 def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: str,
                     campanha_id: int | None = None, modelo_id: int | None = None, versao: str = "",
-                    *, destinatario_original: str | None = None) -> dict:
+                    *, destinatario_original: str | None = None, canal: str = "whatsapp_manual",
+                    id_externo: str | None = None, reserva_em: str | None = None) -> dict:
     # A fila pode confirmar e finalizar o item dentro da mesma transação.
     iniciar = not con.in_transaction
     with con if iniciar else nullcontext():
@@ -337,6 +340,8 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
         aviso = "descadastrado" if contato == "negada" else None
         if con.execute("SELECT 1 FROM mensagens WHERE chave=?", (chave,)).fetchone():
             return {"ok": True, "proximo_contato": retorno or "", "aviso": aviso, "repetida": True}
+        if id_externo is not None and con.execute("SELECT 1 FROM mensagens WHERE id_externo=?", (id_externo,)).fetchone():
+            raise ConflitoProspeccao("id_externo", "Esse identificador já pertence a outro envio.")
 
         instante = agora()
         quando = instante.isoformat(" ", "seconds")
@@ -344,11 +349,13 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
         if not retorno or retorno <= hoje:
             retorno = (instante.date() + timedelta(days=DIAS_FOLLOWUP)).isoformat()
         origem = "prospeccao" if campanha_id is not None else "assistente"
+        if canal == "evolution":
+            origem = "automatico"
         con.execute("""
             INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, canal, tipo,
-                                   campanha_id, modelo_id, chave)
-            VALUES (?, ?, 'eu', ?, ?, ?, 'enviada', 'whatsapp_manual', 'texto', ?, ?, ?)
-        """, (place_id, quando, texto, versao, origem, campanha_id, modelo_id, chave))
+                                   campanha_id, modelo_id, chave, id_externo)
+            VALUES (?, ?, 'eu', ?, ?, ?, 'enviada', ?, 'texto', ?, ?, ?, ?)
+        """, (place_id, quando, texto, versao, origem, canal, campanha_id, modelo_id, chave, id_externo))
         con.execute("""
             INSERT INTO destinatarios (telefone, primeira_abordagem_em, ultimo_envio_em)
             VALUES (?, ?, ?)
@@ -356,7 +363,10 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
                 primeira_abordagem_em=excluded.primeira_abordagem_em, ultimo_envio_em=excluded.ultimo_envio_em
         """, (destinatario, primeira_abordagem or quando, quando))
         evento = "retorno" if primeira_abordagem else "abordado"
-        registrar_evento(con, evento, place_id, destinatario, campanha_id, {"chave": chave})
+        detalhe = {"chave": chave}
+        if reserva_em is not None:
+            detalhe["reserva_em"] = reserva_em
+        registrar_evento(con, evento, place_id, destinatario, campanha_id, detalhe)
         con.execute("""
             UPDATE leads SET status=CASE status WHEN 'novo' THEN 'contatado' ELSE status END,
                              ultimo_contato=?, proximo_contato=? WHERE place_id=?
@@ -388,7 +398,8 @@ def desfazer_envio(con: sqlite3.Connection, chave: str) -> dict:
     with con:
         con.execute("BEGIN IMMEDIATE")
         msg = con.execute("""
-            SELECT id, place_id, quando, campanha_id FROM mensagens WHERE chave=? AND autor='eu' AND situacao='enviada'
+            SELECT id, place_id, quando, campanha_id FROM mensagens
+            WHERE chave=? AND autor='eu' AND situacao='enviada' AND canal IS NOT 'evolution'
         """, (chave,)).fetchone()
         if msg is None:
             raise EnvioInexistente
@@ -475,6 +486,16 @@ def validar_modelo(texto: str) -> None:
     for campo in CAMPO_MODELO.finditer(texto):
         if campo[1] not in VARIAVEIS:
             raise ValueError(f"Variável desconhecida: {campo[0]}.")
+
+
+def versoes_modelo(texto: str) -> list[str]:
+    partes = re.split(r"^[ \t]*---[ \t]*\r?$", texto, flags=re.MULTILINE)
+    return [parte.strip() for parte in partes if parte.strip()]
+
+
+def escolher_versao(texto: str, rng: random.Random) -> str:
+    versoes = versoes_modelo(texto)
+    return rng.choice(versoes) if versoes else ""
 
 
 def renderizar(texto: str, lead: Mapping) -> tuple[str, list[str]]:
@@ -591,7 +612,10 @@ def _filtros_campanha(filtros: dict) -> dict:
 def _candidatos_campanha(con, filtros, filtrar, campanha_id=None):
     ocupados = {r[0] for r in con.execute("""
         SELECT f.destinatario FROM fila f JOIN campanhas c ON c.id=f.campanha_id
-        WHERE c.id IS NOT ? AND c.estado IN ('ativa', 'pausada') AND f.estado IN ('pendente', 'aberto')
+        WHERE c.id IS NOT ? AND (
+            (c.estado IN ('ativa', 'pausada') AND f.estado IN ('pendente', 'aberto'))
+            OR (f.automatico=1 AND f.estado IN ('aberto', 'incerto'))
+        )
     """, (campanha_id,))}
     anteriores = {r[0] for r in con.execute("SELECT destinatario FROM fila WHERE campanha_id=?", (campanha_id,))}
     candidatos = []
@@ -632,6 +656,8 @@ def _validar_campos_campanha(con, dados):
         dados["nome"] = nome.strip()
     if "estado" in dados and dados["estado"] not in ESTADOS_CAMPANHA:
         raise ValueError("Escolha um estado válido para a campanha.")
+    if "modo" in dados and dados["modo"] not in MODOS_CAMPANHA:
+        raise ValueError("Escolha enviar manualmente ou automaticamente.")
     if "limite_diario" in dados:
         limite = dados["limite_diario"]
         if type(limite) is not int or not 1 <= limite <= 500:
@@ -654,38 +680,41 @@ def _inserir_fila(con, campanha_id, candidatos):
                     ((campanha_id, l["place_id"], l["destinatario"], l["prioridade"]) for l in candidatos))
 
 
-def criar_campanha(con, nome, modelo_id, audio_id, filtros, limite_diario, filtrar: Callable) -> dict:
+def criar_campanha(con, nome, modelo_id, audio_id, filtros, limite_diario, filtrar: Callable,
+                   modo: str = "manual") -> dict:
     filtros = _filtros_campanha(filtros)
-    dados = {"nome": nome, "modelo_id": modelo_id, "audio_id": audio_id, "limite_diario": limite_diario}
+    dados = {"nome": nome, "modelo_id": modelo_id, "audio_id": audio_id, "limite_diario": limite_diario, "modo": modo}
     with con:
         con.execute("BEGIN IMMEDIATE")
         _validar_campos_campanha(con, dados)
         candidatos, _ = _candidatos_campanha(con, filtros, filtrar)
         agora_str = agora().isoformat(" ", "seconds")
         campanha_id = con.execute("""
-            INSERT INTO campanhas (nome, modelo_id, audio_id, filtros, limite_diario, criada_em, atualizada_em)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO campanhas (nome, modelo_id, audio_id, filtros, limite_diario, criada_em, atualizada_em, modo)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """, (dados["nome"], modelo_id, audio_id, json.dumps(filtros, ensure_ascii=False), limite_diario,
-              agora_str, agora_str)).lastrowid
+              agora_str, agora_str, modo)).lastrowid
         _inserir_fila(con, campanha_id, candidatos)
     return {"id": campanha_id, "entram": len(candidatos)}
 
 
 def editar_campanha(con, id: int, dados: dict) -> bool:
-    alteracoes = {campo: dados[campo] for campo in ("nome", "modelo_id", "audio_id", "limite_diario", "estado")
+    alteracoes = {campo: dados[campo] for campo in ("nome", "modelo_id", "audio_id", "limite_diario", "estado", "modo")
                   if campo in dados}
     with con:
         con.execute("BEGIN IMMEDIATE")
-        atual = con.execute("SELECT nome, modelo_id, audio_id, limite_diario, estado FROM campanhas WHERE id=?",
+        atual = con.execute("SELECT nome, modelo_id, audio_id, limite_diario, estado, modo FROM campanhas WHERE id=?",
                             (id,)).fetchone()
         if atual is None:
             return False
         _validar_campos_campanha(con, alteracoes)
         novos = dict(atual) | alteracoes
+        if novos["modo"] != atual["modo"] and _tem_item_sem_confirmacao(con, id):
+            raise ConflitoProspeccao("item_aberto", "Resolva o envio sem confirmação antes de alterar o modo.")
         quando = agora().isoformat(" ", "seconds")
         con.execute("""
             UPDATE campanhas SET nome=:nome, modelo_id=:modelo_id, audio_id=:audio_id, limite_diario=:limite_diario,
-                                 estado=:estado, atualizada_em=:quando WHERE id=:id
+                                 estado=:estado, modo=:modo, atualizada_em=:quando WHERE id=:id
         """, novos | {"quando": quando, "id": id})
         if novos["estado"] == "encerrada":
             con.execute("""
@@ -708,6 +737,11 @@ def atualizar_fila(con, id: int, filtrar: Callable) -> int:
         return len(candidatos)
 
 
+def _tem_item_sem_confirmacao(con, campanha_id):
+    return con.execute("SELECT 1 FROM fila WHERE campanha_id=? AND estado IN ('aberto', 'incerto') LIMIT 1",
+                       (campanha_id,)).fetchone() is not None
+
+
 def excluir_campanha(con, id: int) -> bool:
     """Apaga a campanha e a fila dela. Envios confirmados continuam no histórico dos leads (e o número
     continua abordado), só deixam de apontar para a campanha. Com item aberto, pede para resolver antes."""
@@ -715,7 +749,7 @@ def excluir_campanha(con, id: int) -> bool:
         con.execute("BEGIN IMMEDIATE")
         if con.execute("SELECT 1 FROM campanhas WHERE id=?", (id,)).fetchone() is None:
             return False
-        if con.execute("SELECT 1 FROM fila WHERE campanha_id=? AND estado='aberto'", (id,)).fetchone():
+        if _tem_item_sem_confirmacao(con, id):
             raise ConflitoProspeccao("item_aberto", "Há um lead aberto no WhatsApp sem confirmação nesta campanha. "
                                                     "Responda se enviou ou não antes de excluir.")
         con.execute("DELETE FROM fila WHERE campanha_id=?", (id,))
@@ -761,8 +795,8 @@ class ItemInexistente(LookupError):
     """O item solicitado não existe na fila."""
 
 
-def _limite_fila(con, campanha_id, limite_diario):
-    data = agora().date()
+def _limite_fila(con, campanha_id, limite_diario, *, hoje=None):
+    data = hoje if hoje is not None else agora().date()
     confirmados = abordagens_hoje(con, campanha_id, hoje=data)
     abertos_campanha, abertos_global = con.execute("""
         SELECT COUNT(CASE WHEN campanha_id=? THEN 1 END), COUNT(*) FROM fila WHERE estado IN ('aberto','incerto')
@@ -784,7 +818,8 @@ def _motivo_item(con, item):
 
 def _buscar_item(con, item_id):
     item = con.execute("""
-        SELECT f.*, l.destinatario AS destinatario_atual, c.modelo_id, c.limite_diario, c.estado AS estado_campanha
+        SELECT f.*, l.destinatario AS destinatario_atual, c.modelo_id, c.limite_diario,
+               c.estado AS estado_campanha, c.modo
         FROM fila f JOIN campanhas c ON c.id=f.campanha_id LEFT JOIN leads l ON l.place_id=f.place_id
         WHERE f.id=?
     """, (item_id,)).fetchone()
@@ -793,16 +828,37 @@ def _buscar_item(con, item_id):
     return item
 
 
+def _itens_pendentes(con, campanha_id):
+    return con.execute("""
+        SELECT f.*, l.destinatario AS destinatario_atual FROM fila f LEFT JOIN leads l ON l.place_id=f.place_id
+        WHERE f.campanha_id=? AND f.estado='pendente' ORDER BY f.ordem DESC, f.id
+    """, (campanha_id,)).fetchall()
+
+
+def _destinatario_em_envio(con, item, *, automatico=False):
+    return con.execute("""
+        SELECT 1 FROM fila WHERE destinatario=? AND id<>? AND estado IN ('aberto', 'incerto')
+          AND (? OR automatico=1) LIMIT 1
+    """, (item["destinatario"], item["id"], automatico)).fetchone() is not None
+
+
+def _bloquear_item(con, item_id, motivo, instante):
+    con.execute("UPDATE fila SET estado='bloqueado', motivo=?, finalizado_em=? WHERE id=?",
+                (motivo, instante.isoformat(" ", "seconds"), item_id))
+
+
 def proximo_item(con, campanha_id, normalizar: Callable) -> dict:
     """Retoma um aberto ou devolve fim por limite, fila vazia, pausa ou encerramento."""
     with con:
         con.execute("BEGIN IMMEDIATE")
         campanha = con.execute("""
-            SELECT c.estado, c.limite_diario, m.texto FROM campanhas c JOIN modelos m ON m.id=c.modelo_id
+            SELECT c.estado, c.limite_diario, c.modo, m.texto FROM campanhas c JOIN modelos m ON m.id=c.modelo_id
             WHERE c.id=?
         """, (campanha_id,)).fetchone()
         if campanha is None:
             raise CampanhaInexistente
+        if campanha["modo"] == "automatico":
+            return {"fim": True, "motivo": "automatica"}
         confirmados, usados, limite = _limite_fila(con, campanha_id, campanha["limite_diario"])
         item = con.execute("""
             SELECT * FROM fila WHERE campanha_id=? AND estado='aberto' ORDER BY aberto_em, id LIMIT 1
@@ -812,17 +868,13 @@ def proximo_item(con, campanha_id, normalizar: Callable) -> dict:
                 return {"fim": True, "motivo": campanha["estado"]}
             if usados >= limite:
                 return {"fim": True, "motivo": "limite"}
-            pendentes = con.execute("""
-                SELECT f.*, l.destinatario AS destinatario_atual FROM fila f LEFT JOIN leads l ON l.place_id=f.place_id
-                WHERE f.campanha_id=? AND f.estado='pendente' ORDER BY f.ordem DESC, f.id
-            """, (campanha_id,)).fetchall()
-            for pendente in pendentes:
+            for pendente in _itens_pendentes(con, campanha_id):
                 motivo = _motivo_item(con, pendente)
-                if motivo is None:
+                if motivo is not None:
+                    _bloquear_item(con, pendente["id"], motivo, agora())
+                elif not _destinatario_em_envio(con, pendente):
                     item = pendente
                     break
-                con.execute("UPDATE fila SET estado='bloqueado', motivo=?, finalizado_em=? WHERE id=?",
-                            (motivo, agora().isoformat(" ", "seconds"), pendente["id"]))
             if item is None:
                 return {"fim": True, "motivo": "vazia"}
         lead = dict(con.execute("""
@@ -832,7 +884,7 @@ def proximo_item(con, campanha_id, normalizar: Callable) -> dict:
         if lead["destinatario"] != item["destinatario"]:
             lead["telefone"] = lead["destinatario"] = item["destinatario"]
         lead = ficha_lead(lead, normalizar)
-        texto, faltando = renderizar(campanha["texto"], lead)
+        texto, faltando = renderizar(escolher_versao(campanha["texto"], random.Random(item["id"])), lead)
         restantes = con.execute("""
             SELECT COUNT(*) FROM fila WHERE campanha_id=? AND estado IN ('pendente', 'aberto')
         """, (campanha_id,)).fetchone()[0]
@@ -862,6 +914,8 @@ def abrir_item(con, item_id, texto) -> dict:
     with con:
         con.execute("BEGIN IMMEDIATE")
         item = _buscar_item(con, item_id)
+        if item["modo"] == "automatico":
+            raise ConflitoProspeccao("campanha_automatica", "Essa campanha envia sozinha.")
         if item["estado"] in ("enviado", "pulado"):
             raise ConflitoProspeccao("item_finalizado", "Esse item já saiu da fila.")
         _validar_texto_envio(texto)
@@ -872,6 +926,8 @@ def abrir_item(con, item_id, texto) -> dict:
             raise ConflitoProspeccao(motivo, TEXTOS_BLOQUEIO_FILA.get(motivo, "Esse item está bloqueado."))
         if item["estado"] == "aberto":
             return {"chave": item["chave"]}
+        if _destinatario_em_envio(con, item):
+            raise ConflitoProspeccao("item_aberto", "Já existe um envio sem confirmação para esse número.")
         if item["estado_campanha"] != "ativa":
             estado = item["estado_campanha"]
             raise ConflitoProspeccao(estado, f"Essa campanha está {estado}.")
@@ -884,27 +940,44 @@ def abrir_item(con, item_id, texto) -> dict:
         return {"chave": chave}
 
 
+def _validar_chave_item(item, chave):
+    if not isinstance(chave, str) or chave != item["chave"]:
+        raise ConflitoProspeccao("chave", "A chave de confirmação é inválida.")
+
+
+def _confirmar_envio_fila(con, item, texto, *, canal="whatsapp_manual", id_externo=None):
+    chave = item["chave"]
+    if item["estado"] != "enviado" and con.execute("SELECT 1 FROM mensagens WHERE chave=?", (chave,)).fetchone():
+        raise ConflitoProspeccao("chave", "A chave de confirmação já foi usada em outro envio.")
+    resultado = confirmar_envio(con, item["place_id"], texto, chave, item["campanha_id"], item["modelo_id"],
+                                destinatario_original=item["destinatario"], canal=canal, id_externo=id_externo,
+                                reserva_em=item["aberto_em"] if item["automatico"] else None)
+    if item["estado"] != "enviado":
+        quando = agora().isoformat(" ", "seconds")
+        con.execute("UPDATE fila SET estado='enviado', motivo='', finalizado_em=? WHERE id=?", (quando, item["id"]))
+        con.execute("""
+            UPDATE fila SET estado='bloqueado', motivo='ja_abordado', finalizado_em=?
+            WHERE destinatario=? AND campanha_id<>? AND estado='pendente'
+        """, (quando, item["destinatario"], item["campanha_id"]))
+    return resultado
+
+
+def _exigir_item_manual(item):
+    if item["automatico"]:
+        raise ConflitoProspeccao("campanha_automatica", "Esse envio é da campanha automática.")
+
+
 def confirmar_item(con, item_id, chave, texto) -> dict:
     with con:
         con.execute("BEGIN IMMEDIATE")
         item = _buscar_item(con, item_id)
-        if not isinstance(chave, str) or chave != item["chave"]:
-            raise ConflitoProspeccao("chave", "A chave de confirmação é inválida.")
+        _exigir_item_manual(item)
+        _validar_chave_item(item, chave)
         _validar_texto_envio(texto)
         bloqueado_por_descadastro = item["estado"] == "bloqueado" and item["motivo"] == "descadastrado"
         if item["estado"] not in ("aberto", "enviado") and not bloqueado_por_descadastro:
             raise ConflitoProspeccao("item_finalizado", "Esse item já saiu da fila.")
-        if item["estado"] != "enviado" and con.execute("SELECT 1 FROM mensagens WHERE chave=?", (chave,)).fetchone():
-            raise ConflitoProspeccao("chave", "A chave de confirmação já foi usada em outro envio.")
-        resultado = confirmar_envio(con, item["place_id"], texto, chave, item["campanha_id"], item["modelo_id"],
-                                    destinatario_original=item["destinatario"])
-        if item["estado"] != "enviado":
-            quando = agora().isoformat(" ", "seconds")
-            con.execute("UPDATE fila SET estado='enviado', motivo='', finalizado_em=? WHERE id=?", (quando, item_id))
-            con.execute("""
-                UPDATE fila SET estado='bloqueado', motivo='ja_abordado', finalizado_em=?
-                WHERE destinatario=? AND campanha_id<>? AND estado='pendente'
-            """, (quando, item["destinatario"], item["campanha_id"]))
+        resultado = _confirmar_envio_fila(con, item, texto)
         resposta = {"ok": resultado["ok"], "proximo_contato": resultado["proximo_contato"]}
         if resultado["aviso"]:
             resposta["aviso"] = resultado["aviso"]
@@ -915,6 +988,7 @@ def desistir_item(con, item_id) -> None:
     with con:
         con.execute("BEGIN IMMEDIATE")
         item = _buscar_item(con, item_id)
+        _exigir_item_manual(item)
         if item["estado"] not in ("aberto", "pendente"):
             raise ConflitoProspeccao("item_finalizado", "Esse item já saiu da fila.")
         con.execute("UPDATE fila SET estado='pendente', chave=NULL, aberto_em=NULL WHERE id=?", (item_id,))
@@ -926,6 +1000,7 @@ def pular_item(con, item_id, motivo) -> None:
     with con:
         con.execute("BEGIN IMMEDIATE")
         item = _buscar_item(con, item_id)
+        _exigir_item_manual(item)
         if item["estado"] not in ("aberto", "pendente"):
             if item["estado"] == "pulado" and item["motivo"] == motivo:
                 return
