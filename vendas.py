@@ -103,7 +103,7 @@ def resumo(con, hoje: date) -> dict:
         sem_fim_ate_hoje = fim is None or _mes(fim) >= mes_hoje
         if _mes(vendido) < mes_hoje and sem_fim_ate_hoje:
             mes["mensalidades"] += v["mensalidade"]
-        if v["mensalidade"] > 0 and sem_fim_ate_hoje:
+        if v["mensalidade"] > 0 and fim is None:  # encerrada não entra mais, mesmo pagando este mês
             ativas["valor"] += v["mensalidade"]
             ativas["clientes"] += 1
     mes["total"] = mes["sites"] + mes["mensalidades"]

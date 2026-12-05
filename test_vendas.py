@@ -67,6 +67,16 @@ class TesteResumo(BancoCampanhas):
         self.assertEqual(r["vendas"][0]["nome"], "A")
         self.assertEqual([v["place_id"] for v in r["sem_valor"]], ["d"])
 
+    def test_encerrada_este_mes_conta_no_mes_mas_nao_esta_ativa(self):
+        self.lead("a", 1, status="vendido")
+        hoje = D(2026, 12, 5)
+        with self.con:
+            vendas.gravar(self.con, "a", {"valor_site": 100000, "mensalidade": 5000, "vendido_em": "2026-10-10",
+                                          "mensalidade_fim": "2026-12-05"}, hoje)
+        r = vendas.resumo(self.con, hoje)
+        self.assertEqual(r["mes"]["mensalidades"], 5000)
+        self.assertEqual(r["ativas"], {"valor": 0, "clientes": 0})
+
     def test_gravar_novo_usa_hoje_e_edicao_e_parcial(self):
         self.lead("a", 1, status="vendido")
         with self.con:

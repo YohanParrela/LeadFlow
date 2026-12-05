@@ -1048,5 +1048,6 @@ window.aoAbrirTela = v => {
   if (v !== "prospeccao") clearTimeout(relogioChip);
   if (v === "prospeccao") carregarCampanhas();
   else if (v === "biblioteca") carregarBiblioteca();
+  else if (v === "vendas") window.aoAbrirVendas?.();  // /static/vendas.js
   else if (v === "config") api("/api/config").then(c => { cfgProsp = c; mostrarCfg(); }).catch(() => {});
 };

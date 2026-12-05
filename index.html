@@ -65,6 +65,23 @@
   .kpi span { display:block; font-size:14px; }
   .kpi b { display:block; font-size:30px; font-weight:700; line-height:1.15; }
   .kpi[aria-pressed=true] { border-color:var(--azul); background:var(--azul-claro); }
+  .kpi small { display:block; font-size:12.5px; color:var(--suave); margin-top:2px; }
+
+  /* vendas (tela e caixinha em /static/vendas.js) */
+  button.link { background:none; border:0; padding:0; color:var(--azul); font:inherit; cursor:pointer; text-decoration:underline; }
+  .venda-det { margin:8px 0 0; font-size:14px; }
+  #telaVendas .kpis { grid-template-columns:repeat(3,1fr); }
+  #telaVendas .kpi { cursor:default; }
+  #telaVendas .kpi b { font-size:26px; }
+  .v-emp b { display:block; }
+  #telaVendas td[data-r] { white-space:nowrap; }
+  .botoes-v { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
+  .botoes-v .btn { padding:6px 12px; font-size:14px; }
+  td .sub { display:inline; margin-right:6px; }
+  .v-emp .sub { display:block; }
+  .sem-valor { border:1px solid #F2D58A; background:#FFF8E5; border-radius:14px; padding:14px 18px; margin-bottom:16px; font-size:14px; }
+  .sem-valor ul { margin:8px 0 0; padding-left:18px; }
+  .dupla-venda { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
 
   #prog { margin:0 0 20px; padding:12px 16px; border-radius:12px; background:var(--azul-claro); font-size:14px; }
   #prog:empty { display:none; }
@@ -246,6 +263,12 @@
     .acoes .btn:first-child { flex:1; padding:9px; }
     dialog.lado { margin:auto 0 0; width:100vw; max-width:100vw; height:auto; max-height:90dvh; border-radius:16px 16px 0 0; }
     .cartao { padding:16px; }
+    #telaVendas .kpis { display:grid; grid-template-columns:1fr; gap:10px; margin:16px 0; }
+    #telaVendas tbody tr { grid-template-columns:1fr; grid-template-areas:none; gap:6px; }
+    #telaVendas td[data-r] { white-space:normal; }
+    #telaVendas td[data-r]::before { content:attr(data-r) ": "; color:var(--suave); }
+    .botoes-v { justify-content:flex-start; }
+    .dupla-venda { grid-template-columns:1fr; }
   }
 </style>
 <link rel="stylesheet" href="/static/prospeccao.css">
@@ -259,6 +282,7 @@
     <button class="nav" data-view="hoje" data-ico="agenda">Para hoje <span class="conta conta-hoje" hidden></span></button>
     <button class="nav" data-view="prospeccao" data-ico="alvo">Prospecção</button>
     <button class="nav" data-view="biblioteca" data-ico="livro">Biblioteca</button>
+    <button class="nav" data-view="vendas" data-ico="dinheiro">Vendas</button>
   </nav>
   <div class="rodape">
     <p class="uso"></p>
@@ -285,7 +309,7 @@
     <button class="kpi" id="kpiTotal" data-ico="predio"><div><span>Total de leads</span><b id="kTotal">00</b></div></button>
     <button class="kpi" id="kpiHoje" data-ico="agenda"><div><span>Para hoje</span><b id="kHoje">00</b></div></button>
     <button class="kpi" id="kpiNeg" data-ico="conversa"><div><span>Negociando</span><b id="kNeg">00</b></div></button>
-    <button class="kpi" id="kpiVend" data-ico="ok"><div><span>Vendidos</span><b id="kVend">00</b></div></button>
+    <button class="kpi" id="kpiVend" data-ico="dinheiro" title="Abre a tela Vendas"><div><span>Ganho este mês</span><b id="kVend">R$ 0</b><small id="kVendSub"></small></div></button>
   </div>
 
   <div id="prog" role="status"></div>
@@ -338,6 +362,8 @@
 <!-- preenchidas por /static/prospeccao.js -->
 <section id="telaProsp" hidden></section>
 <section id="telaBiblio" hidden></section>
+<!-- preenchida por /static/vendas.js -->
+<section id="telaVendas" hidden></section>
 </main>
 </div>
 
@@ -439,6 +465,7 @@ const ICO = {
   x:'<path d="M6 6l12 12M18 6 6 18"/>',
   seta:'<path d="M5 12h14m-5-5 5 5-5 5"/>',
   alvo:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
+  dinheiro:'<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9.5v5M18 9.5v5"/>',
   livro:'<path d="M4 19V5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h14"/><path d="M8 7h8"/>',
 };
 const $ = id => document.getElementById(id);
@@ -453,9 +480,9 @@ document.querySelectorAll("[data-fecha]").forEach(b => b.onclick = () => b.close
 // clicar fora fecha a busca e os detalhes (no IA não, para não perder o texto)
 for (const d of [$("busca"), $("detalhe")]) d.addEventListener("click", e => { if (e.target === d) d.close(); });
 
-let tela = "leads";  // leads | hoje | config | prospeccao | biblioteca
+let tela = "leads";  // leads | hoje | config | prospeccao | biblioteca | vendas
 // telas com seção própria; leads e hoje usam a mesma lista
-const TELAS = {config:"telaConfig", prospeccao:"telaProsp", biblioteca:"telaBiblio"};
+const TELAS = {config:"telaConfig", prospeccao:"telaProsp", biblioteca:"telaBiblio", vendas:"telaVendas"};
 const HOJE = new Date().toLocaleDateString("sv");  // AAAA-MM-DD no fuso local
 const dataBr = s => s ? s.split("-").reverse().join("/") : "";
 const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
@@ -500,14 +527,13 @@ function irPara(v) {
 document.querySelectorAll(".nav").forEach(b => b.onclick = () => irPara(b.dataset.view));
 $("kpiTotal").onclick = () => { $("fStatus").value = ""; irPara("leads"); };
 $("kpiHoje").onclick = () => irPara(tela === "hoje" ? "leads" : "hoje");
-for (const [id, st] of [["kpiNeg", "negociando"], ["kpiVend", "vendido"]])
-  $(id).onclick = () => { $("fStatus").value = $("fStatus").value === st ? "" : st; atualizar(); };
+$("kpiNeg").onclick = () => { $("fStatus").value = $("fStatus").value === "negociando" ? "" : "negociando"; atualizar(); };
+$("kpiVend").onclick = () => irPara("vendas");
 function marcarKpis() {
   const st = $("fStatus").value;
   $("kpiTotal").setAttribute("aria-pressed", tela === "leads" && !st);
   $("kpiHoje").setAttribute("aria-pressed", tela === "hoje");
   $("kpiNeg").setAttribute("aria-pressed", st === "negociando");
-  $("kpiVend").setAttribute("aria-pressed", st === "vendido");
 }
 
 // configurações
@@ -616,7 +642,10 @@ async function carregarResumo() {
   const r = await (await fetch("/api/resumo")).json();
   const dois = n => String(n || 0).padStart(2, "0");
   $("kTotal").textContent = dois(r.total); $("kHoje").textContent = dois(r.hoje);
-  $("kNeg").textContent = dois(r.status.negociando); $("kVend").textContent = dois(r.status.vendido);
+  $("kNeg").textContent = dois(r.status.negociando);
+  const g = r.ganho || {mes: 0, qtd_sites: 0, ativas: 0};
+  $("kVend").textContent = reais(g.mes);
+  $("kVendSub").textContent = `${g.qtd_sites} ${g.qtd_sites === 1 ? "site" : "sites"} · mensalidades ${reais(g.ativas)}/mês`;
   document.querySelectorAll(".conta-hoje").forEach(e => { e.textContent = r.hoje; e.hidden = !r.hoje; });
   opcoes($("fSeg"), "Segmento", r.segmento, cap);
   opcoes($("fCidade"), "Cidade", r.cidade || {});  // servidor antigo ainda não manda cidade
@@ -747,7 +776,9 @@ function seletorStatus(l) {
   st.onchange = async () => {
     const antes = l.status;
     st.dataset.v = l.status = st.value;
-    if (!await salvar(l.place_id, {status: st.value})) st.value = st.dataset.v = l.status = antes;  // não gravou: volta
+    // Vendido pede o valor (marcarVendido vem de /static/vendas.js); cancelou ou não gravou: volta
+    const ok = st.value === "vendido" ? await marcarVendido(l) : await salvar(l.place_id, {status: st.value});
+    if (!ok) st.value = st.dataset.v = l.status = antes;
     carregarResumo();
   };
   return st;
@@ -830,6 +861,7 @@ function abrirDetalhe(l) {
       el("dt", {textContent:"Endereço"}), el("dd", {textContent:l.endereco || "—"})),
     links.length && el("div", {className:"links"}, ...links),
     el("label", {htmlFor:"detStatus", textContent:"Status"}), st,
+    l.status === "vendido" && linhaVenda(l),
     el("label", {htmlFor:"detProx", textContent:"Próximo contato"}), prox,
     el("label", {htmlFor:"detObs", textContent:"Observação"}), obs,
     el("label", {htmlFor:"detConversa", textContent:"Conversa"}), conversa,
@@ -1008,5 +1040,6 @@ $("subtitulo").textContent = SUBTITULOS.leads;
 carregarCidades(); atualizar(); acompanhar();
 </script>
 <script src="/static/prospeccao.js"></script>
+<script src="/static/vendas.js"></script>
 </body>
 </html>
