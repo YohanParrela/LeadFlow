@@ -1,5 +1,5 @@
 /* LeadFlow: vendas — caixinha do valor, tela Vendas e linha da venda nos detalhes.
-   Usa $, el, ico, aviso, dataBr, HOJE e carregarResumo do index.html e api, comIcones de /static/prospeccao.js.
+   Usa $, el, ico, aviso, dataBr, reais, HOJE e carregarResumo do index.html e api, comIcones de /static/prospeccao.js.
    Dinheiro chega e sai da API em centavos. */
 
 // "1200", "1.200", "1200,50", "1.200,50" → centavos; vazio, negativo ou com letras → null
@@ -9,7 +9,6 @@ function paraCentavos(texto) {
   const [inteiro, frac = ""] = t.replaceAll(".", "").split(",");
   return Number(inteiro) * 100 + Number(frac.padEnd(2, "0"));
 }
-const reais = c => "R$ " + (c / 100).toLocaleString("pt-BR", {minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2});
 const paraCampo = c => c ? (c / 100).toLocaleString("pt-BR", {minimumFractionDigits: c % 100 ? 2 : 0}) : "";
 const textoVenda = v => reais(v.valor_site) + (v.mensalidade ? ` + ${reais(v.mensalidade)}/mês` : "");
 const rotaLead = id => "/api/leads/" + encodeURIComponent(id);
@@ -150,7 +149,8 @@ window.aoAbrirVendas = async function aoAbrirVendas() {
   const n = (q, um, varios) => `${q} ${q === 1 ? um : varios}`;
   $("vKpis").replaceChildren(
     kpi("Este mês", reais(r.mes.total), `sites ${reais(r.mes.sites)} · mensalidades ${reais(r.mes.mensalidades)}`),
-    kpi("Total ganho", reais(r.total), n(r.vendas.length, "venda", "vendas")),
+    kpi("Total ganho", reais(r.total), n(r.vendas.length + r.sem_valor.length, "venda", "vendas") +
+      (r.sem_valor.length ? ` (${r.sem_valor.length} sem valor)` : "")),
     kpi("Mensalidades ativas", reais(r.ativas.valor) + "/mês", n(r.ativas.clientes, "cliente", "clientes")));
   $("vSemValor").replaceChildren(...r.sem_valor.length ? [el("div", {className: "sem-valor"},
     el("b", {textContent: "Vendas sem valor: "}), "estes leads já estavam como Vendido. Preencha para entrarem na soma.",

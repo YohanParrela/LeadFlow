@@ -488,7 +488,8 @@ def resumo(con):
     ganho = vendas.resumo(con, date.today())
     return {"total": sum(porstatus.values()), "status": porstatus, "tipo": contar("tipo"), "segmento": contar("segmento"),
             "cidade": contar("cidade"), "hoje": hoje, "versoes": resultado_versoes(con),
-            "ganho": {"mes": ganho["mes"]["total"], "qtd_sites": ganho["mes"]["qtd_sites"], "ativas": ganho["ativas"]["valor"]}}
+            "ganho": {"mes": ganho["mes"]["total"], "qtd_sites": ganho["mes"]["qtd_sites"], "ativas": ganho["ativas"]["valor"],
+                      "sem_valor": len(ganho["sem_valor"])}}
 
 
 def resultado_versoes(con):

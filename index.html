@@ -485,6 +485,8 @@ let tela = "leads";  // leads | hoje | config | prospeccao | biblioteca | vendas
 const TELAS = {config:"telaConfig", prospeccao:"telaProsp", biblioteca:"telaBiblio", vendas:"telaVendas"};
 const HOJE = new Date().toLocaleDateString("sv");  // AAAA-MM-DD no fuso local
 const dataBr = s => s ? s.split("-").reverse().join("/") : "";
+// centavos → "R$ 1.200" ou "R$ 1.200,50" (cartão Ganho este mês e /static/vendas.js)
+const reais = c => "R$ " + (c / 100).toLocaleString("pt-BR", {minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2});
 const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
 const DIAS = ["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"], MESES = "jan fev mar abr mai jun jul ago set out nov dez".split(" ");
 function quando(s) {
@@ -645,7 +647,8 @@ async function carregarResumo() {
   $("kNeg").textContent = dois(r.status.negociando);
   const g = r.ganho || {mes: 0, qtd_sites: 0, ativas: 0};
   $("kVend").textContent = reais(g.mes);
-  $("kVendSub").textContent = `${g.qtd_sites} ${g.qtd_sites === 1 ? "site" : "sites"} · mensalidades ${reais(g.ativas)}/mês`;
+  $("kVendSub").textContent = `${g.qtd_sites} ${g.qtd_sites === 1 ? "site" : "sites"} · mensalidades ${reais(g.ativas)}/mês` +
+    (g.sem_valor ? ` · ${g.sem_valor} sem valor` : "");
   document.querySelectorAll(".conta-hoje").forEach(e => { e.textContent = r.hoje; e.hidden = !r.hoje; });
   opcoes($("fSeg"), "Segmento", r.segmento, cap);
   opcoes($("fCidade"), "Cidade", r.cidade || {});  // servidor antigo ainda não manda cidade

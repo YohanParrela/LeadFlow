@@ -133,7 +133,9 @@ class TesteVendasApp(BancoCampanhas):
     def test_resumo_traz_ganho(self):
         self.lead("a", 1, status="negociando")
         app.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": 100000, "mensalidade": 5000}})
-        self.assertEqual(app.resumo(self.con)["ganho"], {"mes": 100000, "qtd_sites": 1, "ativas": 5000})
+        self.assertEqual(app.resumo(self.con)["ganho"], {"mes": 100000, "qtd_sites": 1, "ativas": 5000, "sem_valor": 0})
+        self.lead("b", 2, status="vendido")  # vendido antigo, sem valor
+        self.assertEqual(app.resumo(self.con)["ganho"]["sem_valor"], 1)
 
 
 class TesteVendasHTTP(BancoTemporario):
