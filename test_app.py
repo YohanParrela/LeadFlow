@@ -191,7 +191,7 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             self.assertEqual(app.resumo(con)["hoje"], 1)
             self.assertEqual(len(app.filtrar_leads(con, {"hoje": "1"})), 1)
             app.atualizar_lead(con, "a", {"proximo_contato": "amanhã"})  # inválido: ignorado
-            app.atualizar_lead(con, "a", {"status": "vendido"})
+            app.atualizar_lead(con, "a", {"status": "vendido", "venda": {"valor_site": 100000}})
             self.assertEqual(app.resumo(con)["hoje"], 0)  # vendido sai do follow-up
             con.close()
 
@@ -306,7 +306,7 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
                 return r.status, dados
 
             try:
-                corpo = json.dumps({"status": "vendido"})
+                corpo = json.dumps({"status": "vendido", "venda": {"valor_site": 100000}})
                 self.assertEqual(pedir("POST", "/api/leads/p1", corpo, Origin="https://site-malicioso.com")[0], 403)
                 self.assertEqual(pedir("POST", "/api/leads/p1", corpo, Origin="null")[0], 403)
                 self.assertEqual(pedir("GET", "/api/leads", Host="malicioso.com")[0], 403)  # DNS rebinding

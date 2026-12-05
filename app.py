@@ -24,6 +24,7 @@ from pathlib import Path
 
 import automacao
 import prospeccao
+import vendas
 
 LIMITE_MENSAL = 900  # requisições ao Google por mês; ajuste conforme sua cota grátis
 PORTA = 8000
@@ -484,8 +485,10 @@ def resumo(con):
         f"SELECT {campo}, COUNT(*) FROM leads GROUP BY {campo} ORDER BY COUNT(*) DESC, {campo}")}
     porstatus = contar("status")
     hoje = con.execute("SELECT COUNT(*) FROM leads WHERE " + PARA_HOJE, (date.today().isoformat(),)).fetchone()[0]
+    ganho = vendas.resumo(con, date.today())
     return {"total": sum(porstatus.values()), "status": porstatus, "tipo": contar("tipo"), "segmento": contar("segmento"),
-            "cidade": contar("cidade"), "hoje": hoje, "versoes": resultado_versoes(con)}
+            "cidade": contar("cidade"), "hoje": hoje, "versoes": resultado_versoes(con),
+            "ganho": {"mes": ganho["mes"]["total"], "qtd_sites": ganho["mes"]["qtd_sites"], "ativas": ganho["ativas"]["valor"]}}
 
 
 def resultado_versoes(con):
@@ -528,6 +531,11 @@ def atualizar_lead(con, place_id, d) -> bool:
             return False
         status = d.get("status")
         if status in STATUS and status != lead["status"]:
+            if status == "vendido":
+                if "venda" in d:
+                    vendas.gravar(con, place_id, d["venda"], date.today())
+                elif not vendas.existe(con, place_id):
+                    raise vendas.VendaInvalida("venda_sem_valor")
             con.execute("UPDATE leads SET status=? WHERE place_id=?", (status, place_id))
             prospeccao.registrar_evento(con, "status", place_id, lead["destinatario"] or None,
                                         detalhe={"de": lead["status"], "para": status})
@@ -615,7 +623,8 @@ footer{{padding:24px 6vw;background:#f3f4f6;color:#6b7280;font-size:14px}}
 </body></html>"""
 
 
-ESTATICOS = {"prospeccao.js": "text/javascript; charset=utf-8", "prospeccao.css": "text/css; charset=utf-8"}
+ESTATICOS = {"prospeccao.js": "text/javascript; charset=utf-8", "prospeccao.css": "text/css; charset=utf-8",
+             "vendas.js": "text/javascript; charset=utf-8"}
 LIMITE_JSON = 1_048_576
 
 
@@ -651,6 +660,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def erro(self, http: int, codigo: str, texto: str) -> None:
         self.responder(http, {"erro": texto, "codigo": codigo})
+
+    def erro_venda(self, e: "vendas.VendaInvalida") -> None:
+        if str(e) == "venda_sem_valor":
+            return self.erro(400, "venda_sem_valor", "Informe o valor do site para marcar como vendido.")
+        return self.erro(400, "venda_invalida", "Valor da venda inválido.")
 
     def ler_json(self) -> dict:
         erro = ErroHTTP(400, "json_invalido", "O corpo da requisição deve ser um objeto JSON válido.")
@@ -783,6 +797,9 @@ class Handler(BaseHTTPRequestHandler):
             with closing(conectar()) as con:
                 dados = filtrar_leads(con, q)
             return self.responder(200, dados)
+        if url.path == "/api/vendas":
+            with closing(conectar()) as con:
+                return self.responder(200, vendas.resumo(con, date.today()))
         if url.path == "/api/resumo":
             with closing(conectar()) as con:
                 dados = resumo(con)
@@ -926,9 +943,25 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             d = self.ler_json()
             place_id = urllib.parse.unquote(m.group(1))
-            with closing(conectar()) as con:
-                if not atualizar_lead(con, place_id, d):
-                    return self.erro(404, "lead_inexistente", "Lead não encontrado.")
+            try:
+                with closing(conectar()) as con:
+                    if not atualizar_lead(con, place_id, d):
+                        return self.erro(404, "lead_inexistente", "Lead não encontrado.")
+            except vendas.VendaInvalida as e:
+                return self.erro_venda(e)
+            return self.responder(200, {"ok": True})
+        m = re.fullmatch(r"/api/vendas/([^/]+)", url.path)
+        if m:
+            d = self.ler_json()
+            place_id = urllib.parse.unquote(m.group(1))
+            try:
+                with closing(conectar()) as con, con:
+                    con.execute("BEGIN IMMEDIATE")
+                    if con.execute("SELECT 1 FROM leads WHERE place_id=?", (place_id,)).fetchone() is None:
+                        return self.erro(404, "lead_inexistente", "Lead não encontrado.")
+                    vendas.gravar(con, place_id, d, date.today())
+            except vendas.VendaInvalida as e:
+                return self.erro_venda(e)
             return self.responder(200, {"ok": True})
         if url.path == "/api/ia":
             d = self.ler_json()

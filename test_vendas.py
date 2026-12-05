@@ -1,9 +1,12 @@
+import threading
 import unittest
 from contextlib import closing
 from datetime import date
+from http.server import ThreadingHTTPServer
 
 import app
 import vendas
+import test_prospeccao
 from test_prospeccao import BancoCampanhas, BancoTemporario
 
 D = date
@@ -79,6 +82,100 @@ class TesteResumo(BancoCampanhas):
         self.lead("a", 1, status="vendido")
         with self.assertRaises(vendas.VendaInvalida):
             vendas.gravar(self.con, "a", {"mensalidade": 3000}, D(2026, 12, 5))
+
+
+class TesteVendasApp(BancoCampanhas):
+    def status(self):
+        return self.con.execute("SELECT status FROM leads WHERE place_id='a'").fetchone()[0]
+
+    def test_vendido_exige_valor(self):
+        self.lead("a", 1, status="negociando")
+        with self.assertRaises(vendas.VendaInvalida):
+            app.atualizar_lead(self.con, "a", {"status": "vendido", "observacao": "não grava"})
+        self.assertEqual(self.status(), "negociando")
+        self.assertEqual(self.con.execute("SELECT observacao FROM leads").fetchone()[0], "")
+
+    def test_vendido_com_valor_grava_junto(self):
+        self.lead("a", 1, status="negociando")
+        app.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": 100000, "mensalidade": 5000}})
+        self.assertEqual(self.status(), "vendido")
+        self.assertEqual(vendas.resumo(self.con, date.today())["mes"]["sites"], 100000)
+
+    def test_venda_invalida_nao_muda_status(self):
+        self.lead("a", 1, status="negociando")
+        with self.assertRaises(vendas.VendaInvalida):
+            app.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": "mil"}})
+        self.assertEqual(self.status(), "negociando")
+
+    def test_volta_a_vendido_sem_mandar_valor_de_novo(self):
+        self.lead("a", 1, status="negociando")
+        app.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": 100000}})
+        app.atualizar_lead(self.con, "a", {"status": "negociando"})
+        self.assertEqual(vendas.resumo(self.con, date.today())["total"], 0)  # saiu da conta
+        app.atualizar_lead(self.con, "a", {"status": "vendido"})  # linha guardada: aceita
+        self.assertEqual(vendas.resumo(self.con, date.today())["total"], 100000)
+
+    def test_vendido_antigo_sem_valor_continua_editavel(self):
+        self.lead("a", 1, status="vendido")
+        self.assertTrue(app.atualizar_lead(self.con, "a", {"observacao": "pagou", "status": "vendido"}))
+        self.assertEqual(vendas.resumo(self.con, date.today())["sem_valor"][0]["place_id"], "a")
+
+    def test_resumo_traz_ganho(self):
+        self.lead("a", 1, status="negociando")
+        app.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": 100000, "mensalidade": 5000}})
+        self.assertEqual(app.resumo(self.con)["ganho"], {"mes": 100000, "qtd_sites": 1, "ativas": 5000})
+
+
+class TesteVendasHTTP(BancoTemporario):
+    pedir, pedir_json = test_prospeccao.TesteHTTP.pedir, test_prospeccao.TesteHTTP.pedir_json
+
+    def setUp(self):
+        super().setUp()
+        with closing(app.conectar()) as con, con:
+            con.execute("INSERT INTO leads (place_id, nome, status) VALUES ('a', 'A', 'negociando')")
+        servidor = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        self.porta = servidor.server_port
+        self.addCleanup(servidor.server_close)
+        thread = threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(servidor.shutdown)
+
+    def test_rotas(self):
+        status, corpo = self.pedir_json("POST", "/api/leads/a", {"status": "vendido"})
+        self.assertEqual((status, corpo["codigo"]), (400, "venda_sem_valor"))
+        status, corpo = self.pedir_json("POST", "/api/leads/a", {"status": "vendido", "venda": {"valor_site": -1}})
+        self.assertEqual((status, corpo["codigo"]), (400, "venda_invalida"))
+        status, _ = self.pedir_json("POST", "/api/leads/a",
+                                    {"status": "vendido", "venda": {"valor_site": 120000, "mensalidade": 8000}})
+        self.assertEqual(status, 200)
+
+        status, corpo = self.pedir_json("GET", "/api/vendas")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(corpo), {"mes", "total", "ativas", "vendas", "sem_valor"})
+        self.assertEqual(corpo["vendas"][0]["valor_site"], 120000)
+
+        hoje = date.today().isoformat()
+        status, _ = self.pedir_json("POST", "/api/vendas/a", {"mensalidade_fim": hoje})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.pedir_json("GET", "/api/vendas")[1]["vendas"][0]["mensalidade_fim"], hoje)
+
+        status, corpo = self.pedir_json("POST", "/api/vendas/x", {"valor_site": 1})
+        self.assertEqual((status, corpo["codigo"]), (404, "lead_inexistente"))
+        status, corpo = self.pedir_json("POST", "/api/vendas/a", {"valor_site": "abc"})
+        self.assertEqual((status, corpo["codigo"]), (400, "venda_invalida"))
+
+    def test_preencher_venda_antiga_pela_rota(self):
+        with closing(app.conectar()) as con, con:
+            con.execute("UPDATE leads SET status='vendido'")
+        status, corpo = self.pedir_json("POST", "/api/vendas/a", {"mensalidade": 100})
+        self.assertEqual((status, corpo["codigo"]), (400, "venda_sem_valor"))
+        status, _ = self.pedir_json("POST", "/api/vendas/a", {"valor_site": 50000, "vendido_em": "2026-11-20"})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.pedir_json("GET", "/api/vendas")[1]["sem_valor"], [])
+
+    def test_vendas_js_servido(self):
+        self.assertIn("vendas.js", app.ESTATICOS)
 
 
 if __name__ == "__main__":
