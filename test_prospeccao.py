@@ -116,7 +116,7 @@ class TesteMigracao(BancoTemporario):
                     VALUES (3, 2, 'a', '5514999990000', 42, 'bloqueado', 'tem_site', '2026-12-04 10:00:00')
                 """)
         with closing(app.conectar()) as con:
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], prospeccao.VERSAO_BANCO)
             self.assertEqual(con.execute("SELECT site_decisao FROM leads").fetchone()[0], "")
             self.assertEqual(tuple(con.execute("SELECT estado, motivo, finalizado_em FROM fila").fetchone()),
                              ("pendente", "", None))

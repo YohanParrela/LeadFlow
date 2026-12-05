@@ -10,8 +10,10 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta
 from typing import Callable
 
+import vendas
 
-VERSAO_BANCO = 3
+
+VERSAO_BANCO = 4
 DIAS_FOLLOWUP = 3
 VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
@@ -181,6 +183,12 @@ def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> 
                     WHERE estado='bloqueado' AND motivo='tem_site'
                 """)
                 con.execute("PRAGMA user_version=3")
+    if versao < 4 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 4:
+                _aplicar_esquema(con, vendas.ESQUEMA)
+                con.execute("PRAGMA user_version=4")
 
 
 def _migrar_v1(con, normalizar):
