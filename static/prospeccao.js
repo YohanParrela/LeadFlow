@@ -259,7 +259,7 @@ async function carregarBiblioteca() {
   }
   if (!modelos.length) {
     const arquivadas = $("bVer").value === "1";
-    $("bLista").replaceChildren(el("div", {className:"vazio-p"},
+    $("bLista").replaceChildren(el("div", {className:"vazio-p"}, ico("livro"),
       el("p", {textContent: arquivadas ? "Nenhuma mensagem arquivada." :
         "Nenhuma mensagem aqui ainda. Crie as mensagens que você usa no WhatsApp; as campanhas usam as de primeira abordagem."}),
       !arquivadas && el("button", {className:"btn primario", type:"button", textContent:"Criar mensagem", onclick: () => editarModelo()})));
@@ -360,7 +360,7 @@ async function carregarCampanhas() {
     return;
   }
   if (!campanhas.length) {
-    $("pLista").replaceChildren(el("div", {className:"vazio-p"},
+    $("pLista").replaceChildren(el("div", {className:"vazio-p"}, ico("alvo"),
       el("p", {textContent:"Nenhuma campanha ainda. Uma campanha junta os leads novos de um segmento e cidade com a sua mensagem de abordagem, para você enviar um por vez, só no teclado."}),
       el("button", {className:"btn primario", type:"button", textContent:"Criar a primeira campanha", onclick: () => abrirCampanha()})));
     carregarChip(false);
@@ -419,42 +419,62 @@ async function resolverIncerto(i, saiu) {
 function cartaoCampanha(c) {
   const f = c.funil, b = (texto, fn, primario = false) =>
     el("button", {className:"btn" + (primario ? " primario" : ""), type:"button", textContent:texto, onclick:fn});
-  const botoes = [], auto = c.modo === "automatico";
+  // à mostra só a ação do momento, Editar e Revisar sites; o resto fica no menu "⋯"
+  const principais = [], extras = [], auto = c.modo === "automatico";
+  const editar = () => b("Editar", () => abrirCampanha(c)), encerrar = () => b("Encerrar", () => mudarEstado(c, "encerrada"));
   if (auto && c.estado === "ativa") {
-    botoes.push(b("Pausar", () => controlar(c, "pausar")), b("Editar", () => abrirCampanha(c)),
-                b("Atualizar fila", () => atualizarFila(c)), b("Encerrar", () => mudarEstado(c, "encerrada")));
+    principais.push(b("Pausar", () => controlar(c, "pausar")), editar());
+    extras.push(b("Atualizar fila", () => atualizarFila(c)), encerrar());
   } else if (auto && c.estado === "pausada") {
-    botoes.push(b("Iniciar", () => controlar(c, "iniciar"), true), b("Editar", () => abrirCampanha(c)), b("Encerrar", () => mudarEstado(c, "encerrada")));
+    principais.push(b("Iniciar", () => controlar(c, "iniciar"), true), editar());
+    extras.push(encerrar());
   } else if (c.estado === "ativa") {
     const rotulo = !c.pendentes ? "Fila vazia" : c.hoje >= c.limite_diario ? "Limite de hoje atingido" : f.abordados ? "Continuar" : "Começar";
     const continuar = b(rotulo, () => abrirRapida(c), true);
     continuar.disabled = !c.pendentes;
-    botoes.push(continuar, b("Editar", () => abrirCampanha(c)), b("Pausar", () => mudarEstado(c, "pausada")),
-                b("Atualizar fila", () => atualizarFila(c)), b("Encerrar", () => mudarEstado(c, "encerrada")));
+    principais.push(continuar, editar());
+    extras.push(b("Pausar", () => mudarEstado(c, "pausada")), b("Atualizar fila", () => atualizarFila(c)), encerrar());
   } else if (c.estado === "pausada") {
-    botoes.push(b("Retomar", () => mudarEstado(c, "ativa"), true), b("Editar", () => abrirCampanha(c)), b("Encerrar", () => mudarEstado(c, "encerrada")));
+    principais.push(b("Retomar", () => mudarEstado(c, "ativa"), true), editar());
+    extras.push(encerrar());
   } else if (c.pendentes) {  // encerrada com um item que ficou aberto: falta dizer se a mensagem foi enviada
-    botoes.push(b("Responder o item aberto", () => abrirRapida(c), true));
+    principais.push(b("Responder o item aberto", () => abrirRapida(c), true));
   }
-  if (auto && c.para_revisar > 0 && c.estado !== "encerrada") botoes.push(b(`Revisar sites (${c.para_revisar})`, () => revisarSites(c)));
-  if (f.abordados) botoes.push(b("Ver enviados", () => verEnviados(c)));
-  botoes.push(b("Excluir", () => excluirCampanha(c)));
-  return el("article", {className:"cartao-p" + (c.estado === "encerrada" ? " apagado" : "")},
+  if (auto && c.para_revisar > 0 && c.estado !== "encerrada") principais.push(b(`Revisar sites (${c.para_revisar})`, () => revisarSites(c)));
+  if (f.abordados) extras.push(b("Ver enviados", () => verEnviados(c)));
+  const excluir = b("Excluir", () => excluirCampanha(c));
+  excluir.classList.add("perigo");
+  extras.push(excluir);
+  return el("article", {className:"cartao-p campanha" + (c.estado === "encerrada" ? " apagado" : "")},
     el("div", {className:"topo"}, el("h2", {textContent:c.nome}),
       el("div", {className:"selos"}, auto && el("span", {className:"selo auto", textContent:"Automática"}),
         el("span", {className:"selo " + c.estado, textContent:ESTADOS[c.estado]}))),
     auto && c.estado === "pausada" && c.pausa_motivo && el("p", {className:"alerta" + (c.pausa_motivo === "manual" ? "" : " forte"), textContent:PAUSAS[c.pausa_motivo] || "Pausada."}),
-    el("span", {className:"sub", textContent:`Mensagem: ${c.modelo}` + (c.audio ? ` · Áudio: ${c.audio}` : "")}),
-    el("span", {className:"sub", textContent:resumoFiltros(c.filtros)}),
+    el("div", {className:"meta"},
+      el("span", {className:"sub", textContent:`Mensagem: ${c.modelo}` + (c.audio ? ` · Áudio: ${c.audio}` : "")}),
+      el("span", {className:"sub", textContent:resumoFiltros(c.filtros)})),
     el("div", {className:"numeros"},
-      el("div", {}, el("b", {textContent:`${c.hoje} de ${c.limite_diario}`}), el("span", {textContent:auto ? "enviadas hoje" : "primeiras mensagens hoje"})),
+      el("div", {}, el("b", {}, String(c.hoje), el("small", {textContent:` de ${c.limite_diario}`})), el("span", {textContent:auto ? "enviadas hoje" : "primeiras mensagens hoje"})),
       el("div", {}, el("b", {textContent:c.pendentes}), el("span", {textContent:"na fila"})),
       auto && c.para_revisar > 0 && el("div", {}, el("b", {textContent:c.para_revisar}), el("span", {textContent:"para revisar"}))),
     el("ol", {className:"funil", ariaLabel:"Funil da campanha"},
       ...[["abordados", "abordados"], ["responderam", "respostas"], ["interessados", "interessados"], ["vendas", "vendas"]]
-        .map(([k, t]) => el("li", {title:`${f[k]} ${t}`}, el("b", {textContent:f[k]}), t))),
-    botoes.length && el("div", {className:"botoes"}, ...botoes));
+        .map(([k, t]) => el("li", {}, el("b", {textContent:f[k]}), el("span", {textContent:t})))),
+    el("div", {className:"botoes"}, ...principais, menuMais(extras, `Mais ações da campanha ${c.nome}`)));
 }
+
+// menu "⋯" com ações menos usadas; fecha ao escolher, com Esc ou clicando fora
+function menuMais(itens, rotulo) {
+  const menu = el("details", {className:"mais"},
+    el("summary", {className:"btn icone", ariaLabel:rotulo, title:"Mais ações"}, ico("mais")),
+    el("div", {className:"mais-lista"}, ...itens));
+  menu.addEventListener("click", e => { if (e.target.closest(".mais-lista button")) menu.open = false; });
+  menu.addEventListener("keydown", e => { if (e.key === "Escape" && menu.open) { e.stopPropagation(); menu.open = false; menu.querySelector("summary").focus(); } });
+  return menu;
+}
+document.addEventListener("click", e => {
+  document.querySelectorAll("details.mais[open]").forEach(m => { if (!m.contains(e.target)) m.open = false; });
+});
 
 // campanhas automáticas: Iniciar confere se o chip está conectado
 async function controlar(c, acao) {
@@ -768,7 +788,7 @@ function mostrarLead(l) {
   $("rLead").replaceChildren(avatar(l), el("div", {},
     el("h2", {textContent:l.nome}),
     el("div", {className:"r-linha"}, estrelas(l), l.tipo && selo(l.tipo),
-      el("span", {className:"prio " + nivel(l.prioridade), textContent:l.prioridade, title:"Prioridade de 0 a 100"})),
+      el("span", {className:"prio " + nivel(l.prioridade), title:"Prioridade de 0 a 100", style:`--p:${l.prioridade}%`}, String(l.prioridade), el("i", {ariaHidden:"true"}))),
     el("div", {className:"r-linha sub"}, `${cap(l.segmento)} · ${l.cidade}, ${l.uf} · ${l.telefone || ""}`,
       el("span", {className:"frio", title:"Ainda não houve conversa com este número", textContent:frio})),
     l.problemas && el("span", {className:"probs", textContent:"Problemas no site: " + l.problemas}),

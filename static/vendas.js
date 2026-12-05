@@ -135,7 +135,7 @@ $("telaVendas").innerHTML = `
   <div id="vSemValor"></div>
   <div id="vLista"></div>`;
 
-const kpi = (rotulo, valor, sub) => el("div", {className: "kpi"},
+const kpi = (rotulo, valor, sub, icone, destaque = false) => el("div", {className: "kpi" + (destaque ? " destaque" : "")}, ico(icone),
   el("div", {}, el("span", {textContent: rotulo}), el("b", {textContent: valor}), sub && el("small", {textContent: sub})));
 
 window.aoAbrirVendas = async function aoAbrirVendas() {
@@ -148,18 +148,18 @@ window.aoAbrirVendas = async function aoAbrirVendas() {
   }
   const n = (q, um, varios) => `${q} ${q === 1 ? um : varios}`;
   $("vKpis").replaceChildren(
-    kpi("Este mês", reais(r.mes.total), `sites ${reais(r.mes.sites)} · mensalidades ${reais(r.mes.mensalidades)}`),
+    kpi("Este mês", reais(r.mes.total), `sites ${reais(r.mes.sites)} · mensalidades ${reais(r.mes.mensalidades)}`, "dinheiro", true),
     kpi("Total ganho", reais(r.total), n(r.vendas.length + r.sem_valor.length, "venda", "vendas") +
-      (r.sem_valor.length ? ` (${r.sem_valor.length} sem valor)` : "")),
-    kpi("Mensalidades ativas", reais(r.ativas.valor) + "/mês", n(r.ativas.clientes, "cliente", "clientes")));
+      (r.sem_valor.length ? ` (${r.sem_valor.length} sem valor)` : ""), "ok"),
+    kpi("Mensalidades ativas", reais(r.ativas.valor) + "/mês", n(r.ativas.clientes, "cliente", "clientes"), "agenda"));
   $("vSemValor").replaceChildren(...r.sem_valor.length ? [el("div", {className: "sem-valor"},
     el("b", {textContent: "Vendas sem valor: "}), "estes leads já estavam como Vendido. Preencha para entrarem na soma.",
     el("ul", {}, ...r.sem_valor.map(s => el("li", {}, s.nome || "Sem nome", " ",
       el("button", {className: "link", type: "button", textContent: "Preencher",
         onclick: async () => { if (await editarVenda(s, null)) aoAbrirVendas(); }})))))] : []);
   if (!r.vendas.length) {
-    $("vLista").replaceChildren(el("p", {className: "vazio-p",
-      textContent: "Nenhuma venda ainda. Marque um lead como Vendido para ele aparecer aqui."}));
+    $("vLista").replaceChildren(el("div", {className: "vazio-p"}, ico("dinheiro"),
+      el("p", {textContent: "Nenhuma venda ainda. Quando você marcar um lead como Vendido, o valor do site e da mensalidade aparece aqui."})));
     return;
   }
   $("vLista").replaceChildren(el("div", {className: "tabela"}, el("table", {},
