@@ -9,7 +9,8 @@ leads.db.*
 __pycache__/
 *.pyc
 
-.claude/settings.local.json
+.claude/
+.superpowers/
 
 # Notas de trabalho, só locais
 CLAUDE.md

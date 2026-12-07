@@ -367,6 +367,7 @@ def backup_antes_de_migrar(con):
         arquivo = Path(temporaria) / destino.name
         with closing(sqlite3.connect(arquivo)) as copia:
             con.backup(copia)
+            copia.execute("PRAGMA journal_mode=DELETE")  # cópia num arquivo só, sem -wal/-shm
         # Publica a cópia completa sem substituir a de outra conexão.
         try:
             os.link(arquivo, destino)
@@ -384,10 +385,12 @@ def fazer_backup(manter=7):
     if not destino.exists():
         origem, copia = conectar(), sqlite3.connect(destino)
         origem.backup(copia)  # API do SQLite: cópia consistente mesmo com o banco aberto
+        copia.execute("PRAGMA journal_mode=DELETE")  # cópia num arquivo só, sem -wal/-shm
         copia.close()
         origem.close()
     for velho in sorted(pasta.glob("leads.db.????-??-??"))[:-manter]:  # nomes com AAAA-MM-DD ordenam por data
-        velho.unlink()
+        for arquivo in (velho, velho.with_name(velho.name + "-wal"), velho.with_name(velho.name + "-shm")):
+            arquivo.unlink(missing_ok=True)
 
 
 def mes_atual():

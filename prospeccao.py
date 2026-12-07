@@ -15,7 +15,6 @@ import vendas
 
 VERSAO_BANCO = 6
 DIAS_FOLLOWUP = 3
-DIAS_RETORNO_OPCOES = (3, 5, 7, 15, 30)
 VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
 CAMPO_MODELO = re.compile(r"\{([^{}]*)\}")
