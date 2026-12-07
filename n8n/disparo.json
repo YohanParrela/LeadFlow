@@ -296,6 +296,101 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "tipo-audio",
+              "leftValue": "={{ $('Pedir lead ao LeadFlow').item.json.tipo === 'audio' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "É áudio?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LEADFLOW_URL }}/api/auto/preparar-audio",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LeadFlow-Token",
+              "value": "={{ $env.LEADFLOW_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ item_id: $('Pedir lead ao LeadFlow').item.json.item.id, chave: $('Pedir lead ao LeadFlow').item.json.item.chave }) }}"
+      },
+      "name": "Preparar áudio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        100
+      ],
+      "retryOnFail": false,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.EVOLUTION_URL }}/message/sendWhatsAppAudio/{{ $env.EVOLUTION_INSTANCIA }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.EVOLUTION_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 90000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $('Pedir lead ao LeadFlow').item.json.telefone, audio: $json.audio, delay: 2000, encoding: true }) }}"
+      },
+      "name": "Enviar áudio de voz",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        100
+      ],
+      "retryOnFail": false,
+      "notes": "Nunca ligue 'Retry On Fail' e nunca use Retry na execução: repetir pode mandar a mensagem duas vezes.",
+      "notesInFlow": true,
+      "onError": "continueErrorOutput",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
         "method": "POST",
         "url": "={{ $env.EVOLUTION_URL }}/message/sendText/{{ $env.EVOLUTION_INSTANCIA }}",
         "sendHeaders": true,
@@ -318,8 +413,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1980,
-        0
+        2200,
+        -100
       ],
       "retryOnFail": false,
       "notes": "Nunca ligue 'Retry On Fail' e nunca use Retry na execução: repetir pode mandar a mensagem duas vezes.",
@@ -345,27 +440,27 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ item_id: $('Pedir lead ao LeadFlow').item.json.item.id, chave: $('Pedir lead ao LeadFlow').item.json.item.chave, texto: $('Pedir lead ao LeadFlow').item.json.texto, id_externo: $json.key.id }) }}"
+        "jsonBody": "={{ JSON.stringify({ item_id: $('Pedir lead ao LeadFlow').item.json.item.id, chave: $('Pedir lead ao LeadFlow').item.json.item.chave, texto: $('Pedir lead ao LeadFlow').item.json.texto, id_externo: $json.key?.id }) }}"
       },
       "name": "Confirmar envio",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2200,
-        -100
+        2640,
+        -120
       ],
       "retryOnFail": false
     },
     {
       "parameters": {
-        "jsCode": "// Só é seguro devolver o lead para a fila quando a Evolution recusou ANTES de enviar\n// (visto no spike: 500 \"Connection Closed\" com o chip fora; 400 número sem WhatsApp; 401/403 chave errada).\n// Tempo esgotado, rede caída ou outro erro: a mensagem pode ter saído. Não avisa nada:\n// o LeadFlow marca o item como \"Não sei se saiu\" depois de 10 minutos e espera você conferir.\nconst e = $json.error || {};\nconst texto = JSON.stringify(e);\nconst codigo = String(e.httpCode || e.status || (e.response && e.response.status) || (texto.match(/\"(?:httpCode|status|statusCode)\":\"?(\\d{3})/) || [])[1] || '');\nconst antes = ['400', '401', '403'].includes(codigo) || (codigo === '500' && texto.includes('Connection Closed'));\nreturn [{ json: { antes_de_sair: antes, codigo, detalhe: (e.message || texto).slice(0, 500) } }];"
+        "jsCode": "// Só é seguro devolver o lead para a fila quando a Evolution recusou ANTES de enviar\n// (visto no spike: 500 \"Connection Closed\" com o chip fora; 400 número sem WhatsApp; 401/403 chave errada).\n// Tempo esgotado, rede caída ou outro erro: a mensagem pode ter saído. Não avisa nada:\n// o LeadFlow marca o item como \"Não sei se saiu\" depois de 10 minutos e espera você conferir.\nconst e = $json.error || {};\nconst texto = JSON.stringify(e);\nconst codigo = String(e.httpCode || e.status || (e.response && e.response.status) || (texto.match(/\"(?:httpCode|status|statusCode)\":\"?(\\d{3})/) || [])[1] || '');\nconst antes = ['400', '401', '403'].includes(codigo) || (codigo === '500' && texto.includes('Connection Closed'));\nreturn [{ json: { antes_de_sair: antes, codigo, detalhe: codigo ? ('Evolution HTTP ' + codigo) : 'Evolution sem resposta' } }];"
       },
       "name": "Erro foi antes de sair?",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2200,
-        120
+        2640,
+        160
       ]
     },
     {
@@ -396,8 +491,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        2420,
-        120
+        2860,
+        160
       ],
       "notes": "Não: pode ter saído. Fica 'Não sei se saiu' no LeadFlow.",
       "notesInFlow": true
@@ -426,8 +521,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2640,
-        40
+        3080,
+        80
       ],
       "retryOnFail": false
     }
@@ -562,7 +657,7 @@
       "main": [
         [
           {
-            "node": "Enviar mensagem",
+            "node": "É áudio?",
             "type": "main",
             "index": 0
           }
@@ -592,6 +687,53 @@
         ],
         []
       ]
+    },
+    "É áudio?": {
+      "main": [
+        [
+          {
+            "node": "Preparar áudio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enviar mensagem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar áudio": {
+      "main": [
+        [
+          {
+            "node": "Enviar áudio de voz",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar áudio de voz": {
+      "main": [
+        [
+          {
+            "node": "Confirmar envio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Erro foi antes de sair?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
@@ -599,7 +741,7 @@
     "executionOrder": "v1",
     "timezone": "America/Sao_Paulo",
     "saveDataSuccessExecution": "none",
-    "saveDataErrorExecution": "all"
+    "saveDataErrorExecution": "none"
   },
   "pinData": {}
 }

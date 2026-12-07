@@ -1,5 +1,6 @@
 """Ritmo e fila do disparo automático, sem chamadas externas."""
 
+import base64
 import json
 import random
 import re
@@ -22,6 +23,16 @@ _DESCADASTRO_RE = re.compile(
     r"(?:me )?remov(?:a|e|er) da lista|remov(?:a|e|er) meu numero|descadastr(?:ar|e|o)|"
     r"vou bloquear|bloquear esse numero|isso e spam"
     r")\b"
+)
+_ACEITE_AUDIO = re.compile(
+    r"(?:(?:sim|claro) )?(?:(?:pode|podes) (?:me )?(?:mandar|enviar)|"
+    r"(?:manda|mande|envia|envie)|(?:quero receber))(?: (?:um |o )?audio)?(?: por favor)?"
+    r"|sim(?: por favor)?|pode|pode sim"
+)
+_RECUSA_AUDIO = re.compile(
+    r"nao(?: obrigado| obrigada| precisa(?: (?:mandar|enviar))?|"
+    r" (?:quero(?: receber)?|pode (?:mandar|enviar)|mande|envie)(?: (?:o |um )?audio)?)?"
+    r"|(?:prefiro|so) texto"
 )
 
 
@@ -57,6 +68,40 @@ def _candidatos_telefone(telefone: str, normalizar) -> list[str]:
     return saida
 
 
+def _registrar_resposta_audio(con, pedido, destinatario, texto, quando):
+    if (pedido is None or pedido["etapa"] != "pedido_audio" or pedido["audio_id"] is None
+            or pedido["destinatario"] != destinatario):
+        return
+    limpo = " ".join(re.sub(r"[^\w\s]", " ", _sem_acentos(texto)).split())
+    campanha_id, audio_id, place_id = pedido["campanha_id"], pedido["audio_id"], pedido["place_id"]
+    if _RECUSA_AUDIO.fullmatch(limpo):
+        con.execute("""
+            UPDATE destinatarios SET audio='recusado', audio_em=?, audio_evidencia=?
+            WHERE telefone=? AND audio IN ('pedido', 'aceito')
+        """, (quando, texto[:300], destinatario))
+        con.execute("""
+            UPDATE fila SET estado='bloqueado', motivo='audio_recusado', finalizado_em=?
+            WHERE campanha_id=? AND destinatario=? AND tipo='audio' AND audio_preparado=0
+              AND estado IN ('pendente', 'aberto')
+        """, (quando, campanha_id, destinatario))
+        return
+    if "?" in texto or not _ACEITE_AUDIO.fullmatch(limpo):
+        return
+    inserido = con.execute("""
+        INSERT INTO fila (campanha_id, place_id, destinatario, ordem, tipo, audio_id)
+        SELECT c.id, ?, d.telefone, 0, 'audio', a.id
+        FROM destinatarios d JOIN campanhas c ON c.id=?
+        JOIN audios a ON a.id=c.audio_id
+        WHERE d.telefone=? AND d.contato<>'negada' AND d.audio='pedido'
+          AND c.modo='automatico' AND c.estado<>'encerrada' AND a.id=? AND a.arquivado=0
+        ON CONFLICT DO NOTHING
+    """, (place_id, campanha_id, destinatario, audio_id)).rowcount
+    if inserido:
+        con.execute("UPDATE destinatarios SET audio='aceito', audio_em=?, audio_evidencia=? WHERE telefone=?",
+                    (quando, texto[:300], destinatario))
+        prospeccao.registrar_evento(con, "audio_aceito", place_id, destinatario, campanha_id)
+
+
 def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = None, *,
                        normalizar, instante: datetime) -> dict:
     """Registra uma resposta recebida no WhatsApp, promove o lead para Respondeu e trata descadastros."""
@@ -89,13 +134,22 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
         status_atual = lead["status"]
         quando = instante.isoformat(" ", "seconds")
         hoje = instante.date().isoformat()
-        camp = con.execute("""
-            SELECT campanha_id FROM mensagens
-            WHERE (place_id=? OR place_id IN (SELECT place_id FROM leads WHERE destinatario=?))
-              AND autor='eu' AND situacao='enviada' AND campanha_id IS NOT NULL
-            ORDER BY id DESC LIMIT 1
+        ultimo_envio = con.execute("""
+            SELECT m.campanha_id, m.etapa, m.place_id, f.audio_id, f.destinatario
+            FROM mensagens m LEFT JOIN fila f ON f.chave=m.chave
+            WHERE (m.place_id=? OR m.place_id IN (SELECT place_id FROM leads WHERE destinatario=?))
+              AND m.autor='eu' AND m.situacao='enviada'
+            ORDER BY m.id DESC LIMIT 1
         """, (place_id, destinatario)).fetchone()
-        campanha_id = camp[0] if camp else None
+        campanha_id = ultimo_envio["campanha_id"] if ultimo_envio else None
+        if campanha_id is None:
+            camp = con.execute("""
+                SELECT campanha_id FROM mensagens
+                WHERE (place_id=? OR place_id IN (SELECT place_id FROM leads WHERE destinatario=?))
+                  AND autor='eu' AND situacao='enviada' AND campanha_id IS NOT NULL
+                ORDER BY id DESC LIMIT 1
+            """, (place_id, destinatario)).fetchone()
+            campanha_id = camp[0] if camp else None
         con.execute("""
             INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, canal, tipo,
                                    campanha_id, id_externo)
@@ -117,7 +171,8 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
             """, (destinatario, quando, texto[:300]))
             con.execute("""
                 UPDATE fila SET estado='bloqueado', motivo='descadastrado', finalizado_em=?
-                WHERE destinatario=? AND estado='pendente'
+                WHERE destinatario=? AND (estado='pendente'
+                    OR (tipo='audio' AND estado='aberto' AND audio_preparado=0))
             """, (quando, destinatario))
             prospeccao.registrar_evento(con, "descadastro", place_id, destinatario, campanha_id,
                                         {"evidencia": texto[:300]})
@@ -144,8 +199,9 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
                 con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (hoje, place_id))
             con.execute("""
                 UPDATE fila SET estado='bloqueado', motivo='status', finalizado_em=?
-                WHERE destinatario=? AND estado='pendente'
+                WHERE destinatario=? AND tipo='abordagem' AND estado='pendente'
             """, (quando, destinatario))
+            _registrar_resposta_audio(con, ultimo_envio, destinatario, texto, quando)
         return {
             "ok": True, "encontrado": True, "repetida": False,
             "place_id": place_id, "status": novo_status, "descadastro": descadastro, "pausou": pausou,
@@ -178,6 +234,12 @@ def sortear_proximo_envio(config: dict, instante: datetime, rng: random.Random) 
 def marcar_incertos(con, instante: datetime) -> int:
     vencimento = (instante - timedelta(minutes=10)).isoformat(" ")
     with nullcontext() if con.in_transaction else con:
+        expirados_sem_audio = con.execute("""
+            SELECT id FROM fila
+            WHERE automatico=1 AND estado='aberto' AND tipo='audio' AND audio_preparado=0 AND aberto_em<?
+        """, (vencimento,)).fetchall()
+        for item in expirados_sem_audio:
+            _voltar_para_fila(con, item["id"])
         return con.execute("""
             UPDATE fila SET estado='incerto' WHERE automatico=1 AND estado='aberto' AND aberto_em<?
         """, (vencimento,)).rowcount
@@ -195,7 +257,7 @@ def _envios_do_chip_hoje(con, instante):
         SELECT
             (SELECT COUNT(*) FROM fila
              WHERE automatico=1 AND estado IN ('aberto', 'incerto', 'enviado') AND aberto_em>=? AND aberto_em<?)
-            + (SELECT COUNT(*) FROM eventos WHERE campanha_id IS NULL AND tipo IN ('abordado', 'retorno')
+            + (SELECT COUNT(*) FROM eventos WHERE campanha_id IS NULL AND tipo IN ('abordado', 'retorno', 'pos_audio')
                AND json_extract(detalhe, '$.reserva_em')>=? AND json_extract(detalhe, '$.reserva_em')<?)
     """, (inicio, fim, inicio, fim)).fetchone()[0]
 
@@ -222,14 +284,44 @@ def _reserva_campanha(con, campanha, instante, config, rng):
         if faltando or not texto.strip():
             prospeccao._bloquear_item(con, item["id"], "dados_incompletos", instante)
             continue
+        audio_id = campanha["audio_ativo"]
+        if audio_id is not None and campanha["etapa"] != "pedido_audio":
+            texto = f"{texto.rstrip()}\n\nPosso enviar um áudio?"
         chave = secrets.token_urlsafe(16)
         con.execute("""
-            UPDATE fila SET estado='aberto', automatico=1, chave=?, aberto_em=?, texto=? WHERE id=?
-        """, (chave, instante.isoformat(" "), texto, item["id"]))
+            UPDATE fila SET estado='aberto', automatico=1, chave=?, aberto_em=?, texto=?, audio_id=? WHERE id=?
+        """, (chave, instante.isoformat(" "), texto, audio_id, item["id"]))
         gravar_estado(con, "proximo_envio_em", sortear_proximo_envio(config, instante, rng).isoformat(" "))
         return {"item": {"id": item["id"], "chave": chave}, "telefone": item["destinatario"],
                 "texto": texto, "campanha_id": campanha["id"]}
     return None
+
+
+def _reservar_audio(con, campanha_id, instante, config, rng, *, envio_em_andamento):
+    item = con.execute("""
+        SELECT f.id, f.destinatario FROM fila f
+        JOIN campanhas c ON c.id=f.campanha_id AND c.audio_id=f.audio_id
+        JOIN audios a ON a.id=f.audio_id AND a.arquivado=0
+        JOIN destinatarios d ON d.telefone=f.destinatario AND d.contato<>'negada' AND d.audio='aceito'
+        JOIN leads l ON l.place_id=f.place_id AND l.destinatario=f.destinatario AND l.status<>'vendido'
+        WHERE f.campanha_id=? AND f.tipo='audio' AND f.estado='pendente'
+          AND NOT EXISTS (
+              SELECT 1 FROM fila outro WHERE outro.destinatario=f.destinatario AND outro.estado IN ('aberto', 'incerto')
+          )
+        ORDER BY f.id LIMIT 1
+    """, (campanha_id,)).fetchone()
+    if item is None:
+        return None
+    if envio_em_andamento:
+        return {"nada": True, "motivo": "envio_em_andamento"}
+    chave = secrets.token_urlsafe(16)
+    texto = "Mensagem de voz"
+    con.execute("""
+        UPDATE fila SET estado='aberto', automatico=1, chave=?, aberto_em=?, texto=? WHERE id=?
+    """, (chave, instante.isoformat(" "), texto, item["id"]))
+    gravar_estado(con, "proximo_envio_em", sortear_proximo_envio(config, instante, rng).isoformat(" "))
+    return {"item": {"id": item["id"], "chave": chave}, "telefone": item["destinatario"],
+            "texto": texto, "campanha_id": campanha_id, "tipo": "audio"}
 
 
 def _candidatos_followup_prontos(con, instante: datetime, config: dict) -> list[tuple]:
@@ -374,13 +466,17 @@ def reservar(con, instante: datetime, rng: random.Random) -> dict:
         if conexao != "open":
             return {"nada": True, "motivo": "desconectado"}
         campanhas = con.execute("""
-            SELECT c.id, c.limite_diario, m.texto FROM campanhas c JOIN modelos m ON m.id=c.modelo_id
+            SELECT c.id, c.limite_diario, m.texto, m.etapa, a.id AS audio_ativo,
+                   (SELECT COUNT(*) FROM fila f WHERE f.campanha_id=c.id AND f.tipo='audio'
+                    AND (f.estado IN ('aberto', 'incerto') OR
+                         (f.estado='enviado' AND f.aberto_em>=? AND f.aberto_em<?))) AS audios_hoje
+            FROM campanhas c JOIN modelos m ON m.id=c.modelo_id LEFT JOIN audios a ON a.id=c.audio_id AND a.arquivado=0
             WHERE c.modo='automatico' AND c.estado='ativa'
             ORDER BY (
                 SELECT COUNT(*) FROM fila f WHERE f.campanha_id=c.id AND f.automatico=1
                     AND f.estado IN ('aberto', 'incerto', 'enviado') AND f.aberto_em>=? AND f.aberto_em<?
             ), c.id
-        """, _limites_do_dia(instante)).fetchall()
+        """, _limites_do_dia(instante) * 2).fetchall()
         config = prospeccao.ler_config(con)
         followup_ativo = bool(config.get("auto_followup_ativo")
                               and (prospeccao.modelos_retorno_agendados(con) or config.get("auto_followup_modelo_id")))
@@ -393,20 +489,29 @@ def reservar(con, instante: datetime, rng: random.Random) -> dict:
             return {"nada": True, "motivo": "intervalo"}
         if _envios_do_chip_hoje(con, instante) >= config["auto_limite_diario"]:
             return {"nada": True, "motivo": "limite"}
-        alguma_com_saldo = False
+        abertos = con.execute("SELECT tipo FROM fila WHERE automatico=1 AND estado='aberto'").fetchall()
+        if any(row["tipo"] == "audio" for row in abertos):
+            return {"nada": True, "motivo": "envio_em_andamento"}
+        com_saldo = []
         for campanha in campanhas:
             _, usados, limite = prospeccao._limite_fila(con, campanha["id"], campanha["limite_diario"],
                                                        hoje=instante.date())
-            if usados < limite:
-                alguma_com_saldo = True
-                reserva = _reserva_campanha(con, campanha, instante, config, rng)
+            if usados + campanha["audios_hoje"] < campanha["limite_diario"]:
+                reserva = _reservar_audio(con, campanha["id"], instante, config, rng,
+                                           envio_em_andamento=bool(abertos))
                 if reserva is not None:
                     return reserva
+            if usados < limite and usados + campanha["audios_hoje"] < campanha["limite_diario"]:
+                com_saldo.append(campanha)
+        for campanha in com_saldo:
+            reserva = _reserva_campanha(con, campanha, instante, config, rng)
+            if reserva is not None:
+                return reserva
         if followup_ativo:
             reserva_fu = _reservar_followup(con, instante, config, rng)
             if reserva_fu is not None:
                 return reserva_fu
-        if campanhas and not alguma_com_saldo:
+        if campanhas and not com_saldo:
             return {"nada": True, "motivo": "limite"}
         aguardando = con.execute(f"""
             SELECT 1 FROM fila f JOIN leads l ON l.place_id=f.place_id JOIN campanhas c ON c.id=f.campanha_id
@@ -430,8 +535,42 @@ def _confirmar(con, item, texto, id_externo=None):
     return {"ok": True}
 
 
+def preparar_audio(con, item_id: int, chave: str) -> dict:
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        instante = prospeccao.agora()
+        item = _item_automatico(con, item_id)
+        prospeccao._validar_chave_item(item, chave)
+        if (item["tipo"] != "audio" or item["estado"] != "aberto" or item["audio_preparado"]
+                or instante >= datetime.fromisoformat(item["aberto_em"]) + timedelta(minutes=2)):
+            raise ConflitoProspeccao("audio_indisponivel", "Esse áudio não tem uma reserva válida para envio.")
+        audio = con.execute("""
+            SELECT a.* FROM audios a JOIN campanhas c ON c.audio_id=a.id
+            JOIN destinatarios d ON d.telefone=? AND d.contato<>'negada' AND d.audio='aceito'
+            JOIN leads l ON l.place_id=? AND l.destinatario=d.telefone AND l.status<>'vendido'
+            WHERE a.id=? AND a.arquivado=0 AND c.id=? AND c.estado='ativa' AND c.modo='automatico'
+        """, (item["destinatario"], item["place_id"], item["audio_id"], item["campanha_id"])).fetchone()
+        if item["estado_campanha"] == "pausada" or ler_estado(con, "conexao_estado") != "open":
+            _voltar_para_fila(con, item_id)
+        elif audio is None:
+            prospeccao._bloquear_item(con, item_id, "audio_indisponivel", instante)
+        else:
+            try:
+                dados = prospeccao.ler_audio_cadastrado(audio)
+            except ValueError as e:
+                _voltar_para_fila(con, item_id)
+                con.execute("""
+                    UPDATE campanhas SET estado='pausada', pausa_motivo='arquivo_audio', atualizada_em=? WHERE id=?
+                """, (instante.isoformat(" ", "seconds"), item["campanha_id"]))
+                prospeccao.registrar_evento(con, "falha_envio", item["place_id"], item["destinatario"],
+                                           item["campanha_id"], {"motivo": "arquivo_audio", "detalhe": str(e)})
+            else:
+                con.execute("UPDATE fila SET audio_preparado=1 WHERE id=?", (item_id,))
+                return {"audio": base64.b64encode(dados).decode("ascii")}
+    raise ConflitoProspeccao("audio_indisponivel", "O áudio não está disponível para envio.")
+
+
 def confirmar(con, item_id: int, chave: str, texto: str, id_externo: str) -> dict:
-    prospeccao._validar_texto_envio(texto)
     if not isinstance(id_externo, str) or not id_externo.strip():
         raise ValueError("Informe o identificador da mensagem na Evolution.")
     with con:
@@ -440,13 +579,18 @@ def confirmar(con, item_id: int, chave: str, texto: str, id_externo: str) -> dic
         prospeccao._validar_chave_item(item, chave)
         if item["estado"] not in ("aberto", "incerto", "enviado"):
             raise ConflitoProspeccao("item_finalizado", "Esse item já saiu da fila.")
+        if item["tipo"] == "audio" and not item["audio_preparado"] and item["estado"] != "enviado":
+            raise ConflitoProspeccao("audio_indisponivel", "O áudio ainda não foi preparado para envio.")
+        if item["audio_id"] is not None:
+            texto = item["texto"]
+        prospeccao._validar_texto_envio(texto)
         return _confirmar(con, item, texto, id_externo)
 
 
 def _voltar_para_fila(con, item_id):
     con.execute("""
         UPDATE fila SET estado='pendente', motivo='', chave=NULL, aberto_em=NULL, finalizado_em=NULL,
-                        automatico=0, texto=NULL WHERE id=?
+                        automatico=0, texto=NULL, audio_preparado=0 WHERE id=?
     """, (item_id,))
 
 
@@ -512,6 +656,7 @@ def estado_automacao(con, instante: datetime) -> dict:
         incertos = con.execute("""
             SELECT f.id AS item_id, l.nome AS empresa, f.destinatario AS telefone, f.texto, f.aberto_em,
                    CASE
+                     WHEN f.tipo='audio' THEN c.nome || ' · Áudio'
                      WHEN c.nome IS NOT NULL THEN c.nome
                      WHEN f.dias_retorno IS NOT NULL THEN 'Follow-up automático · ' || f.dias_retorno || 'd'
                      ELSE 'Follow-up automático'
@@ -571,6 +716,8 @@ def resolver_incerto(con, item_id: int, saiu: bool) -> dict:
         if item["estado"] != "incerto":
             raise ConflitoProspeccao("item_finalizado", "Esse item não está com envio incerto.")
         if saiu:
+            if item["tipo"] == "audio" and not item["audio_preparado"]:
+                raise ConflitoProspeccao("audio_indisponivel", "O áudio não chegou a ser preparado para envio.")
             return _confirmar(con, item, item["texto"])
         if item["tipo"] == "followup":
             con.execute("UPDATE fila SET estado='pulado', motivo='nao_enviado', finalizado_em=? WHERE id=?",

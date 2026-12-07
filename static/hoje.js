@@ -13,6 +13,7 @@ const MOTIVOS_PAUSA_HOJE = {
   desconectado: "chip desconectado",
   erros: "3 falhas seguidas",
   descadastros: "muitos pedidos para parar",
+  arquivo_audio: "arquivo de áudio indisponível ou alterado",
 };
 
 const MSG_RETORNO_PADRAO =

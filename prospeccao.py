@@ -1,4 +1,5 @@
 """Persistência e regras da prospecção assistida."""
+import hashlib
 import json
 import math
 import random
@@ -8,12 +9,15 @@ import sqlite3
 from collections.abc import Mapping
 from contextlib import nullcontext
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Callable
 
 import vendas
 
 
-VERSAO_BANCO = 6
+VERSAO_BANCO = 7
+PASTA_AUDIOS = Path(__file__).resolve().parent / "audios"
+LIMITE_AUDIO = 10 * 1024 * 1024
 DIAS_FOLLOWUP = 3
 VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
@@ -191,6 +195,37 @@ ALTER TABLE fila ADD COLUMN dias_retorno INTEGER;
 ALTER TABLE mensagens ADD COLUMN dias_retorno INTEGER;
 """
 
+ESQUEMA_V7 = """
+CREATE TABLE fila_v7 (
+  id INTEGER PRIMARY KEY,
+  campanha_id INTEGER REFERENCES campanhas(id),
+  place_id TEXT NOT NULL REFERENCES leads(place_id),
+  destinatario TEXT NOT NULL,
+  ordem INTEGER NOT NULL,
+  estado TEXT NOT NULL DEFAULT 'pendente'
+        CHECK (estado IN ('pendente','aberto','enviado','pulado','bloqueado','incerto')),
+  motivo TEXT NOT NULL DEFAULT '',
+  chave TEXT,
+  aberto_em TEXT, finalizado_em TEXT,
+  automatico INTEGER NOT NULL DEFAULT 0,
+  texto TEXT,
+  tipo TEXT NOT NULL DEFAULT 'abordagem' CHECK (tipo IN ('abordagem','followup','audio')),
+  modelo_id INTEGER REFERENCES modelos(id),
+  dias_retorno INTEGER,
+  audio_id INTEGER REFERENCES audios(id),
+  audio_preparado INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO fila_v7 (id, campanha_id, place_id, destinatario, ordem, estado, motivo, chave,
+                     aberto_em, finalizado_em, automatico, texto, tipo, modelo_id, dias_retorno)
+SELECT id, campanha_id, place_id, destinatario, ordem, estado, motivo, chave,
+       aberto_em, finalizado_em, automatico, texto, tipo, modelo_id, dias_retorno FROM fila;
+DROP TABLE fila;
+ALTER TABLE fila_v7 RENAME TO fila;
+CREATE UNIQUE INDEX idx_fila_campanha_dest ON fila(campanha_id, destinatario, tipo) WHERE campanha_id IS NOT NULL;
+CREATE INDEX idx_fila_campanha_estado ON fila(campanha_id, estado, ordem);
+ALTER TABLE mensagens ADD COLUMN etapa TEXT;
+"""
+
 
 def _aplicar_esquema(con, esquema):
     # executescript confirmaria a transação antes de executar o esquema.
@@ -242,6 +277,12 @@ def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> 
             if con.execute("PRAGMA user_version").fetchone()[0] < 6:
                 _aplicar_esquema(con, ESQUEMA_V6)
                 con.execute("PRAGMA user_version=6")
+    if versao < 7 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 7:
+                _aplicar_esquema(con, ESQUEMA_V7)
+                con.execute("PRAGMA user_version=7")
 
 
 def _migrar_v1(con, normalizar):
@@ -553,7 +594,7 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
                     campanha_id: int | None = None, modelo_id: int | None = None, versao: str = "",
                     *, destinatario_original: str | None = None, canal: str = "whatsapp_manual",
                     id_externo: str | None = None, reserva_em: str | None = None,
-                    dias_retorno: int | None = None) -> dict:
+                    dias_retorno: int | None = None, etapa: str | None = None, audio_id: int | None = None) -> dict:
     # A fila pode confirmar e finalizar o item dentro da mesma transação.
     iniciar = not con.in_transaction
     with con if iniciar else nullcontext():
@@ -613,16 +654,22 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
             origem = "automatico"
         con.execute("""
             INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, canal, tipo,
-                                   campanha_id, modelo_id, chave, id_externo, dias_retorno)
-            VALUES (?, ?, 'eu', ?, ?, ?, 'enviada', ?, 'texto', ?, ?, ?, ?, ?)
-        """, (place_id, quando, texto, versao, origem, canal, campanha_id, modelo_id, chave, id_externo, dias_retorno))
+                                   campanha_id, modelo_id, chave, id_externo, dias_retorno, etapa, audio_id)
+            VALUES (?, ?, 'eu', ?, ?, ?, 'enviada', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (place_id, quando, texto, versao, origem, canal, "audio" if audio_id is not None else "texto",
+              campanha_id, modelo_id, chave, id_externo, dias_retorno, etapa, audio_id))
         con.execute("""
             INSERT INTO destinatarios (telefone, primeira_abordagem_em, ultimo_envio_em)
             VALUES (?, ?, ?)
             ON CONFLICT(telefone) DO UPDATE SET
                 primeira_abordagem_em=excluded.primeira_abordagem_em, ultimo_envio_em=excluded.ultimo_envio_em
         """, (destinatario, primeira_abordagem or quando, quando))
-        evento = "retorno" if primeira_abordagem else "abordado"
+        if etapa == "pedido_audio":
+            con.execute("""
+                UPDATE destinatarios SET audio='pedido', audio_em=?, audio_evidencia=NULL
+                WHERE telefone=? AND contato<>'negada'
+            """, (quando, destinatario))
+        evento = "pos_audio" if etapa == "pos_audio" else "retorno" if primeira_abordagem else "abordado"
         detalhe = {"chave": chave}
         if reserva_em is not None:
             detalhe["reserva_em"] = reserva_em
@@ -983,6 +1030,97 @@ def previa_campanha(con, filtros: dict, filtrar: Callable) -> dict:
             "exemplo_lead": candidatos[0] if candidatos else None}
 
 
+def _formato_audio(arquivo):
+    if not isinstance(arquivo, str) or not arquivo or any(c in arquivo for c in "/\\:\x00"):
+        raise ValueError("Informe o nome de um arquivo da pasta audios.")
+    formato = Path(arquivo).suffix.lower().lstrip(".")
+    if formato not in {"ogg", "opus", "mp3", "m4a", "wav"}:
+        raise ValueError("Use um arquivo OGG, OPUS, MP3, M4A ou WAV.")
+    return formato
+
+
+def _ler_arquivo_audio(arquivo):
+    formato = _formato_audio(arquivo)
+    try:
+        pasta = PASTA_AUDIOS.resolve()
+        caminho = (pasta / arquivo).resolve()
+        if caminho.parent != pasta or not caminho.is_file():
+            raise ValueError("O arquivo de áudio não está na pasta audios.")
+        with caminho.open("rb") as fonte:
+            dados = fonte.read(LIMITE_AUDIO + 1)
+    except (OSError, RuntimeError) as e:
+        raise ValueError("Não foi possível ler o arquivo de áudio.") from e
+    if not 0 < len(dados) <= LIMITE_AUDIO:
+        raise ValueError("O áudio deve ter entre 1 byte e 10 MB.")
+    return formato, dados
+
+
+def _inserir_audio(con, nome, arquivo, formato, dados):
+    return con.execute("""
+        INSERT INTO audios (nome, arquivo, formato, bytes, sha256, criado_em) VALUES (?, ?, ?, ?, ?, ?)
+    """, (nome, arquivo, formato, len(dados), hashlib.sha256(dados).hexdigest(),
+          agora().isoformat(" ", "seconds"))).lastrowid
+
+
+def cadastrar_audio(con, nome, arquivo):
+    if not isinstance(nome, str) or not nome.strip():
+        raise ValueError("Informe o nome do áudio.")
+    formato, dados = _ler_arquivo_audio(arquivo)
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        existente = con.execute("SELECT id FROM audios WHERE arquivo=?", (arquivo,)).fetchone()
+        if existente:
+            raise ValueError("Esse arquivo já foi cadastrado. Use outro nome de arquivo para uma nova versão.")
+        return _inserir_audio(con, nome.strip(), arquivo, formato, dados)
+
+
+def salvar_upload_audio(con, arquivo, dados):
+    formato = _formato_audio(arquivo)
+    if not 0 < len(dados) <= LIMITE_AUDIO:
+        raise ValueError("Escolha um arquivo de áudio de até 10 MB.")
+    match formato:
+        case "ogg" | "opus":
+            esperado = dados.startswith(b"OggS")
+        case "wav":
+            esperado = dados.startswith((b"RIFF", b"RIFX", b"RF64")) and dados[8:12] == b"WAVE"
+        case "m4a":
+            esperado = dados[4:8] == b"ftyp"
+        case "mp3":
+            esperado = dados.startswith(b"ID3") or len(dados) >= 2 and dados[:2] in {
+                b"\xff\xe2", b"\xff\xe3", b"\xff\xf2", b"\xff\xf3", b"\xff\xfa", b"\xff\xfb",
+            }
+    if not esperado:
+        raise ValueError("O conteúdo do arquivo não corresponde ao formato de áudio.")
+    nome = Path(arquivo).stem.strip()
+    if not nome:
+        raise ValueError("Informe um nome para o arquivo de áudio.")
+    PASTA_AUDIOS.mkdir(exist_ok=True)
+    caminho = PASTA_AUDIOS / f"{secrets.token_hex(16)}.{formato}"
+    fonte = caminho.open("xb")
+    try:
+        with fonte:
+            fonte.write(dados)
+        with con:
+            audio_id = _inserir_audio(con, nome, caminho.name, formato, dados)
+    except BaseException:
+        caminho.unlink(missing_ok=True)
+        raise
+    return {"id": audio_id, "nome": nome}
+
+
+def listar_audios(con):
+    return [dict(audio) for audio in con.execute("""
+        SELECT id, nome FROM audios WHERE arquivado=0 ORDER BY nome COLLATE NOCASE, id
+    """)]
+
+
+def ler_audio_cadastrado(audio):
+    _, dados = _ler_arquivo_audio(audio["arquivo"])
+    if len(dados) != audio["bytes"] or hashlib.sha256(dados).hexdigest() != audio["sha256"]:
+        raise ValueError("O arquivo de áudio mudou depois do cadastro.")
+    return dados
+
+
 def _validar_campos_campanha(con, dados):
     if "nome" in dados:
         nome = dados["nome"]
@@ -1000,7 +1138,7 @@ def _validar_campos_campanha(con, dados):
     if "modelo_id" in dados:
         modelo = dados["modelo_id"]
         if type(modelo) is not int or not 1 <= modelo < 2**63 or not con.execute(
-            "SELECT 1 FROM modelos WHERE id=? AND etapa='abordagem' AND arquivado=0", (modelo,)
+            "SELECT 1 FROM modelos WHERE id=? AND etapa IN ('abordagem', 'pedido_audio') AND arquivado=0", (modelo,)
         ).fetchone():
             raise ValueError("Escolha uma mensagem de abordagem ativa.")
     audio = dados.get("audio_id")
@@ -1057,6 +1195,11 @@ def editar_campanha(con, id: int, dados: dict) -> bool:
             UPDATE campanhas SET nome=:nome, modelo_id=:modelo_id, audio_id=:audio_id, limite_diario=:limite_diario,
                                  estado=:estado, modo=:modo, pausa_motivo=:pausa_motivo, atualizada_em=:quando WHERE id=:id
         """, novos | {"quando": quando, "id": id})
+        if novos["audio_id"] != atual["audio_id"]:
+            con.execute("""
+                UPDATE fila SET estado='bloqueado', motivo='audio_alterado', finalizado_em=?
+                WHERE campanha_id=? AND tipo='audio' AND audio_preparado=0 AND estado IN ('pendente', 'aberto')
+            """, (quando, id))
         if novos["estado"] == "encerrada":
             con.execute("""
                 UPDATE fila SET estado='bloqueado', motivo='encerrada', finalizado_em=?
@@ -1114,7 +1257,7 @@ def listar_campanhas(con) -> list[dict]:
             FROM eventos WHERE campanha_id IS NOT NULL GROUP BY campanha_id
         )
         SELECT c.id, c.nome, c.estado, c.modo, c.pausa_motivo,
-               m.nome AS modelo, a.nome AS audio, c.filtros, c.limite_diario,
+               m.nome AS modelo, a.nome AS audio, c.audio_id, c.filtros, c.limite_diario,
                COALESCE(f.hoje, 0) AS hoje, COALESCE(f.abordados, 0) AS abordados,
                COALESCE(f.responderam, 0) AS responderam, COALESCE(f.audio_aceito, 0) AS audio_aceito,
                COALESCE(f.interessados, 0) AS interessados, COALESCE(f.vendas, 0) AS vendas,
@@ -1147,7 +1290,7 @@ def _limite_fila(con, campanha_id, limite_diario, *, hoje=None):
     abertos_campanha, abertos_global = con.execute("""
         SELECT COUNT(CASE WHEN campanha_id=? THEN 1 END),
                COUNT(CASE WHEN tipo='abordagem' THEN 1 END)
-        FROM fila WHERE estado IN ('aberto','incerto')
+        FROM fila WHERE tipo='abordagem' AND estado IN ('aberto','incerto')
     """, (campanha_id,)).fetchone()
     usados = confirmados + abertos_campanha
     usados_global = abordagens_hoje(con, hoje=data) + abertos_global
@@ -1181,7 +1324,7 @@ def _buscar_item(con, item_id):
 def _itens_pendentes(con, campanha_id):
     return con.execute("""
         SELECT f.*, l.destinatario AS destinatario_atual FROM fila f LEFT JOIN leads l ON l.place_id=f.place_id
-        WHERE f.campanha_id=? AND f.estado='pendente' ORDER BY f.ordem DESC, f.id
+        WHERE f.campanha_id=? AND f.tipo='abordagem' AND f.estado='pendente' ORDER BY f.ordem DESC, f.id
     """, (campanha_id,)).fetchall()
 
 
@@ -1211,7 +1354,8 @@ def proximo_item(con, campanha_id, normalizar: Callable) -> dict:
             return {"fim": True, "motivo": "automatica"}
         confirmados, usados, limite = _limite_fila(con, campanha_id, campanha["limite_diario"])
         item = con.execute("""
-            SELECT * FROM fila WHERE campanha_id=? AND estado='aberto' ORDER BY aberto_em, id LIMIT 1
+            SELECT * FROM fila WHERE campanha_id=? AND tipo='abordagem' AND estado='aberto'
+            ORDER BY aberto_em, id LIMIT 1
         """, (campanha_id,)).fetchone()
         if item is None:
             if campanha["estado"] != "ativa":
@@ -1264,7 +1408,7 @@ def abrir_item(con, item_id, texto) -> dict:
     with con:
         con.execute("BEGIN IMMEDIATE")
         item = _buscar_item(con, item_id)
-        if item["modo"] == "automatico":
+        if item["modo"] == "automatico" or item["tipo"] == "audio":
             raise ConflitoProspeccao("campanha_automatica", "Essa campanha envia sozinha.")
         if item["estado"] in ("enviado", "pulado"):
             raise ConflitoProspeccao("item_finalizado", "Esse item já saiu da fila.")
@@ -1300,23 +1444,29 @@ def _confirmar_envio_fila(con, item, texto, *, canal="whatsapp_manual", id_exter
     if item["estado"] != "enviado" and con.execute("SELECT 1 FROM mensagens WHERE chave=?", (chave,)).fetchone():
         raise ConflitoProspeccao("chave", "A chave de confirmação já foi usada em outro envio.")
     modelo_id = item["modelo_id"] if item["modelo_id"] is not None else item["campanha_modelo_id"]
+    etapa = None
+    audio_id = None
+    if item["tipo"] == "audio":
+        etapa, audio_id, modelo_id = "pos_audio", item["audio_id"], None
+    elif item["audio_id"] is not None and canal == "evolution":
+        etapa = "pedido_audio"
     resultado = confirmar_envio(con, item["place_id"], texto, chave, item["campanha_id"], modelo_id,
                                 destinatario_original=item["destinatario"], canal=canal, id_externo=id_externo,
                                 reserva_em=item["aberto_em"] if item["automatico"] else None,
-                                dias_retorno=item["dias_retorno"])
+                                dias_retorno=item["dias_retorno"], etapa=etapa, audio_id=audio_id)
     if item["estado"] != "enviado":
         quando = agora().isoformat(" ", "seconds")
         con.execute("UPDATE fila SET estado='enviado', motivo='', finalizado_em=? WHERE id=?", (quando, item["id"]))
-        if item["campanha_id"] is not None:
+        if item["campanha_id"] is not None and item["tipo"] == "abordagem":
             con.execute("""
                 UPDATE fila SET estado='bloqueado', motivo='ja_abordado', finalizado_em=?
-                WHERE destinatario=? AND campanha_id<>? AND estado='pendente'
+                WHERE destinatario=? AND campanha_id<>? AND estado='pendente' AND tipo='abordagem'
             """, (quando, item["destinatario"], item["campanha_id"]))
     return resultado
 
 
 def _exigir_item_manual(item):
-    if item["automatico"]:
+    if item["automatico"] or item["tipo"] == "audio":
         raise ConflitoProspeccao("campanha_automatica", "Esse envio é da campanha automática.")
 
 

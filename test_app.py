@@ -857,7 +857,7 @@ class TesteAutomacaoHTTP(BancoCampanhas):
         import json
         from contextlib import closing
 
-        corpo = json.dumps(dados).encode("utf-8") if dados is not None else None
+        corpo = dados if isinstance(dados, bytes) else json.dumps(dados).encode("utf-8") if dados is not None else None
         with closing(http.client.HTTPConnection("127.0.0.1", porta, timeout=5)) as cliente:
             cliente.request(metodo, caminho, body=corpo, headers=cabecalhos)
             resposta = cliente.getresponse()
@@ -914,6 +914,105 @@ class TesteAutomacaoHTTP(BancoCampanhas):
         self.assertEqual(self.con.execute("SELECT status FROM leads WHERE place_id='a'").fetchone()[0], "contatado")
         self.assertEqual([tuple(row) for row in self.con.execute("SELECT canal, id_externo FROM mensagens")],
                          [("evolution", "evolution-1")])
+
+    def test_auto_fluxo_de_voz_pelas_rotas_http(self):
+        from datetime import timedelta
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        arquivo = "oferta.ogg"
+        pasta = Path(self.enterContext(TemporaryDirectory()))
+        (pasta / arquivo).write_bytes(b"OggS")
+        self.enterContext(patch.object(self.app.prospeccao, "PASTA_AUDIOS", pasta))
+        navegador, auto = self.servidor_navegador(), self.servidor_auto()
+        telefone = self.lead("a", 1)
+        campanha = self.campanha_auto()
+        self.assertEqual(self.pedir(navegador, "POST", "/api/audios", {"nome": "Fora", "arquivo": "../a.ogg"})[0], 400)
+        status, audio = self.pedir(navegador, "POST", "/api/audios", {"nome": "Oferta", "arquivo": arquivo})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.pedir(navegador, "POST", f"/api/campanhas/{campanha}", {"audio_id": audio["id"]})[0], 200)
+        self.auto(auto, "conexao", {"estado": "open"})
+        _, pedido = self.auto(auto, "reservar")
+        self.assertTrue(pedido["texto"].endswith("Posso enviar um áudio?"))
+        self.assertEqual(self.auto(auto, "confirmar", {
+            "item_id": pedido["item"]["id"], "chave": pedido["item"]["chave"],
+            "texto": pedido["texto"], "id_externo": "pedido-1",
+        })[0], 200)
+        self.assertEqual(self.auto(auto, "resposta", {
+            "telefone": telefone, "texto": "Pode enviar", "id_externo": "aceite-1",
+        })[0], 200)
+        self.agora += timedelta(minutes=8)
+        _, reserva = self.auto(auto, "reservar")
+        dados = {"item_id": reserva["item"]["id"], "chave": reserva["item"]["chave"]}
+        confirmacao = dados | {"id_externo": "audio-1"}
+        self.assertEqual(self.auto(auto, "confirmar", confirmacao)[0], 409)
+        self.assertEqual(self.pedir(auto, "POST", "/api/auto/preparar-audio", dados)[0], 401)
+        self.assertEqual(self.auto(auto, "preparar-audio", dados), (200, {"audio": "T2dnUw=="}))
+        self.assertEqual(self.auto(auto, "confirmar", confirmacao), (200, {"ok": True}))
+        self.assertEqual(tuple(self.con.execute(
+            "SELECT etapa, audio_id FROM mensagens WHERE id_externo='audio-1'"
+        ).fetchone()), ("pos_audio", audio["id"]))
+
+    def test_upload_lista_audios_ativos_e_permite_vincular_campanha(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from urllib.parse import urlencode
+
+        pasta = Path(self.enterContext(TemporaryDirectory())) / "audios"
+        self.enterContext(patch.object(self.app.prospeccao, "PASTA_AUDIOS", pasta))
+        navegador = self.servidor_navegador()
+        self.assertEqual(self.pedir(navegador, "GET", "/api/audios"), (200, []))
+        caminho = "/api/audios?" + urlencode({"arquivo": "Apresentação.OGG"})
+        cabecalhos = {"Content-Type": "application/octet-stream"}
+        conteudo = b"OggS" + b"\x00" * self.app.LIMITE_JSON
+        status, audio = self.pedir(navegador, "POST", caminho, conteudo, **cabecalhos)
+        self.assertEqual(status, 200)
+        self.assertEqual(audio["nome"], "Apresentação")
+        self.assertEqual(self.pedir(navegador, "GET", "/api/audios"), (200, [audio]))
+        arquivos = list(pasta.iterdir())
+        self.assertEqual(len(arquivos), 1)
+        self.assertEqual(arquivos[0].suffix, ".ogg")
+        self.assertEqual(arquivos[0].read_bytes(), conteudo)
+        with self.con:
+            self.con.execute("UPDATE audios SET arquivado=1 WHERE id=?", (audio["id"],))
+        self.assertEqual(self.pedir(navegador, "GET", "/api/audios"), (200, []))
+        status, outro = self.pedir(navegador, "POST", caminho, b"OggS novo", **cabecalhos)
+        self.assertEqual(status, 200)
+        self.assertNotEqual(audio["id"], outro["id"])
+        self.assertEqual(arquivos[0].read_bytes(), conteudo)
+        self.lead("a", 1)
+        status, campanha = self.pedir(navegador, "POST", "/api/campanhas", {
+            "nome": "Com voz", "modo": "automatico", "modelo_id": self.modelo, "limite_diario": 30,
+            "audio_id": outro["id"],
+        })
+        self.assertEqual(status, 200)
+        _, lista = self.pedir(navegador, "GET", "/api/campanhas")
+        self.assertEqual(lista[0]["audio_id"], outro["id"])
+        self.assertEqual(self.pedir(navegador, "POST", f'/api/campanhas/{campanha["id"]}', {"audio_id": None})[0], 200)
+        _, lista = self.pedir(navegador, "GET", "/api/campanhas")
+        self.assertIsNone(lista[0]["audio_id"])
+
+    def test_upload_rejeita_arquivo_vazio_formato_invalido_e_limite(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        pasta = Path(self.enterContext(TemporaryDirectory())) / "audios"
+        self.enterContext(patch.object(self.app.prospeccao, "PASTA_AUDIOS", pasta))
+        self.enterContext(patch.object(self.app.prospeccao, "LIMITE_AUDIO", 8))
+        navegador = self.servidor_navegador()
+        for arquivo, corpo, esperado in (
+            ("voz.wav", b"", 400), ("voz.exe", b"teste", 400), ("..%2Fvoz.ogg", b"OggS", 400),
+            ("voz.ogg", b"texto", 400), ("voz.m4a", b"123456789", 413),
+        ):
+            with self.subTest(arquivo=arquivo, status=esperado):
+                status, _ = self.pedir(navegador, "POST", "/api/audios?arquivo=" + arquivo, corpo,
+                                       **{"Content-Type": "application/octet-stream"})
+                self.assertEqual(status, esperado)
+        self.assertEqual(self.pedir(navegador, "GET", "/api/audios"), (200, []))
+        self.assertFalse(pasta.exists())
 
     def test_auto_falhou_e_conexao_validam_entrada(self):
         self.lead("a", 1)

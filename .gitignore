@@ -2,6 +2,7 @@
 leads.db
 leads.db.*
 .env
+audios/
 *.db-journal
 *.db-wal
 *.db-shm

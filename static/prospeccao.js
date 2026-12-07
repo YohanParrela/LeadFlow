@@ -17,7 +17,8 @@ const ESTADOS = {ativa:"Ativa", pausada:"Pausada", encerrada:"Encerrada"};
 // por que uma campanha automática parou (campanhas.pausa_motivo)
 const PAUSAS = {manual:"Pausada por você.", desconectado:"Pausada: o chip desconectou. Conecte de novo e clique em Iniciar.",
                 erros:"Pausada: 3 falhas de envio seguidas. Confira o chip e clique em Iniciar.",
-                descadastros:"Pausada: muitos pedidos para parar hoje."};
+                descadastros:"Pausada: muitos pedidos para parar hoje.",
+                arquivo_audio:"Pausada: confira o arquivo original na pasta audios e clique em Iniciar."};
 const CONEXAO = {open:["Conectado", "ok"], connecting:["Conectando…", "medio"], close:["Desconectado", "ruim"]};
 // a fila recusou o item por uma regra: ele sai da fila e vem o próximo
 const BLOQUEIOS = ["descadastrado", "ja_abordado", "sem_celular", "status", "lead_inexistente", "numero_alterado", "item_finalizado"];
@@ -29,8 +30,10 @@ const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 async function api(url, corpo) {
   let r;
   try {
-    r = await fetch(url, corpo === undefined ? {} :
-      {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(corpo)});
+    const envio = corpo instanceof File
+      ? {headers:{"Content-Type":"application/octet-stream"}, body:corpo}
+      : {headers:{"Content-Type":"application/json"}, body:JSON.stringify(corpo)};
+    r = await fetch(url, corpo === undefined ? {} : {method:"POST", ...envio});
   } catch {
     throw Object.assign(new Error("O LeadFlow parou de responder. Ele está aberto no terminal?"), {codigo:"rede"});
   }
@@ -167,6 +170,11 @@ document.body.insertAdjacentHTML("beforeend", `
   <p class="sub" id="cFixos" hidden>Os filtros ficam como na criação. Para incluir leads novos que passaram a se encaixar, use Atualizar fila no cartão da campanha.</p>
   <div class="linha-rot"><label for="cModelo">Mensagem de abordagem</label><button type="button" id="cNovaMsg">Nova mensagem</button></div>
   <select id="cModelo"></select>
+  <div class="linha-rot"><label for="cAudio">Áudio da campanha</label><button type="button" id="cEnviarAudio">Enviar áudio</button></div>
+  <input id="cArquivoAudio" type="file" accept=".ogg,.opus,.mp3,.m4a,.wav" hidden>
+  <select id="cAudio" aria-describedby="cAudioAjuda"></select>
+  <span class="sub" id="cAudioAjuda">Campanhas automáticas enviam o áudio após o aceite do lead. Limite de 10 MB por arquivo.</span>
+  <span class="sub" id="cAudioEstado" role="status"></span>
   <label id="cPreviaRot">Prévia</label>
   <p class="previa" id="cPrevia" aria-labelledby="cPreviaRot"></p>
   <label for="cLimite">Limite de primeiras mensagens por dia</label>
@@ -726,10 +734,19 @@ async function carregarModelosAbordagem(manter = null) {
 
 async function abrirCampanha(c = null) {
   campEditada = c; exemploCamp = null;
-  let res;
+  clearTimeout(atrasoPrevia);
+  previaPedido++;
+  let res, audios;
   try {
-    [res] = await Promise.all([api("/api/resumo"), carregarModelosAbordagem(), exemploLead(), api("/api/config").then(x => cfgProsp = x)]);
+    [res, audios] = await Promise.all([api("/api/resumo"), api("/api/audios"), carregarModelosAbordagem(),
+                                     exemploLead(), api("/api/config").then(x => cfgProsp = x)]);
   } catch (e) { aviso(e.message, {erro:true}); return; }
+  const opcoesAudio = audios.map(a => el("option", {value:a.id, textContent:a.nome}));
+  if (c?.audio_id && !audios.some(a => a.id === c.audio_id))
+    opcoesAudio.push(el("option", {value:c.audio_id, disabled:true, textContent:`${c.audio} (arquivado)`}));
+  $("cAudio").replaceChildren(el("option", {value:"", textContent:"Sem áudio"}), ...opcoesAudio);
+  $("cAudio").value = c?.audio_id ?? "";
+  $("cAudioEstado").textContent = "";
   $("cTitulo").textContent = c ? "Editar campanha" : "Nova campanha";
   $("cSalvar").textContent = c ? "Salvar" : "Criar campanha";
   $("cSalvar").disabled = false;
@@ -765,7 +782,7 @@ function explicarModo() {
     ? "O chip conectado manda sozinho, nos dias, horários e intervalos de Configurações → Envio automático. Quem responder, você atende pelo celular do chip."
     : "Você abre cada conversa na Prospecção rápida, envia pelo seu WhatsApp e confirma.";
 }
-$("cModo").onchange = explicarModo;
+$("cModo").onchange = () => { explicarModo(); previaCampanha(); };
 
 function segmentosMarcados() {
   return [...$("cSegLista").querySelectorAll("input[type=checkbox]:checked")].map(i => i.value);
@@ -815,8 +832,11 @@ function previaCampanha() {
     return;
   }
   const vs = versoes(m.texto);
+  const pedirAudio = $("cModo").value === "automatico" && $("cAudio").value &&
+    !$("cAudio").selectedOptions[0]?.disabled;
   $("cPreviaRot").textContent = l ? `Prévia com ${l.nome}` : "Prévia";
   $("cPrevia").textContent = preencher(vs[0] || "", l).pronto +
+    (pedirAudio ? "\n\nPosso enviar um áudio?" : "") +
     (vs.length > 1 ? `
 
 (+ ${plural(vs.length - 1, "outra versão", "outras versões")}: cada envio sorteia uma)` : "");
@@ -836,6 +856,36 @@ for (const id of ["cCid", "cTipo", "cNota", "cMinAval"])
   $(id).addEventListener("change", () => agendarPrevia());
 $("cMinAval").addEventListener("input", () => agendarPrevia(300));
 $("cModelo").onchange = previaCampanha;
+$("cAudio").onchange = previaCampanha;
+$("cEnviarAudio").onclick = () => $("cArquivoAudio").click();
+$("cArquivoAudio").onchange = async () => {
+  const arquivo = $("cArquivoAudio").files[0];
+  $("cArquivoAudio").value = "";
+  if (!arquivo) return;
+  const estado = $("cAudioEstado"), seletor = $("cAudio"), primeiraOpcao = seletor.firstElementChild;
+  if (!arquivo.size || arquivo.size > 10 * 1024 * 1024) {
+    estado.textContent = "Escolha um arquivo de áudio de até 10 MB.";
+    return;
+  }
+  $("cEnviarAudio").disabled = true;
+  estado.textContent = "Enviando áudio…";
+  try {
+    const audio = await api(`/api/audios?${new URLSearchParams({arquivo:arquivo.name})}`, arquivo);
+    if (seletor.firstElementChild === primeiraOpcao && $("cDlg").open) {
+      seletor.add(el("option", {value:audio.id, textContent:audio.nome}));
+      seletor.value = audio.id;
+      estado.textContent = "Áudio enviado e selecionado.";
+      previaCampanha();
+    } else {
+      aviso("Áudio enviado para a biblioteca.");
+    }
+  } catch (e) {
+    if (seletor.firstElementChild === primeiraOpcao && $("cDlg").open) estado.textContent = e.message;
+    else aviso(e.message, {erro:true});
+  } finally {
+    $("cEnviarAudio").disabled = false;
+  }
+};
 $("cNovaMsg").onclick = () => {
   aoSalvarModelo = async (id, etapa) => {
     await carregarModelosAbordagem(etapa === "abordagem" ? id : null).catch(e => aviso(e.message, {erro:true}));
@@ -847,7 +897,9 @@ $("cNovaMsg").onclick = () => {
 $("cForm").onsubmit = async ev => {
   ev.preventDefault();
   const nome = $("cNome").value.trim(), limite = Number($("cLimite").value);
+  const audioId = $("cAudio").value ? Number($("cAudio").value) : null;
   const erro = t => { $("cErro").textContent = t; };
+  if ($("cEnviarAudio").disabled) { erro("Aguarde o envio do arquivo antes de salvar."); return; }
   if (!nome) { erro("Dê um nome para a campanha."); $("cNome").focus(); return; }
   if (!Number.isInteger(limite) || limite < 1 || limite > 500) { erro("O limite por dia vai de 1 a 500."); $("cLimite").focus(); return; }
   if (!campEditada && !$("cModelo").value) { erro("Escolha a mensagem de abordagem."); $("cModelo").focus(); return; }
@@ -855,6 +907,7 @@ $("cForm").onsubmit = async ev => {
   try {
     if (campEditada) {
       const dados = {nome, limite_diario:limite};
+      if (audioId !== (campEditada.audio_id ?? null)) dados.audio_id = audioId;
       if ($("cModo").value !== (campEditada.modo || "manual")) {
         dados.modo = $("cModo").value;
         // virar automática nunca começa a enviar sozinho: fica pausada até o Iniciar (que confere o chip)
@@ -864,7 +917,7 @@ $("cForm").onsubmit = async ev => {
       await api(`/api/campanhas/${campEditada.id}`, dados);
       aviso(dados.estado === "pausada" ? "Campanha salva como automática e pausada. Clique em Iniciar quando quiser que o chip comece a enviar." : "Campanha salva.");
     } else {
-      const d = await api("/api/campanhas", {nome, modelo_id:Number($("cModelo").value), audio_id:null,
+      const d = await api("/api/campanhas", {nome, modelo_id:Number($("cModelo").value), audio_id:audioId,
                                              filtros:filtrosCampanha(), limite_diario:limite, modo:$("cModo").value});
       aviso(`Campanha criada com ${plural(d.entram, "lead", "leads")} na fila.` +
             ($("cModo").value === "automatico" ? " Os envios começam sozinhos quando o chip estiver conectado e no horário." : ""));

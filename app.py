@@ -857,18 +857,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.erro(400, "venda_sem_valor", "Informe o valor do site para marcar como vendido.")
         return self.erro(400, "venda_invalida", "Valor da venda inválido.")
 
-    def ler_json(self) -> dict:
-        erro = ErroHTTP(400, "json_invalido", "O corpo da requisição deve ser um objeto JSON válido.")
+    def ler_corpo(self, limite, erro, mensagem_limite):
         tamanhos = self.headers.get_all("Content-Length", ["0"])
         if len(tamanhos) != 1 or not re.fullmatch(r"[0-9]+", tamanhos[0]) or self.headers.get("Transfer-Encoding"):
             raise erro
         tamanho = tamanhos[0].lstrip("0") or "0"
-        if len(tamanho) > len(str(LIMITE_JSON)) or int(tamanho) > LIMITE_JSON:
-            raise ErroHTTP(413, "grande_demais", "A requisição excede o limite de 1 MB.")
+        if len(tamanho) > len(str(limite)) or int(tamanho) > limite:
+            raise ErroHTTP(413, "grande_demais", mensagem_limite)
         tamanho = int(tamanho)
         corpo = self.rfile.read(tamanho)
         if len(corpo) != tamanho:
             raise erro
+        return corpo
+
+    def ler_json(self) -> dict:
+        erro = ErroHTTP(400, "json_invalido", "O corpo da requisição deve ser um objeto JSON válido.")
+        corpo = self.ler_corpo(LIMITE_JSON, erro, "A requisição excede o limite de 1 MB.")
         try:
             dados = json.loads(corpo.decode("utf-8") if corpo else "{}")
         except (ValueError, RecursionError):
@@ -942,6 +946,10 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.erro(400, "modelo_invalido", str(e))
             return self.responder(200, modelos)
+        if url.path == "/api/audios":
+            with closing(conectar()) as con:
+                audios = prospeccao.listar_audios(con)
+            return self.responder(200, audios)
         if url.path == "/api/campanhas":
             with closing(conectar()) as con:
                 campanhas = prospeccao.listar_campanhas(con)
@@ -1065,6 +1073,23 @@ class Handler(BaseHTTPRequestHandler):
         campanha = re.fullmatch(r"/api/campanhas(?:/(previa|[0-9]+)(/atualizar-fila)?)?", url.path)
         if campanha and (campanha[1], campanha[2]) != ("previa", "/atualizar-fila"):
             return self.post_campanha(campanha[1], campanha[2] is not None)
+        if url.path == "/api/audios":
+            try:
+                if self.headers.get_content_type() == "application/octet-stream":
+                    arquivo = urllib.parse.parse_qs(url.query).get("arquivo", [None])[0]
+                    erro = ErroHTTP(400, "audio_invalido", "O arquivo de áudio chegou incompleto.")
+                    corpo = self.ler_corpo(prospeccao.LIMITE_AUDIO, erro, "O áudio excede o limite de 10 MB.")
+                    with closing(conectar()) as con:
+                        audio = prospeccao.salvar_upload_audio(con, arquivo, corpo)
+                    return self.responder(200, audio)
+                d = self.ler_json()
+                with closing(conectar()) as con:
+                    audio_id = prospeccao.cadastrar_audio(con, d.get("nome"), d.get("arquivo"))
+            except OSError:
+                return self.erro(500, "arquivo_audio", "Não foi possível salvar o arquivo na pasta audios.")
+            except ValueError as e:
+                return self.erro(400, "audio_invalido", str(e))
+            return self.responder(200, {"id": audio_id})
         m = re.fullmatch(r"/api/modelos(?:/([0-9]+))?", url.path)
         if m:
             d = self.ler_json()
@@ -1315,7 +1340,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class HandlerAuto(Handler):
-    ROTAS = {"/api/auto/reservar", "/api/auto/confirmar", "/api/auto/falhou", "/api/auto/conexao", "/api/auto/resposta"}
+    ROTAS = {"/api/auto/reservar", "/api/auto/confirmar", "/api/auto/falhou", "/api/auto/conexao",
+             "/api/auto/resposta", "/api/auto/preparar-audio"}
 
     def tratar(self, _rota):
         self._tratar_rota(self.post_auto)
@@ -1368,6 +1394,8 @@ class HandlerAuto(Handler):
             raise ValueError("Informe um identificador válido do item.")
         if not isinstance(chave_envio, str) or not chave_envio.strip():
             raise ValueError("Informe a chave do item reservado.")
+        if caminho == "/api/auto/preparar-audio":
+            return automacao.preparar_audio(con, item_id, chave_envio)
         if caminho == "/api/auto/confirmar":
             return automacao.confirmar(con, item_id, chave_envio, dados.get("texto"), dados.get("id_externo"))
         automacao.falhou(con, item_id, chave_envio, dados.get("motivo"), dados.get("detalhe", ""))

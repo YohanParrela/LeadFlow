@@ -1,8 +1,12 @@
+import base64
+import json
 import random
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import mock
 
 import app
@@ -48,6 +52,198 @@ class TesteAutomacao(BancoCampanhas):
 
     def falhou(self, reserva, motivo):
         return self.auto.falhou(self.con, reserva["item"]["id"], reserva["item"]["chave"], motivo)
+
+    def campanha_com_audio(self):
+        pasta = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(mock.patch.object(prospeccao, "PASTA_AUDIOS", pasta))
+        self.arquivo_audio = pasta / "oferta.ogg"
+        self.arquivo_audio.write_bytes(b"OggS" + bytes(range(32)))
+        audio_id = prospeccao.cadastrar_audio(self.con, "Oferta", "oferta.ogg")
+        modelo = prospeccao.criar_modelo(self.con, "Pedir áudio", "pedido_audio", "Posso enviar um áudio?")
+        campanha = prospeccao.criar_campanha(self.con, "Com áudio", modelo, audio_id, {}, 30,
+                                             app.filtrar_leads, modo="automatico")["id"]
+        return campanha, audio_id
+
+    def responder(self, telefone, texto, id_externo):
+        return self.auto.registrar_resposta(self.con, telefone, texto, id_externo,
+                                             normalizar=app.whatsapp, instante=self.instante)
+
+    def preparar_audio(self, reserva):
+        return self.auto.preparar_audio(self.con, reserva["item"]["id"], reserva["item"]["chave"])
+
+    def estado_audio(self, telefone):
+        return self.con.execute("SELECT audio FROM destinatarios WHERE telefone=?", (telefone,)).fetchone()[0]
+
+    def test_audio_so_depois_do_aceite_e_avanca_apos_confirmacao(self):
+        telefone = self.lead("a", 1)
+        campanha, audio_id = self.campanha_com_audio()
+        pedido = self.reservar()
+        self.assertNotIn("audio", pedido)
+        self.responder(telefone, "Sim", "sem-pedido-confirmado")
+        self.assertEqual(self.estado_audio(telefone), "nao_pedido")
+        self.confirmar(pedido)
+        self.assertEqual(self.estado_audio(telefone), "pedido")
+        self.avancar()
+        self.responder(telefone, "Qual o assunto?", "duvida")
+        self.responder(telefone, "Pode mandar?", "pergunta")
+        self.assertEqual(self.reservar()["motivo"], "vazia")
+        self.responder(telefone, "Sim, pode mandar o áudio!", "aceite")
+        self.assertTrue(self.responder(telefone, "Sim", "aceite")["repetida"])
+        self.assertEqual(self.estado_audio(telefone), "aceito")
+        reserva = self.reservar()
+        self.assertEqual((reserva["tipo"], reserva["campanha_id"], reserva["telefone"]), ("audio", campanha, telefone))
+        self.assertEqual(base64.b64decode(self.preparar_audio(reserva)["audio"]), self.arquivo_audio.read_bytes())
+        with self.assertRaises(prospeccao.ConflitoProspeccao):
+            self.preparar_audio(reserva)
+        sql = "SELECT tipo, etapa, audio_id FROM mensagens WHERE autor='eu' ORDER BY id"
+        self.assertEqual(list(map(tuple, self.con.execute(sql))), [("texto", "pedido_audio", None)])
+        for _ in range(2):
+            self.assertEqual(self.confirmar(reserva, "voz-1"), {"ok": True})
+        self.assertEqual(list(map(tuple, self.con.execute(sql))),
+                         [("texto", "pedido_audio", None), ("audio", "pos_audio", audio_id)])
+        self.assertEqual(self.reservar()["motivo"], "intervalo")
+        self.avancar()
+        self.responder(telefone, "Pode mandar", "mais-uma")
+        self.assertEqual(self.reservar()["motivo"], "vazia")
+
+    def test_audio_aberto_impede_outro_envio_e_falha_segura_permite_nova_reserva(self):
+        telefone_a = self.lead("a", 1, cidade="Bauru")
+        self.campanha_com_audio()
+        self.confirmar(self.reservar())
+        self.responder(telefone_a, "Pode enviar", "sim-a")
+        self.avancar()
+        reserva = self.reservar()
+        self.preparar_audio(reserva)
+        self.lead("b", 2, cidade="Jaú")
+        self.campanha("Outra", {"cidade": "Jaú"})
+        self.avancar()
+        self.assertEqual(self.reservar()["motivo"], "envio_em_andamento")
+        self.falhou(reserva, "erro_envio")
+        self.assertIsNone(self.con.execute("SELECT 1 FROM mensagens WHERE etapa='pos_audio'").fetchone())
+        nova = self.reservar()
+        self.assertNotEqual(nova["item"]["chave"], reserva["item"]["chave"])
+        self.assertIn("audio", self.preparar_audio(nova))
+
+    def test_recusa_impede_audio_ja_reservado(self):
+        telefone = self.lead("a", 1)
+        self.campanha_com_audio()
+        self.confirmar(self.reservar())
+        self.responder(telefone, "Pode mandar", "aceite")
+        self.avancar()
+        reserva = self.reservar()
+        self.responder(telefone, "Não, obrigado", "recusa")
+        self.assertEqual(self.estado_audio(telefone), "recusado")
+        with self.assertRaises(prospeccao.ConflitoProspeccao):
+            self.preparar_audio(reserva)
+        self.assertEqual(self.item(reserva)["estado"], "bloqueado")
+
+    def test_descadastro_cancela_audio_aceito(self):
+        telefone = self.lead("a", 1)
+        self.campanha_com_audio()
+        self.confirmar(self.reservar())
+        self.responder(telefone, "Sim", "aceite")
+        self.assertTrue(self.responder(telefone, "Pare", "descadastro")["descadastro"])
+        self.avancar()
+        self.assertEqual(self.reservar()["motivo"], "vazia")
+        self.assertEqual(self.con.execute("SELECT motivo FROM fila WHERE tipo='audio'").fetchone()[0], "descadastrado")
+
+    def test_audio_alterado_pausa_campanha_ate_restaurar_o_arquivo(self):
+        telefone = self.lead("a", 1)
+        campanha, _ = self.campanha_com_audio()
+        self.confirmar(self.reservar())
+        self.responder(telefone, "Sim", "aceite")
+        self.avancar()
+        reserva = self.reservar()
+        original = self.arquivo_audio.read_bytes()
+        self.arquivo_audio.write_bytes(b"outro")
+        with self.assertRaises(prospeccao.ConflitoProspeccao):
+            self.preparar_audio(reserva)
+        self.assertEqual(self.item(reserva)["estado"], "pendente")
+        self.assertEqual(tuple(self.con.execute("SELECT estado, pausa_motivo FROM campanhas WHERE id=?",
+                                                (campanha,)).fetchone()), ("pausada", "arquivo_audio"))
+        self.arquivo_audio.write_bytes(original)
+        self.auto.iniciar_campanha(self.con, campanha)
+        self.avancar()
+        self.assertEqual(base64.b64decode(self.preparar_audio(self.reservar())["audio"]), original)
+
+    def test_remover_audio_da_campanha_cancela_a_reserva_ainda_nao_preparada(self):
+        telefone = self.lead("a", 1)
+        campanha, _ = self.campanha_com_audio()
+        self.confirmar(self.reservar())
+        self.responder(telefone, "Sim", "aceite")
+        self.avancar()
+        reserva = self.reservar()
+        self.assertTrue(prospeccao.editar_campanha(self.con, campanha, {"audio_id": None}))
+        item = self.item(reserva)
+        self.assertEqual((item["estado"], item["motivo"]), ("bloqueado", "audio_alterado"))
+        with self.assertRaises(prospeccao.ConflitoProspeccao):
+            self.preparar_audio(reserva)
+
+    def test_audio_prioritario_espera_outro_texto_em_andamento(self):
+        self.lead("a", 1, cidade="Bauru")
+        self.lead("b", 2, cidade="Jaú")
+        self.lead("c", 3, cidade="Bauru")
+        self.campanha_com_audio()
+        primeiro = self.reservar()
+        telefone = primeiro["telefone"]
+        self.confirmar(primeiro)
+        self.avancar()
+        segundo = self.reservar()
+        self.responder(telefone, "Sim", "aceite")
+        self.avancar()
+        self.assertEqual(self.reservar()["motivo"], "envio_em_andamento")
+        self.confirmar(segundo, "msg-2")
+        self.assertEqual(self.reservar()["tipo"], "audio")
+
+    def test_audio_sem_confirmacao_fica_incerto_sem_reenviar(self):
+        telefone = self.lead("a", 1)
+        self.campanha_com_audio()
+        self.confirmar(self.reservar())
+        self.responder(telefone, "Sim", "aceite")
+        self.avancar()
+        reserva = self.reservar()
+        self.preparar_audio(reserva)
+        self.avancar(11)
+        self.assertEqual(self.reservar()["motivo"], "vazia")
+        self.assertEqual(self.item(reserva)["estado"], "incerto")
+        self.assertIsNone(self.con.execute("SELECT 1 FROM mensagens WHERE etapa='pos_audio'").fetchone())
+        self.auto.resolver_incerto(self.con, reserva["item"]["id"], saiu=True)
+        self.assertEqual(self.con.execute("SELECT etapa FROM mensagens ORDER BY id DESC").fetchone()[0], "pos_audio")
+
+    def test_audio_expirado_antes_de_preparar_volta_a_fila_com_nova_chave(self):
+        telefone = self.lead("a", 1)
+        self.campanha_com_audio()
+        self.confirmar(self.reservar())
+        self.responder(telefone, "Sim", "aceite")
+        self.avancar()
+        reserva = self.reservar()
+        self.avancar(11)
+        nova = self.reservar()
+        self.assertEqual(nova["item"]["id"], reserva["item"]["id"])
+        self.assertNotEqual(nova["item"]["chave"], reserva["item"]["chave"])
+        with self.assertRaises(prospeccao.ConflitoProspeccao):
+            self.preparar_audio(reserva)
+
+    def test_fluxo_n8n_so_envia_audio_depois_de_preparar_a_reserva(self):
+        fluxo = json.loads(Path(__file__).with_name("n8n").joinpath("disparo.json").read_text(encoding="utf-8"))
+        nos = {no["name"]: no for no in fluxo["nodes"]}
+        conexoes = fluxo["connections"]
+
+        def proximo(no, saida=0):
+            return conexoes[no]["main"][saida][0]["node"]
+
+        ramificacao = proximo("Reserva ainda vale?")
+        self.assertEqual(proximo(ramificacao), "Preparar áudio")
+        self.assertEqual(proximo(ramificacao, 1), "Enviar mensagem")
+        self.assertIn("/api/auto/preparar-audio", nos["Preparar áudio"]["parameters"]["url"])
+        voz = proximo("Preparar áudio")
+        self.assertIn("/message/sendWhatsAppAudio/", nos[voz]["parameters"]["url"])
+        self.assertIn("audio: $json.audio", nos[voz]["parameters"]["jsonBody"])
+        self.assertIn("delay: 2000", nos[voz]["parameters"]["jsonBody"])
+        self.assertIn("encoding: true", nos[voz]["parameters"]["jsonBody"])
+        self.assertFalse(nos[voz]["retryOnFail"])
+        self.assertEqual(proximo(voz), "Confirmar envio")
+        self.assertEqual(proximo(voz, 1), "Erro foi antes de sair?")
 
     def test_janela_fecha_no_minuto_final(self):
         config = prospeccao.ler_config(self.con)
