@@ -626,6 +626,25 @@ class TesteCampanhas(BancoCampanhas):
         self.assertEqual([tuple(item) for item in fila], [("aberto", ""), ("bloqueado", "encerrada")])
         self.assertEqual(prospeccao.previa_campanha(self.con, {}, app.filtrar_leads)["entram"], 2)
 
+    def test_campanha_aceita_multiplos_segmentos(self):
+        for i, (pid, seg) in enumerate((("est", "clínica estética"), ("har", "harmonização"), ("bar", "barbearia")), 1):
+            self.lead(pid, i)
+            self.con.execute("UPDATE leads SET segmento=? WHERE place_id=?", (seg, pid))
+        self.con.commit()
+        prev = prospeccao.previa_campanha(
+            self.con, {"segmento": ["clínica estética", "harmonização", "clínica estética"]}, app.filtrar_leads
+        )
+        self.assertEqual(prev["entram"], 2)
+        cid = self.campanha(filtros={"segmento": ["clínica estética", "harmonização"]})
+        fila = {r[0] for r in self.con.execute("SELECT place_id FROM fila WHERE campanha_id=?", (cid,))}
+        self.assertEqual(fila, {"est", "har"})
+        salvo = [c for c in prospeccao.listar_campanhas(self.con) if c["id"] == cid][0]["filtros"]
+        self.assertEqual(salvo["segmento"], ["clínica estética", "harmonização"])
+        self.assertEqual(prospeccao._filtros_campanha({"segmento": ["barbearia"]}), {"segmento": "barbearia"})
+        self.assertEqual(prospeccao._filtros_campanha({"segmento": ["", "  "]}), {})
+        with self.assertRaises(ValueError):
+            prospeccao._filtros_campanha({"segmento": ["barbearia", 123]})
+
 
 class TesteFila(BancoCampanhas):
     def proximo(self, campanha):

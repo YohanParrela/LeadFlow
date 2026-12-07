@@ -147,8 +147,15 @@ document.body.insertAdjacentHTML("beforeend", `
   <select id="cModo" aria-describedby="cModoSub"><option value="manual">Manual: eu envio e confirmo</option><option value="automatico">Automático: o chip envia sozinho</option></select>
   <span class="sub" id="cModoSub"></span>
   <fieldset class="quem" id="cQuem"><legend>Quem entra</legend>
-    <div class="tres">
-      <div><label for="cSeg">Segmento</label><select id="cSeg"></select></div>
+    <div class="seg-topo">
+      <label id="cSegRot">Segmentos <span class="sub" id="cSegInfo">(todos)</span></label>
+      <div class="seg-acoes">
+        <button type="button" id="cSegTodos">Marcar todos</button>
+        <button type="button" id="cSegLimpar">Limpar</button>
+      </div>
+    </div>
+    <div id="cSegLista" class="seg-lista" role="group" aria-labelledby="cSegRot"></div>
+    <div class="dupla-filtros">
       <div><label for="cCid">Cidade</label><select id="cCid"></select></div>
       <div><label for="cTipo">Tipo</label><select id="cTipo"><option value="">Todos os tipos</option></select></div>
     </div>
@@ -458,8 +465,9 @@ $("bEtapa").onchange = $("bDia").onchange = $("bVer").onchange = carregarBibliot
 // ---------- Prospecção: campanhas ----------
 let campEditada = null, previaPedido = 0, atrasoPrevia, modelosAbordagem = [], exemploCamp = null;
 
+const resumoSeg = s => Array.isArray(s) ? s.map(cap).join(", ") : (s ? cap(s) : "");
 const resumoFiltros = f => [
-  f.segmento && cap(f.segmento), f.cidade, f.uf, f.tipo && TIPOS[f.tipo],
+  resumoSeg(f.segmento), f.cidade, f.uf, f.tipo && TIPOS[f.tipo],
   f.nota_alta && "nota > 4,5", f.min_avaliacoes && `${f.min_avaliacoes}+ avaliações`,
 ].filter(Boolean).join(" · ") || "Todos os leads novos";
 
@@ -729,10 +737,18 @@ async function abrirCampanha(c = null) {
   $("cNome").value = c?.nome || "";
   $("cModo").value = c?.modo || "manual";
   explicarModo();
-  opcoes($("cSeg"), "Todos os segmentos", res.segmento, cap);
-  opcoes($("cCid"), "Todas as cidades", res.cidade || {});
   const f = c?.filtros || {};
-  $("cSeg").value = f.segmento || ""; $("cCid").value = f.cidade || ""; $("cTipo").value = f.tipo || "";
+  const segsSalvos = new Set(Array.isArray(f.segmento) ? f.segmento : (f.segmento ? [f.segmento] : []));
+  const segMapa = {...(res.segmento || {})};
+  for (const s of segsSalvos) if (!(s in segMapa)) segMapa[s] = 0;
+  const segLista = Object.entries(segMapa).sort(([a], [b]) => a.localeCompare(b, "pt-BR"));
+  $("cSegLista").replaceChildren(...(segLista.length ? segLista.map(([seg, qtd]) => {
+    const chk = el("input", {type:"checkbox", value:seg, checked:segsSalvos.has(seg)});
+    return el("label", {className:"seg-chip"}, chk, " ", cap(seg), qtd ? el("span", {textContent:String(qtd)}) : "");
+  }) : [el("span", {className:"sub", textContent:"Nenhum segmento cadastrado ainda."})]));
+  atualizarInfoSeg();
+  opcoes($("cCid"), "Todas as cidades", res.cidade || {});
+  $("cCid").value = f.cidade || ""; $("cTipo").value = f.tipo || "";
   $("cNota").checked = c ? !!f.nota_alta : (cfgProsp.min_nota ?? 4.5) > 0;
   $("cMinAval").value = c ? (f.min_avaliacoes || 0) : (cfgProsp.min_avaliacoes ?? 50);
   $("cQuem").disabled = !!c; $("cFixos").hidden = !c;
@@ -751,9 +767,20 @@ function explicarModo() {
 }
 $("cModo").onchange = explicarModo;
 
+function segmentosMarcados() {
+  return [...$("cSegLista").querySelectorAll("input[type=checkbox]:checked")].map(i => i.value);
+}
+function atualizarInfoSeg() {
+  const n = segmentosMarcados().length;
+  $("cSegInfo").textContent = n ? `(${plural(n, "selecionado", "selecionados")})` : "(todos)";
+  $("cSegLimpar").hidden = !n;
+}
+
 function filtrosCampanha() {
   const f = {};
-  if ($("cSeg").value) f.segmento = $("cSeg").value;
+  const segs = segmentosMarcados();
+  if (segs.length === 1) f.segmento = segs[0];
+  else if (segs.length > 1) f.segmento = segs;
   if ($("cCid").value) f.cidade = $("cCid").value;
   if ($("cTipo").value) f.tipo = $("cTipo").value;
   if ($("cNota").checked) f.nota_alta = 1;
@@ -795,9 +822,19 @@ function previaCampanha() {
 (+ ${plural(vs.length - 1, "outra versão", "outras versões")}: cada envio sorteia uma)` : "");
 }
 
-for (const id of ["cSeg", "cCid", "cTipo", "cNota", "cMinAval"])
-  $(id).addEventListener("change", () => { clearTimeout(atrasoPrevia); atrasoPrevia = setTimeout(contarCampanha, 200); });
-$("cMinAval").addEventListener("input", () => { clearTimeout(atrasoPrevia); atrasoPrevia = setTimeout(contarCampanha, 300); });
+const agendarPrevia = (ms = 200) => { clearTimeout(atrasoPrevia); atrasoPrevia = setTimeout(contarCampanha, ms); };
+$("cSegLista").addEventListener("change", () => { atualizarInfoSeg(); agendarPrevia(); });
+$("cSegTodos").onclick = () => {
+  $("cSegLista").querySelectorAll("input[type=checkbox]").forEach(i => { i.checked = true; });
+  atualizarInfoSeg(); agendarPrevia(0);
+};
+$("cSegLimpar").onclick = () => {
+  $("cSegLista").querySelectorAll("input[type=checkbox]").forEach(i => { i.checked = false; });
+  atualizarInfoSeg(); agendarPrevia(0);
+};
+for (const id of ["cCid", "cTipo", "cNota", "cMinAval"])
+  $(id).addEventListener("change", () => agendarPrevia());
+$("cMinAval").addEventListener("input", () => agendarPrevia(300));
 $("cModelo").onchange = previaCampanha;
 $("cNovaMsg").onclick = () => {
   aoSalvarModelo = async (id, etapa) => {

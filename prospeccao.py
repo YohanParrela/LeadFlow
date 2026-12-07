@@ -930,6 +930,14 @@ def _filtros_campanha(filtros: dict) -> dict:
                 raise ValueError("O mínimo de avaliações deve ser um número inteiro entre 0 e 100000.")
             if valor > 0:
                 validos[campo] = valor
+        elif campo == "segmento" and isinstance(valor, list):
+            if not all(isinstance(v, str) for v in valor):
+                raise ValueError("Informe os segmentos da campanha como texto.")
+            itens = list(dict.fromkeys(v.strip() for v in valor if v.strip()))
+            if len(itens) == 1:
+                validos[campo] = itens[0]
+            elif len(itens) > 1:
+                validos[campo] = itens
         elif isinstance(valor, str):
             validos[campo] = valor.strip()
         else:

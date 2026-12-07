@@ -495,12 +495,18 @@ def executar_busca(segmentos, uf, lista_cidades, refazer=False, nota_min=None, a
 def filtrar_leads(con, q, *, limite=2000):
     sql, args = "SELECT * FROM leads WHERE 1=1", []
     for campo in ("status", "uf", "cidade", "segmento", "tipo"):
-        if q.get(campo):
-            if campo == "status" and q[campo] == "quentes":
+        valor = q.get(campo)
+        if valor:
+            if campo == "status" and valor == "quentes":
                 sql += " AND status IN ('respondeu','interessado','negociando')"
+            elif campo == "segmento" and isinstance(valor, (list, tuple)):
+                itens = [str(v).strip() for v in valor if str(v).strip()]
+                if itens:
+                    sql += f" AND segmento IN ({','.join('?' * len(itens))})"
+                    args.extend(itens)
             else:
                 sql += f" AND {campo}=?"  # campo vem da tupla fixa acima, não do usuário
-                args.append(q[campo])
+                args.append(valor)
     if q.get("texto"):
         sql += " AND (nome LIKE ? OR endereco LIKE ? OR observacao LIKE ?)"
         args += [f"%{q['texto']}%"] * 3

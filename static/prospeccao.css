@@ -77,7 +77,18 @@ details.mais[open] summary { background:var(--lateral); color:var(--tinta); }
 
 /* editor de mensagem e diálogo de campanha */
 .dupla2 { display:grid; grid-template-columns:1fr 210px; gap:12px; }
+.dupla-filtros { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
 .tres { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+.seg-topo { display:flex; align-items:baseline; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.seg-topo label { margin-bottom:4px; }
+.seg-acoes { display:flex; gap:10px; }
+.seg-acoes button { background:none; border:0; padding:0; color:var(--azul); font:inherit; font-size:13px; font-weight:600; text-decoration:underline; cursor:pointer; }
+.seg-lista { display:flex; flex-wrap:wrap; gap:6px; max-height:132px; overflow:auto; padding:6px; border:1px solid var(--campo); border-radius:10px; background:var(--lateral); }
+.seg-chip { display:inline-flex; align-items:center; gap:6px; margin:0; padding:5px 10px; border:1px solid var(--campo); border-radius:20px; background:var(--papel); font-size:13.5px; font-weight:500; cursor:pointer; user-select:none; }
+.seg-chip input { width:auto; margin:0; accent-color:var(--azul); }
+.seg-chip span { font-size:12px; color:var(--suave); font-weight:600; }
+.seg-chip:has(input:checked) { border-color:var(--azul); background:var(--azul-claro); color:var(--azul); }
+.seg-chip:has(input:checked) span { color:var(--azul); }
 .vars { display:flex; gap:6px; flex-wrap:wrap; margin:0 0 8px; }
 .vars button { border:1px solid var(--campo); background:var(--lateral); border-radius:20px; padding:3px 12px; font-size:13px; cursor:pointer;
                font-family:ui-monospace,Consolas,monospace; }
@@ -141,7 +152,7 @@ dialog.foco { width:min(880px,96vw); }
 .horas { display:flex; gap:8px; align-items:center; }
 
 @media (max-width:760px) {
-  .dupla2, .tres, .cfg-grade { grid-template-columns:1fr; }
+  .dupla2, .dupla-filtros, .tres, .cfg-grade { grid-template-columns:1fr; }
   .grade { grid-template-columns:1fr; }
   dialog.foco { margin:0; width:100vw; max-width:100vw; height:100dvh; max-height:none; border-radius:0; }
   .teclas kbd { display:none; }
