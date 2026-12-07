@@ -53,18 +53,28 @@ window.atualizarCadenciaLocal = function atualizarCadenciaLocal(texto) {
 
 // escolhe a mensagem certa para o botão WhatsApp:
 // - lead Novo: mensagem fixa de primeira abordagem
-// - lead já contatado: modelo "Retorno" da Biblioteca (se houver) ou retorno padrão editável
+// - lead já contatado: modelo "Retorno" do dia correspondente (3, 5, 7, 15, 30d...) ou geral
 window.mensagemParaLead = function mensagemParaLead(l, modeloEscolhidoId = null) {
   if (l.status === "novo") {
     return {texto: renderizarModelo($("msg").value, l), versao: "Mensagem fixa", modelo_id: null};
   }
-  const escolhido = modeloEscolhidoId != null
-    ? modelosRetorno.find(m => m.id === modeloEscolhidoId)
-    : modelosRetorno[0];
+  let escolhido = null;
+  if (modeloEscolhidoId != null) {
+    escolhido = modelosRetorno.find(m => m.id === modeloEscolhidoId) || null;
+  } else {
+    if (l.proximo_marco != null) {
+      const doDia = modelosRetorno.filter(m => m.dias_retorno === l.proximo_marco);
+      if (doDia.length) escolhido = doDia[Math.floor(Math.random() * doDia.length)];
+    }
+    if (!escolhido) {
+      escolhido = modelosRetorno.find(m => m.dias_retorno == null) || modelosRetorno[0] || null;
+    }
+  }
   if (escolhido) {
+    const sufixo = escolhido.dias_retorno != null ? ` (${escolhido.dias_retorno}d)` : "";
     return {
       texto: renderizarModelo(escolhidoVersao(escolhido.texto), l),
-      versao: `Retorno: ${escolhido.nome}`.slice(0, 40),
+      versao: `Retorno: ${escolhido.nome}${sufixo}`.slice(0, 40),
       modelo_id: escolhido.id,
     };
   }
@@ -83,7 +93,9 @@ function resumoToques(l) {
   const n = Number(l.toques || 0);
   const partes = [];
   if (n > 0) partes.push(n === 1 ? "1º toque enviado" : `${n} toques enviados`);
-  if (l.ultimo_contato) {
+  if (l.dias_desde_inicio != null && l.dias_desde_inicio > 0) {
+    partes.push(`dia ${l.dias_desde_inicio} desde o 1º contato`);
+  } else if (l.ultimo_contato) {
     const dif = Math.round((new Date(HOJE + "T00:00") - new Date(l.ultimo_contato + "T00:00")) / 864e5);
     if (dif === 0) partes.push("último hoje");
     else if (dif === 1) partes.push("último ontem");
@@ -153,6 +165,11 @@ function cartaoTarefa(l, tipo) {
       infoToques && el("span", {className: "tarefa-toques", textContent: infoToques}),
       l.observacao && el("span", {className: "tarefa-obs", textContent: l.observacao, title: l.observacao}))),
     el("div", {className: "tarefa-meta"},
+      l.proximo_marco != null && el("span", {
+        className: "tarefa-marco",
+        title: `Mensagem de retorno configurada para ${l.proximo_marco} dias após a 1ª abordagem`,
+        textContent: `Retorno ${l.proximo_marco}d`,
+      }),
       seletorStatus(l),
       el("span", {className: "tarefa-quando" + clsQuando, textContent: txtQuando})),
     el("div", {className: "acoes"},
@@ -230,18 +247,30 @@ function renderizarHoje(d) {
 
   montarPendencias(d.pendencias || {});
 
-  // Barra de contexto: disparo automático + revisão de sites + leads novos
+  // Barra de contexto: disparo automático + revisão de sites + leads novos qualificados
   const disp = d.resumo.disparo || {};
   const corChip = disp.conexao === "open" ? "ok" : disp.conexao === "connecting" ? "medio" : "ruim";
   const txtChip = disp.conexao === "open" ? "Chip conectado" : disp.conexao === "connecting" ? "Chip conectando" : "Chip desconectado";
+  const marcos = disp.marcos_retorno || d.marcos_retorno || [];
+  const txtFu = disp.auto_followup_ativo
+    ? `follow-up auto (${marcos.length ? marcos.map(x => `${x}d`).join("/") : "padrão"}${disp.auto_followup_elegiveis ? ` · ${disp.auto_followup_elegiveis} pronto(s)` : ""})`
+    : (marcos.length ? `retornos ${marcos.map(x => `${x}d`).join("/")} (desligado)` : "");
   const partesDisp = [
     disp.campanhas_ativas
       ? `${disp.campanhas_ativas} ${disp.campanhas_ativas === 1 ? "campanha ativa" : "campanhas ativas"} · ${disp.pendentes} na fila`
       : "Nenhuma campanha ativa",
     `${disp.enviados_hoje || 0}/${disp.limite_hoje || 0} hoje`,
-    disp.auto_followup_ativo && "follow-up auto ligado",
+    txtFu,
   ].filter(Boolean).join(" · ");
   const sitesTotal = d.resumo.sites_revisar_total || 0;
+  const temMin = (d.resumo.min_nota || 0) > 0 || (d.resumo.min_avaliacoes || 0) > 0;
+  const qtdNovos = temMin && d.resumo.novos_qualificados != null ? d.resumo.novos_qualificados : (d.resumo.novos_com_zap || 0);
+  const txtNovos = temMin
+    ? ` qualificados c/ WhatsApp`
+    : " novos c/ WhatsApp";
+  const tipNovos = temMin
+    ? `Nota > ${String(d.resumo.min_nota || 0).replace(".", ",")} e ≥ ${d.resumo.min_avaliacoes || 0} avaliações (${d.resumo.novos_com_zap || 0} novos no total)`
+    : "";
   $("hojeBarra").replaceChildren(
     el("div", {className: "hoje-barra-grp"},
       el("span", {className: "ponto " + corChip, ariaHidden: "true"}),
@@ -255,7 +284,7 @@ function renderizarHoje(d) {
         title: "Abrir fila rápida para decidir quais empresas com site próprio entram no disparo",
         onclick: () => window.revisarTodosSites ? window.revisarTodosSites() : irPara("prospeccao"),
       }),
-      el("span", {}, el("b", {textContent: String(d.resumo.novos_com_zap || 0)}), " novos c/ WhatsApp"),
+      el("span", {title: tipNovos}, el("b", {textContent: String(qtdNovos)}), txtNovos),
       el("button", {type: "button", className: "btn", textContent: "Próximo novo", onclick: iniciarFilaNovos})));
 
   // Blocos de ação
@@ -269,12 +298,17 @@ function renderizarHoje(d) {
       el("div", {className: "lista-tarefas"}, ...d.quentes.map(l => cartaoTarefa(l, "quente")))));
   }
   if (d.retornos.length) {
+    const dicaRet = marcos.length
+      ? `Retornos por dia configurados: ${marcos.map(x => `${x}d`).join(", ")}`
+      : modelosRetorno.length
+        ? `Usando modelo "${modelosRetorno[0].nome}" no WhatsApp`
+        : "Configure retornos de 3, 7, 15 e 30 dias na Biblioteca";
     blocos.push(el("section", {className: "bloco-hoje", id: "blocoRetornos"},
       el("div", {className: "bloco-topo"},
         el("h2", {}, el("span", {className: "dot retorno"}), "Follow-ups de hoje"),
         el("span", {className: "qtd", textContent: String(d.retornos.length)}),
-        el("span", {className: "dica", textContent: modelosRetorno.length ? `Usando modelo "${modelosRetorno[0].nome}" no WhatsApp` : "Crie um modelo Retorno na Biblioteca para personalizar"}),
-        !modelosRetorno.length && el("button", {type: "button", className: "link", textContent: "Criar modelo", onclick: () => irPara("biblioteca")})),
+        el("span", {className: "dica", textContent: dicaRet}),
+        !marcos.length && el("button", {type: "button", className: "link", textContent: "Configurar retornos", onclick: () => irPara("biblioteca")})),
       el("div", {className: "lista-tarefas"}, ...d.retornos.map(l => cartaoTarefa(l, "retorno")))));
   }
   if (d.sem_interesse.length) {

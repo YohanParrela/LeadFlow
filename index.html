@@ -129,6 +129,7 @@
   .tarefa-quando { font-size:13px; font-weight:600; padding:4px 10px; border-radius:20px; background:var(--lateral); color:var(--suave); white-space:nowrap; }
   .tarefa-quando.hoje { background:var(--azul-claro); color:var(--azul); }
   .tarefa-quando.atrasado { background:#FEF2F2; color:var(--perigo); }
+  .tarefa-marco { font-size:12px; font-weight:700; padding:3px 9px; border-radius:20px; background:#EFF6FF; color:#1D4ED8; white-space:nowrap; }
   .btn.suave { padding:6px 10px; font-size:12.5px; color:var(--suave); background:transparent; border-color:var(--campo); border-radius:8px; }
   .btn.suave:hover { color:var(--tinta); background:var(--lateral); }
   .tudo-feito { background:var(--papel); border-radius:var(--r-cartao); box-shadow:var(--sombra); padding:36px 24px; text-align:center; }
@@ -446,7 +447,8 @@
   </div>
   <div class="barra-lista">
     <div class="opcoes-lista">
-      <label class="nota-alta" id="fNotaRotulo"><input type="checkbox" id="fNota"> Só nota acima de 4,5</label>
+      <label class="nota-alta" id="fNotaRotulo"><input type="checkbox" id="fNota"> <span id="fNotaTxt">Só nota acima de 4,5</span></label>
+      <label class="nota-alta" id="fAvalRotulo"><input type="checkbox" id="fAval"> <span id="fAvalTxt">Mín. 50 avaliações</span></label>
       <label class="nota-alta" id="fZapRotulo"><input type="checkbox" id="fZap"
         title="Esconde empresas sem celular/WhatsApp (telefone fixo ou vazio)"> Só com WhatsApp</label>
       <label class="nota-alta" id="fAbordadosRotulo"><input type="checkbox" id="fAbordados"
@@ -510,6 +512,7 @@
     <div><label for="uf">Estado</label><select id="uf"></select></div>
     <div><label for="cidade">Cidade</label><select id="cidade"></select></div>
   </div>
+  <label class="marcar" style="margin-top:14px"><input type="checkbox" id="bQualif" checked> Só salvar empresas dentro do mínimo de abordagem (nota acima de <input id="bNotaMin" type="number" min="0" max="5" step="0.1" value="4.5" aria-label="Nota mínima" style="width:68px;padding:3px 7px;margin:0 4px"> ★ e pelo menos <input id="bAvalMin" type="number" min="0" max="100000" value="50" aria-label="Mínimo de avaliações" style="width:72px;padding:3px 7px;margin:0 4px"> avaliações)</label>
   <label class="marcar"><input type="checkbox" id="refazer"> Refazer buscas já feitas (gasta consultas de novo; o status dos leads é mantido)</label>
   <p id="estimativa"></p>
   <p id="buscaErro" class="erro" role="alert"></p>
@@ -650,12 +653,33 @@ function estrelas(l) {
   return el("span", {className:"nota-g"}, s, `${l.nota.toFixed(1).replace(".", ",")} (${l.avaliacoes} avaliações)`);
 }
 
-// o filtro de nota vem ligado e a escolha fica salva neste navegador
+// os filtros de mínimo (> 4,5★ e 50+ avaliações) vêm ligados e a escolha fica salva neste navegador
 $("fNota").checked = localStorage.getItem("notaAlta") !== "0";
+$("fAval").checked = localStorage.getItem("minAvaliacoes") !== "0";
 $("fZap").checked = localStorage.getItem("soWhatsapp") === "1";
 $("fAbordados").checked = localStorage.getItem("esconderAbordados") === "1";
-let abrirEmZap = "desktop";
+let abrirEmZap = "desktop", minNotaCfg = 4.5, minAvalCfg = 50;
 window.setAbrirEmZap = v => { abrirEmZap = v === "web" ? "web" : "desktop"; };
+window.setMinimos = (nota, aval) => {
+  minNotaCfg = Number.isFinite(Number(nota)) ? Number(nota) : 4.5;
+  minAvalCfg = Number.isInteger(Number(aval)) ? Number(aval) : 50;
+  $("fNotaTxt").textContent = minNotaCfg > 0 ? `Só nota acima de ${String(minNotaCfg).replace(".", ",")}` : "Só nota acima de 4,5";
+  $("fAvalTxt").textContent = minAvalCfg > 0 ? `Mín. ${minAvalCfg} avaliações` : "Mín. 50 avaliações";
+  if ($("bNotaMin")) $("bNotaMin").value = minNotaCfg;
+  if ($("bAvalMin")) $("bAvalMin").value = minAvalCfg;
+};
+function abaixoDoMinimo(l) {
+  if (l.status !== "novo") return false;
+  if (minNotaCfg > 0 && (l.nota == null || Number(l.nota) <= minNotaCfg)) return true;
+  if (minAvalCfg > 0 && (Number(l.avaliacoes) || 0) < minAvalCfg) return true;
+  return false;
+}
+function confirmarMinimo(l) {
+  if (!abaixoDoMinimo(l)) return true;
+  const notaTxt = l.nota != null ? String(l.nota).replace(".", ",") : "sem nota";
+  const avalTxt = l.avaliacoes || 0;
+  return confirm(`${l.nome} tem nota ${notaTxt} e ${avalTxt} avaliações (abaixo do mínimo de > ${String(minNotaCfg).replace(".", ",")} e ${minAvalCfg} avaliações). Abrir o WhatsApp mesmo assim?`);
+}
 window.definirFiltroStatus = v => { filtroStatus = v; marcarEtapas(); };
 
 // navegação
@@ -692,6 +716,7 @@ async function carregarConfig() {
     if (!r.ok) return;  // servidor antigo: segue com o valor deste navegador
     const cfg = await r.json();
     if (cfg.abrir_em) abrirEmZap = cfg.abrir_em;
+    if ("min_nota" in cfg || "min_avaliacoes" in cfg) window.setMinimos(cfg.min_nota ?? 4.5, cfg.min_avaliacoes ?? 50);
     if (cfg.cadencia_followup) window.atualizarCadenciaLocal?.(cfg.cadencia_followup);
     if (!cfg.vendedor && local) {
       if (await salvarConfig({vendedor: local})) localStorage.removeItem("vendedor");
@@ -711,7 +736,14 @@ $("filtroSeg").oninput = () => { const t = $("filtroSeg").value.toLowerCase();
   $("segs").querySelectorAll("label").forEach(l => l.hidden = !l.textContent.includes(t)); };
 UFS.forEach(u => $("uf").append(el("option", {value:u, textContent:u})));
 $("uf").value = "SP";
-const abrirBusca = () => { $("buscaErro").textContent = ""; estimar(); $("busca").showModal(); };
+const abrirBusca = () => {
+  $("buscaErro").textContent = "";
+  $("bNotaMin").value = minNotaCfg;
+  $("bAvalMin").value = minAvalCfg;
+  $("bQualif").checked = minNotaCfg > 0 || minAvalCfg > 0;
+  estimar();
+  $("busca").showModal();
+};
 $("novaBusca").onclick = abrirBusca;
 
 async function carregarCidades() {
@@ -740,6 +772,11 @@ $("segs").addEventListener("change", estimar);
 
 $("buscar").onclick = async () => {
   const corpo = {segmentos: segmentosEscolhidos(), uf: $("uf").value, cidade: $("cidade").value, refazer: $("refazer").checked};
+  if ($("bQualif").checked) {
+    const nm = Number($("bNotaMin").value), am = Math.trunc(Number($("bAvalMin").value));
+    if (Number.isFinite(nm) && nm > 0) corpo.nota_min = nm;
+    if (Number.isInteger(am) && am > 0) corpo.avaliacoes_min = am;
+  }
   if (corpo.cidade === "*" && !confirm("Buscar em todas as cidades do estado? " + $("estimativa").textContent)) return;
   const r = await fetch("/api/buscar", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(corpo)});
   const d = await r.json();
@@ -819,7 +856,11 @@ async function carregarResumo() {
 // lista (tela Leads) — a tela Hoje fica em /static/hoje.js
 function filtros() {
   const q = new URLSearchParams();
-  if ($("fNota").checked) q.set("nota_alta", "1");
+  if ($("fNota").checked) {
+    if (minNotaCfg > 0 && minNotaCfg !== 4.5) q.set("min_nota", String(minNotaCfg));
+    else q.set("nota_alta", "1");
+  }
+  if ($("fAval").checked) q.set("min_avaliacoes", String(minAvalCfg > 0 ? minAvalCfg : 50));
   if ($("fZap").checked) q.set("com_whatsapp", "1");
   if (filtroStatus) q.set("status", filtroStatus);
   [["segmento","fSeg"],["cidade","fCidade"],["tipo","fTipo"],["texto","fTexto"]]
@@ -902,7 +943,10 @@ function pedirConfirmacao(l, texto, versao, modeloId = null, {trocarModelo = fal
   const modelos = (trocarModelo && l.status !== "novo" && window.modelosRetornoAtivos?.()) || [];
   $("confModeloBox").hidden = !modelos.length;
   if (modelos.length) {
-    $("confModelo").replaceChildren(...modelos.map(m => el("option", {value: String(m.id), textContent: m.nome})));
+    $("confModelo").replaceChildren(...modelos.map(m => el("option", {
+      value: String(m.id),
+      textContent: m.dias_retorno != null ? `${m.nome} (${m.dias_retorno}d)` : m.nome,
+    })));
     if (modeloId) $("confModelo").value = String(modeloId);
   }
   $("confTexto").value = texto; $("confErro").textContent = "";
@@ -937,7 +981,7 @@ $("confSim").onclick = async () => {
     $("confirmar").close("sim");
     const desfazer = {rotulo:"Desfazer", fn: async () => { const x = await desfazerEnvio(e.chave); if (x) avisoDesfeito(e.l.nome, x); }};
     if (d.aviso === "descadastrado") aviso("Envio registrado, mas este número pediu para não receber mais mensagens.", {erro: true, acao: desfazer});
-    else aviso(`Envio registrado. Retorno marcado para ${dataBr(d.proximo_contato)}.`, {acao: desfazer, segundos: 10});
+    else aviso(d.proximo_contato ? `Envio registrado. Retorno marcado para ${dataBr(d.proximo_contato)}.` : "Envio registrado. Sequência de retornos concluída.", {acao: desfazer, segundos: 10});
     atualizar();
     if (e.deFila) proximoDaFila();
   } catch {
@@ -958,6 +1002,7 @@ function botaoZap(l) {
     title: l.status === "novo" ? "Abrir WhatsApp com primeira abordagem" : "Abrir WhatsApp com mensagem de follow-up",
     onclick: () => {
       if (jaAbordado(l) && !confirm(AVISO_REPETIDO)) return;
+      if (!confirmarMinimo(l)) return;
       const msg = window.mensagemParaLead ? window.mensagemParaLead(l) : {texto: textoFixo(l), versao: "Mensagem fixa", modelo_id: null};
       abrirWhatsApp(l, msg.texto);
       pedirConfirmacao(l, msg.texto, msg.versao, msg.modelo_id, {trocarModelo: l.status !== "novo"});
@@ -1155,11 +1200,17 @@ async function proximoDaFila() {
     abrirDetalhe(l);
     return;
   }
+  const qFila = new URLSearchParams({status:"novo", com_whatsapp:"1"});
+  if ($("fNota").checked) {
+    if (minNotaCfg > 0 && minNotaCfg !== 4.5) qFila.set("min_nota", String(minNotaCfg));
+    else qFila.set("nota_alta", "1");
+  }
+  if ($("fAval").checked) qFila.set("min_avaliacoes", String(minAvalCfg > 0 ? minAvalCfg : 50));
   const [leads] = await Promise.all([
-    fetch("/api/leads?status=novo" + ($("fNota").checked ? "&nota_alta=1" : "")).then(r => r.json()), carregarAbordados()]);
+    fetch("/api/leads?" + qFila).then(r => r.json()), carregarAbordados()]);
   const l = leads.filter(x => x.whatsapp && !fila.vistos.has(x.place_id) && !abordados.has(x.whatsapp))
     .sort((a, b) => b.prioridade - a.prioridade)[0];
-  if (!l) { fila = null; aviso("Fila vazia: nenhum lead novo com WhatsApp."); return; }
+  if (!l) { fila = null; aviso("Fila vazia: nenhum lead novo dentro do mínimo com WhatsApp."); return; }
   fila.vistos.add(l.place_id);
   abrirDetalhe(l);
 }
@@ -1222,6 +1273,7 @@ $("iaTemSite").onchange = $("iaSite").oninput = guardarSite;
 $("iaZap").onclick = () => {
   const l = leadIA, texto = $("iaTexto").value, versao = iaVersao || "Escrita à mão";
   if (jaAbordado(l) && !confirm(AVISO_REPETIDO)) return;
+  if (!confirmarMinimo(l)) return;
   const cliente = mensagensIA().filter(m => m.autor === "cliente");
   if (cliente.length && iaVersao === "Resposta") salvar(l.place_id, {mensagens: cliente});
   abrirWhatsApp(l, texto);
@@ -1266,6 +1318,7 @@ let atraso;
 $("fTexto").addEventListener("input", () => { clearTimeout(atraso); atraso = setTimeout(carregarLeads, 300); });
 ["fSeg","fCidade","fTipo"].forEach(id => $(id).addEventListener("change", () => carregarLeads()));
 $("fNota").onchange = () => { localStorage.setItem("notaAlta", $("fNota").checked ? "1" : "0"); carregarLeads(); };
+$("fAval").onchange = () => { localStorage.setItem("minAvaliacoes", $("fAval").checked ? "1" : "0"); carregarLeads(); };
 $("fZap").onchange = () => { localStorage.setItem("soWhatsapp", $("fZap").checked ? "1" : "0"); carregarLeads(); };
 $("fAbordados").onchange = () => { localStorage.setItem("esconderAbordados", $("fAbordados").checked ? "1" : "0"); carregarLeads(); };
 $("exportar").onclick = () => location.href = "/api/export.csv?" + filtros();

@@ -195,6 +195,7 @@ class TesteAutomacao(BancoCampanhas):
         self.assertEqual(erro.exception.codigo, "campanha_automatica")
 
     def test_descadastrado_e_ja_abordado_nao_saem(self):
+        prospeccao.salvar_config(self.con, {"min_nota": 0, "min_avaliacoes": 0})
         negado = self.lead("negado", 1)
         abordado = self.lead("abordado", 2)
         incompleto = self.lead("incompleto", 3, nota=None)

@@ -7,18 +7,19 @@ import secrets
 import sqlite3
 from collections.abc import Mapping
 from contextlib import nullcontext
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Callable
 
 import vendas
 
 
-VERSAO_BANCO = 5
+VERSAO_BANCO = 6
 DIAS_FOLLOWUP = 3
+DIAS_RETORNO_OPCOES = (3, 5, 7, 15, 30)
 VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
 CAMPO_MODELO = re.compile(r"\{([^{}]*)\}")
-FILTROS_CAMPANHA = ("segmento", "cidade", "uf", "tipo", "nota_alta")
+FILTROS_CAMPANHA = ("segmento", "cidade", "uf", "tipo", "nota_alta", "min_avaliacoes")
 ESTADOS_CAMPANHA = ("ativa", "pausada", "encerrada")
 MODOS_CAMPANHA = ("manual", "automatico")
 # lead com site próprio que o Yohan ainda não revisou (f = fila, l = leads); o disparo automático pula
@@ -39,7 +40,10 @@ CONFIG_PADRAO = {
     "auto_limite_diario": 20,
     "pausar_ao_desconectar": True,
     "cadencia_followup": "3,7,15,30",
+    "min_nota": 4.5,
+    "min_avaliacoes": 50,
     "auto_followup_ativo": False,
+    "auto_followup_sem_interesse": True,
     "auto_followup_modelo_id": None,
     "auto_followup_max_toques": 2,
     "auto_followup_dias": 3,
@@ -181,6 +185,12 @@ CREATE UNIQUE INDEX idx_fila_campanha_dest ON fila(campanha_id, destinatario) WH
 CREATE INDEX idx_fila_campanha_estado ON fila(campanha_id, estado, ordem);
 """
 
+ESQUEMA_V6 = """
+ALTER TABLE modelos ADD COLUMN dias_retorno INTEGER CHECK (dias_retorno IS NULL OR (dias_retorno BETWEEN 1 AND 365));
+ALTER TABLE fila ADD COLUMN dias_retorno INTEGER;
+ALTER TABLE mensagens ADD COLUMN dias_retorno INTEGER;
+"""
+
 
 def _aplicar_esquema(con, esquema):
     # executescript confirmaria a transação antes de executar o esquema.
@@ -226,6 +236,12 @@ def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> 
             if con.execute("PRAGMA user_version").fetchone()[0] < 5:
                 _aplicar_esquema(con, ESQUEMA_V5)
                 con.execute("PRAGMA user_version=5")
+    if versao < 6 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 6:
+                _aplicar_esquema(con, ESQUEMA_V6)
+                con.execute("PRAGMA user_version=6")
 
 
 def _migrar_v1(con, normalizar):
@@ -305,6 +321,96 @@ def mapa_toques(con: sqlite3.Connection) -> dict[str, int]:
     )}
 
 
+def atende_minimo(lead: Mapping, config: Mapping) -> bool:
+    """Confere se o lead atinge a nota mínima (estritamente acima) e o mínimo de avaliações."""
+    min_nota = float(config.get("min_nota") or 0)
+    min_aval = int(config.get("min_avaliacoes") or 0)
+    nota = lead["nota"]
+    avaliacoes = lead["avaliacoes"] or 0
+    if min_nota > 0 and (nota is None or float(nota) <= min_nota):
+        return False
+    if min_aval > 0 and avaliacoes < min_aval:
+        return False
+    return True
+
+
+def modelos_retorno_agendados(con: sqlite3.Connection) -> list[dict]:
+    """Modelos ativos da etapa Retorno configurados com dia específico (ex.: 3, 5, 7, 15, 30)."""
+    return [dict(r) for r in con.execute("""
+        SELECT id, nome, texto, dias_retorno FROM modelos
+        WHERE etapa='retorno' AND arquivado=0 AND dias_retorno IS NOT NULL
+        ORDER BY dias_retorno, id
+    """)]
+
+
+def marcos_retorno(con: sqlite3.Connection) -> list[int]:
+    return [r[0] for r in con.execute("""
+        SELECT DISTINCT dias_retorno FROM modelos
+        WHERE etapa='retorno' AND arquivado=0 AND dias_retorno IS NOT NULL
+        ORDER BY dias_retorno
+    """)]
+
+
+def _parse_data_iso(valor: str | None) -> date | None:
+    if not valor or len(valor) < 10:
+        return None
+    try:
+        return date.fromisoformat(valor[:10])
+    except ValueError:
+        return None
+
+
+def data_primeira_abordagem(con: sqlite3.Connection, place_id: str, destinatario: str = "") -> date | None:
+    primeira_msg = con.execute(
+        "SELECT MIN(quando) FROM mensagens WHERE place_id=? AND autor='eu' AND situacao='enviada'",
+        (place_id,),
+    ).fetchone()[0]
+    d = _parse_data_iso(primeira_msg)
+    if d is not None:
+        return d
+    if destinatario:
+        dest = con.execute("SELECT primeira_abordagem_em FROM destinatarios WHERE telefone=?",
+                           (destinatario,)).fetchone()
+        d = _parse_data_iso(dest[0] if dest else None)
+        if d is not None:
+            return d
+    ult = con.execute("SELECT ultimo_contato FROM leads WHERE place_id=?", (place_id,)).fetchone()
+    return _parse_data_iso(ult[0] if ult else None)
+
+
+def max_dia_retorno_enviado(con: sqlite3.Connection, place_id: str, inicio: date | None) -> int:
+    row = con.execute("""
+        SELECT MAX(dias_retorno), COUNT(*), MAX(quando)
+        FROM mensagens WHERE place_id=? AND autor='eu' AND situacao='enviada'
+    """, (place_id,)).fetchone()
+    max_dia = row[0] or 0
+    toques = row[1] or 0
+    # envios de retorno antigos (sem dias_retorno salvo): considera os dias já cobertos até o último envio
+    if toques >= 2 and inicio is not None:
+        ultimo = _parse_data_iso(row[2])
+        if ultimo is not None:
+            max_dia = max(max_dia, max(0, (ultimo - inicio).days))
+    return max_dia
+
+
+def info_retorno_lead(con: sqlite3.Connection, place_id: str, destinatario: str, hoje: date,
+                      marcos: list[int] | None = None) -> dict:
+    marcos = marcos if marcos is not None else marcos_retorno(con)
+    inicio = data_primeira_abordagem(con, place_id, destinatario)
+    if inicio is None:
+        return {"primeira_abordagem": "", "dias_desde_inicio": None, "proximo_marco": None}
+    dias = max(0, (hoje - inicio).days)
+    if not marcos:
+        return {"primeira_abordagem": inicio.isoformat(), "dias_desde_inicio": dias, "proximo_marco": None}
+    max_env = max_dia_retorno_enviado(con, place_id, inicio)
+    devidos = [m for m in marcos if m > max_env and dias >= m]
+    if devidos:
+        alvo = max(devidos)
+    else:
+        alvo = next((m for m in marcos if m > max_env), None)
+    return {"primeira_abordagem": inicio.isoformat(), "dias_desde_inicio": dias, "proximo_marco": alvo}
+
+
 def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
     alteracoes = {chave: dados[chave] for chave in CONFIG_PADRAO if chave in dados}
     for chave, valor in alteracoes.items():
@@ -320,6 +426,13 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
             dias_config(valor)
         elif chave == "cadencia_followup":
             alteracoes[chave] = ",".join(str(p) for p in cadencia_config(valor))
+        elif chave == "min_nota":
+            if type(valor) not in (int, float) or not 0 <= float(valor) <= 5:
+                raise ValueError("A nota mínima deve ser um número entre 0 e 5 (ex.: 4.5).")
+            alteracoes[chave] = round(float(valor), 1)
+        elif chave == "min_avaliacoes":
+            if type(valor) is not int or not 0 <= valor <= 100000:
+                raise ValueError("O mínimo de avaliações deve ser um número inteiro entre 0 e 100000.")
         elif chave == "auto_followup_max_toques":
             if type(valor) is not int or not 2 <= valor <= 10:
                 raise ValueError("O máximo de mensagens por lead deve ser um inteiro entre 2 e 10.")
@@ -329,7 +442,7 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
         elif chave == "auto_followup_modelo_id":
             if valor is not None and (type(valor) is not int or not 1 <= valor < 2**63):
                 raise ValueError("Escolha uma mensagem de retorno ativa.")
-        elif chave in ("pausar_ao_desconectar", "auto_followup_ativo"):
+        elif chave in ("pausar_ao_desconectar", "auto_followup_ativo", "auto_followup_sem_interesse"):
             if type(valor) is not bool:
                 raise ValueError("Informe verdadeiro ou falso para essa opção.")
         elif chave == "abrir_em":
@@ -348,11 +461,13 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
         ).fetchone():
             raise ValueError("Escolha uma mensagem de retorno ativa da Biblioteca.")
         if config["auto_followup_ativo"]:
+            tem_agendado = bool(modelos_retorno_agendados(con))
             alvo = config["auto_followup_modelo_id"]
-            if alvo is None or not con.execute(
+            tem_padrao = alvo is not None and bool(con.execute(
                 "SELECT 1 FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0", (alvo,)
-            ).fetchone():
-                raise ValueError("Escolha uma mensagem de retorno ativa antes de ligar o follow-up automático.")
+            ).fetchone())
+            if not tem_agendado and not tem_padrao:
+                raise ValueError("Crie ao menos uma mensagem de Retorno com dias (ex.: 3, 7, 15, 30) na Biblioteca ou escolha um modelo padrão antes de ligar o follow-up automático.")
         con.executemany(
             "INSERT INTO config (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
             ((chave, json.dumps(valor, ensure_ascii=False)) for chave, valor in alteracoes.items()),
@@ -434,7 +549,8 @@ class EnvioInvalido(ValueError):
 def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: str,
                     campanha_id: int | None = None, modelo_id: int | None = None, versao: str = "",
                     *, destinatario_original: str | None = None, canal: str = "whatsapp_manual",
-                    id_externo: str | None = None, reserva_em: str | None = None) -> dict:
+                    id_externo: str | None = None, reserva_em: str | None = None,
+                    dias_retorno: int | None = None) -> dict:
     # A fila pode confirmar e finalizar o item dentro da mesma transação.
     iniciar = not con.in_transaction
     with con if iniciar else nullcontext():
@@ -463,18 +579,40 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
 
         instante = agora()
         quando = instante.isoformat(" ", "seconds")
-        hoje = instante.date().isoformat()
-        toques = contar_toques(con, place_id) + 1
-        if not retorno or retorno <= hoje:
-            retorno = (instante.date() + timedelta(days=dias_proximo_followup(con, toques))).isoformat()
+        hoje_data = instante.date()
+        hoje = hoje_data.isoformat()
+        if dias_retorno is None and modelo_id is not None:
+            mod_row = con.execute("SELECT dias_retorno FROM modelos WHERE id=?", (modelo_id,)).fetchone()
+            if mod_row is not None:
+                dias_retorno = mod_row[0]
+        toques_antes = contar_toques(con, place_id)
+        toques = toques_antes + 1
+        marcos = marcos_retorno(con)
+        inicio_antes = data_primeira_abordagem(con, place_id, destinatario) if toques_antes > 0 else hoje_data
+        inicio = inicio_antes or hoje_data
+        max_env_antes = max_dia_retorno_enviado(con, place_id, inicio) if toques_antes > 0 else 0
+        if marcos and (not retorno or retorno <= hoje or dias_retorno is not None):
+            enviado_ate = max(max_env_antes, dias_retorno or 0)
+            if toques_antes > 0 and dias_retorno is None:
+                enviado_ate = max(enviado_ate, max(0, (hoje_data - inicio).days))
+            prox_marco = next((m for m in marcos if m > enviado_ate), None)
+            if prox_marco is not None:
+                data_alvo = inicio + timedelta(days=prox_marco)
+                gap_min = min(2, prox_marco - enviado_ate) if toques_antes > 0 else 1
+                minimo_data = hoje_data + timedelta(days=gap_min)
+                retorno = max(data_alvo, minimo_data).isoformat()
+            else:
+                retorno = ""
+        elif not retorno or retorno <= hoje:
+            retorno = (hoje_data + timedelta(days=dias_proximo_followup(con, toques))).isoformat()
         origem = "prospeccao" if campanha_id is not None else "assistente"
         if canal == "evolution":
             origem = "automatico"
         con.execute("""
             INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, canal, tipo,
-                                   campanha_id, modelo_id, chave, id_externo)
-            VALUES (?, ?, 'eu', ?, ?, ?, 'enviada', ?, 'texto', ?, ?, ?, ?)
-        """, (place_id, quando, texto, versao, origem, canal, campanha_id, modelo_id, chave, id_externo))
+                                   campanha_id, modelo_id, chave, id_externo, dias_retorno)
+            VALUES (?, ?, 'eu', ?, ?, ?, 'enviada', ?, 'texto', ?, ?, ?, ?, ?)
+        """, (place_id, quando, texto, versao, origem, canal, campanha_id, modelo_id, chave, id_externo, dias_retorno))
         con.execute("""
             INSERT INTO destinatarios (telefone, primeira_abordagem_em, ultimo_envio_em)
             VALUES (?, ?, ?)
@@ -682,11 +820,14 @@ def renderizar(texto: str, lead: Mapping) -> tuple[str, list[str]]:
     return pronto, faltando
 
 
-def listar_modelos(con: sqlite3.Connection, etapa: str | None = None, arquivados: bool = False) -> list[dict]:
+def listar_modelos(con: sqlite3.Connection, etapa: str | None = None, arquivados: bool = False,
+                   dias_retorno: int | None = None) -> list[dict]:
     if etapa is not None and etapa not in ETAPAS_MODELO:
         raise ValueError("Escolha uma etapa válida para a mensagem.")
+    if dias_retorno is not None and (type(dias_retorno) is not int or not 1 <= dias_retorno <= 365):
+        raise ValueError("Informe o dia do retorno entre 1 e 365.")
     modelos = con.execute("""
-        SELECT mo.id, mo.nome, mo.etapa, mo.texto, mo.arquivado, COUNT(m.modelo_id) AS usos,
+        SELECT mo.id, mo.nome, mo.etapa, mo.texto, mo.arquivado, mo.dias_retorno, COUNT(m.modelo_id) AS usos,
                COUNT(DISTINCT CASE WHEN EXISTS (
                    SELECT 1 FROM eventos e WHERE e.tipo='respondeu'
                    AND e.destinatario=COALESCE(f.destinatario, l.destinatario) AND e.quando>m.quando
@@ -694,48 +835,63 @@ def listar_modelos(con: sqlite3.Connection, etapa: str | None = None, arquivados
         FROM modelos mo LEFT JOIN mensagens m ON m.modelo_id=mo.id AND m.situacao='enviada'
                         LEFT JOIN leads l ON l.place_id=m.place_id
                         LEFT JOIN fila f ON f.campanha_id=m.campanha_id AND f.chave=m.chave
-        WHERE mo.arquivado=? AND (? IS NULL OR mo.etapa=?)
-        GROUP BY mo.id ORDER BY mo.nome, mo.id
-    """, (int(arquivados), etapa, etapa))
+        WHERE mo.arquivado=? AND (? IS NULL OR mo.etapa=?) AND (? IS NULL OR mo.dias_retorno=?)
+        GROUP BY mo.id ORDER BY mo.dias_retorno IS NULL, mo.dias_retorno, mo.nome, mo.id
+    """, (int(arquivados), etapa, etapa, dias_retorno, dias_retorno))
     return [dict(m) for m in modelos]
 
 
-def _validar_dados_modelo(con, nome, etapa, texto, arquivado, modelo_id=None):
+def _validar_dias_retorno(etapa: str, dias_retorno):
+    if etapa != "retorno":
+        return None
+    if dias_retorno is None or dias_retorno == "":
+        return None
+    if type(dias_retorno) is not int or not 1 <= dias_retorno <= 365:
+        raise ValueError("O dia do retorno deve ser um número inteiro entre 1 e 365.")
+    return dias_retorno
+
+
+def _validar_dados_modelo(con, nome, etapa, texto, arquivado, modelo_id=None, dias_retorno=None):
     if not isinstance(nome, str) or not nome.strip():
         raise ValueError("Informe o nome da mensagem.")
     if etapa not in ETAPAS_MODELO:
         raise ValueError("Escolha uma etapa válida para a mensagem.")
     if type(arquivado) not in (bool, int) or arquivado not in (0, 1):
         raise ValueError("Informe se a mensagem está arquivada.")
+    dias_validos = _validar_dias_retorno(etapa, dias_retorno)
     validar_modelo(texto)
     nome = nome.strip()
     if not arquivado and con.execute(
         "SELECT 1 FROM modelos WHERE nome=? AND arquivado=0 AND id IS NOT ?", (nome, modelo_id)
     ).fetchone():
         raise NomeModeloEmUso("Já existe uma mensagem com esse nome.")
-    return nome
+    return nome, dias_validos
 
 
-def criar_modelo(con: sqlite3.Connection, nome: str, etapa: str, texto: str) -> int:
+def criar_modelo(con: sqlite3.Connection, nome: str, etapa: str, texto: str,
+                 dias_retorno: int | None = None) -> int:
     with con:
         con.execute("BEGIN IMMEDIATE")
-        nome = _validar_dados_modelo(con, nome, etapa, texto, 0)
+        nome, dias_validos = _validar_dados_modelo(con, nome, etapa, texto, 0, dias_retorno=dias_retorno)
         quando = agora().isoformat(" ", "seconds")
         return con.execute("""
-            INSERT INTO modelos (nome, etapa, texto, criado_em, atualizado_em) VALUES (?, ?, ?, ?, ?)
-        """, (nome, etapa, texto, quando, quando)).lastrowid
+            INSERT INTO modelos (nome, etapa, texto, dias_retorno, criado_em, atualizado_em)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (nome, etapa, texto, dias_validos, quando, quando)).lastrowid
 
 
 def editar_modelo(con: sqlite3.Connection, id: int, dados: dict) -> bool:
     with con:
         con.execute("BEGIN IMMEDIATE")
-        atual = con.execute("SELECT nome, etapa, texto, arquivado FROM modelos WHERE id=?", (id,)).fetchone()
+        atual = con.execute("SELECT nome, etapa, texto, arquivado, dias_retorno FROM modelos WHERE id=?",
+                            (id,)).fetchone()
         if atual is None:
             return False
-        nome, etapa, texto, arquivado = (dados.get(campo, atual[campo]) for campo in atual.keys())
-        nome = _validar_dados_modelo(con, nome, etapa, texto, arquivado, id)
-        con.execute("UPDATE modelos SET nome=?, etapa=?, texto=?, arquivado=?, atualizado_em=? WHERE id=?",
-                    (nome, etapa, texto, arquivado, agora().isoformat(" ", "seconds"), id))
+        nome, etapa, texto, arquivado, dias_retorno = (dados.get(campo, atual[campo]) for campo in atual.keys())
+        nome, dias_validos = _validar_dados_modelo(con, nome, etapa, texto, arquivado, id, dias_retorno=dias_retorno)
+        con.execute("""
+            UPDATE modelos SET nome=?, etapa=?, texto=?, arquivado=?, dias_retorno=?, atualizado_em=? WHERE id=?
+        """, (nome, etapa, texto, arquivado, dias_validos, agora().isoformat(" ", "seconds"), id))
         return True
 
 
@@ -761,6 +917,15 @@ def _filtros_campanha(filtros: dict) -> dict:
             if type(valor) not in (bool, int, str) or valor not in (0, 1, "0", "1", ""):
                 raise ValueError("Informe se a campanha exige nota acima de 4,5.")
             validos[campo] = valor in (1, "1")
+        elif campo == "min_avaliacoes":
+            if valor == "":
+                continue
+            if isinstance(valor, str) and re.fullmatch(r"\d+", valor.strip()):
+                valor = int(valor.strip())
+            if type(valor) is not int or not 0 <= valor <= 100000:
+                raise ValueError("O mínimo de avaliações deve ser um número inteiro entre 0 e 100000.")
+            if valor > 0:
+                validos[campo] = valor
         elif isinstance(valor, str):
             validos[campo] = valor.strip()
         else:
@@ -1126,7 +1291,8 @@ def _confirmar_envio_fila(con, item, texto, *, canal="whatsapp_manual", id_exter
     modelo_id = item["modelo_id"] if item["modelo_id"] is not None else item["campanha_modelo_id"]
     resultado = confirmar_envio(con, item["place_id"], texto, chave, item["campanha_id"], modelo_id,
                                 destinatario_original=item["destinatario"], canal=canal, id_externo=id_externo,
-                                reserva_em=item["aberto_em"] if item["automatico"] else None)
+                                reserva_em=item["aberto_em"] if item["automatico"] else None,
+                                dias_retorno=item["dias_retorno"])
     if item["estado"] != "enviado":
         quando = agora().isoformat(" ", "seconds")
         con.execute("UPDATE fila SET estado='enviado', motivo='', finalizado_em=? WHERE id=?", (quando, item["id"]))

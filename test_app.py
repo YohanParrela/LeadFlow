@@ -351,8 +351,8 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             con = app.conectar()
             for i, pid in enumerate(("a", "b", "c", "d"), 1):
                 tel = f"(14) 99999-000{i}"
-                con.execute("INSERT INTO leads (place_id, nome, segmento, cidade, tipo, telefone, destinatario) "
-                            "VALUES (?, ?, 'barbearia', 'Bauru', 'sem_site', ?, ?)",
+                con.execute("INSERT INTO leads (place_id, nome, segmento, cidade, tipo, nota, avaliacoes, telefone, destinatario) "
+                            "VALUES (?, ?, 'barbearia', 'Bauru', 'sem_site', 4.8, 80, ?, ?)",
                             (pid, f"Empresa {pid.upper()}", tel, app.whatsapp(tel)))
             con.commit()
             m_ret = prospeccao.criar_modelo(con, "Retorno 1", "retorno", "Oi {empresa}, conseguiu ver?")
@@ -406,6 +406,199 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
                                              normalizar=app.whatsapp, instante=t1)
             self.assertFalse(prospeccao.ler_config(con)["auto_followup_ativo"])
             self.assertEqual(automacao.ler_estado(con, "auto_followup_pausa"), "descadastros")
+
+            # infinitivos de descadastro e JID sem 9º dígito na faixa 91xxx–95xxx (sem falsos positivos em 'sem interesse')
+            self.assertTrue(automacao.eh_descadastro("Pode me tirar da lista, por favor"))
+            self.assertTrue(automacao.eh_descadastro("Pode remover meu número"))
+            self.assertTrue(automacao.eh_descadastro("Favor me remover da lista"))
+            self.assertFalse(automacao.eh_descadastro("Agora não tenho interesse"))
+            con.execute("INSERT INTO leads (place_id, nome, segmento, cidade, tipo, nota, avaliacoes, telefone, destinatario, status) "
+                        "VALUES ('e', 'Empresa E', 'barbearia', 'Bauru', 'sem_site', 4.8, 80, '(14) 91005-6585', '5514910056585', 'contatado')")
+            con.commit()
+            res_91 = automacao.registrar_resposta(con, "551410056585@s.whatsapp.net", "Opa, agora tenho interesse!",
+                                                  "wamid-91", normalizar=app.whatsapp, instante=t1)
+            self.assertEqual((res_91["encontrado"], res_91["place_id"], res_91["status"], res_91["descadastro"]),
+                             (True, "e", "respondeu", False))
+            opt_91 = automacao.registrar_resposta(con, "551410056585@s.whatsapp.net", "Pode me tirar da lista, por favor",
+                                                  "wamid-91-opt", normalizar=app.whatsapp, instante=t1)
+            self.assertEqual((opt_91["descadastro"], opt_91["status"]), (True, "sem interesse"))
+            self.assertEqual(con.execute("SELECT status, proximo_contato FROM leads WHERE place_id='e'").fetchone()[:],
+                             ("sem interesse", ""))
+            con.close()
+
+    def test_minimo_nota_e_avaliacoes_busca_filtro_e_disparo(self):
+        import os, random, tempfile
+        from datetime import datetime
+        from functools import partial
+        from pathlib import Path
+        from unittest import mock
+        import app
+        import automacao
+        import prospeccao
+
+        chamadas = []
+
+        def google_falso(_chave, texto, token=None, *, min_rating=None):
+            chamadas.append((texto, min_rating))
+            return {"places": [
+                {"id": "ok", "displayName": {"text": "Top"}, "rating": 4.6, "userRatingCount": 50,
+                 "nationalPhoneNumber": "(14) 99999-1001", "businessStatus": "OPERATIONAL"},
+                {"id": "nota45", "displayName": {"text": "Justo 4.5"}, "rating": 4.5, "userRatingCount": 120,
+                 "nationalPhoneNumber": "(14) 99999-1002", "businessStatus": "OPERATIONAL"},
+                {"id": "poucas", "displayName": {"text": "Poucas"}, "rating": 4.9, "userRatingCount": 49,
+                 "nationalPhoneNumber": "(14) 99999-1003", "businessStatus": "OPERATIONAL"},
+                {"id": "semnota", "displayName": {"text": "Sem Nota"}, "userRatingCount": 80,
+                 "nationalPhoneNumber": "(14) 99999-1004", "businessStatus": "OPERATIONAL"},
+            ]}
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"), \
+                mock.patch.object(app, "chamar_google", google_falso), \
+                mock.patch.dict(os.environ, {"GOOGLE_MAPS_API_KEY": "x"}):
+            app.executar_busca(["barbearia"], "SP", ["Bauru"], nota_min=4.5, avaliacoes_min=50)
+            self.assertEqual(chamadas, [("barbearia em Bauru - SP", 4.5)])
+            con = app.conectar()
+            self.assertEqual([r[0] for r in con.execute("SELECT place_id FROM leads")], ["ok"])
+            self.assertIn("3 fora do mínimo", app.progresso["mensagem"])
+
+            # insere leads abaixo do mínimo para validar filtro e pulo no disparo automático
+            for pid, nota, aval, tel in (
+                ("b1", 4.5, 200, "5514999992001"),
+                ("b2", 4.9, 49, "5514999992002"),
+                ("b3", None, 100, "5514999992003"),
+            ):
+                con.execute(
+                    "INSERT INTO leads (place_id, nome, segmento, cidade, tipo, nota, avaliacoes, telefone, destinatario) "
+                    "VALUES (?, ?, 'barbearia', 'Bauru', 'sem_site', ?, ?, ?, ?)",
+                    (pid, pid, nota, aval, tel, tel),
+                )
+            con.commit()
+            self.assertEqual([l["place_id"] for l in app.filtrar_leads(con, {"nota_alta": "1", "min_avaliacoes": "50"})], ["ok"])
+
+            # campanha antiga sem filtro na criação: disparo automático pula abaixo do mínimo sem bloquear definitivo
+            m = prospeccao.criar_modelo(con, "Abord", "abordagem", "Oi {empresa}")
+            camp = prospeccao.criar_campanha(con, "Antiga", m, None, {}, 20, partial(app.filtrar_leads, limite=None), modo="automatico")
+            self.assertEqual(camp["entram"], 4)
+            t = datetime(2026, 12, 7, 10, 0)
+            automacao.registrar_conexao(con, "open", t)
+            rsv = automacao.reservar(con, t, random.Random(0))
+            self.assertEqual(rsv["telefone"], "5514999991001")
+            # os 3 abaixo do mínimo continuam 'pendente' (pulados, não bloqueados para sempre)
+            estados = dict(con.execute("SELECT place_id, estado FROM fila WHERE place_id IN ('b1','b2','b3')"))
+            self.assertEqual(estados, {"b1": "pendente", "b2": "pendente", "b3": "pendente"})
+
+            # campanha nova com min_avaliacoes=50 já filtra na criação
+            prev = prospeccao.previa_campanha(con, {"nota_alta": 1, "min_avaliacoes": 50}, partial(app.filtrar_leads, limite=None))
+            self.assertEqual(prev["entram"], 0)  # 'ok' já está em aberto na outra campanha
+            con.close()
+
+    def test_retorno_por_dia_3_5_7_15_30_e_sem_interesse(self):
+        import random, tempfile
+        from datetime import datetime, timedelta
+        from pathlib import Path
+        from unittest import mock
+        import app
+        import automacao
+        import prospeccao
+
+        base = datetime(2026, 12, 1, 10, 0)  # dia 0
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
+            con = app.conectar()
+            # validação de dias_retorno nos modelos
+            with self.assertRaises(ValueError):
+                prospeccao.criar_modelo(con, "Invalido", "retorno", "Oi", dias_retorno=0)
+            with self.assertRaises(ValueError):
+                prospeccao.criar_modelo(con, "Invalido2", "retorno", "Oi", dias_retorno=400)
+            mid_temp = prospeccao.criar_modelo(con, "Temp", "retorno", "Oi", dias_retorno=7)
+            prospeccao.editar_modelo(con, mid_temp, {"etapa": "abordagem"})
+            self.assertIsNone(con.execute("SELECT dias_retorno FROM modelos WHERE id=?", (mid_temp,)).fetchone()[0])
+            prospeccao.editar_modelo(con, mid_temp, {"arquivado": 1})
+
+            for dia in (3, 5, 7, 15, 30):
+                prospeccao.criar_modelo(con, f"Retorno {dia}d", "retorno", f"Msg de {dia} dias para {{empresa}}", dias_retorno=dia)
+
+            # liga follow-up automático só com modelos por dia (sem auto_followup_modelo_id único)
+            cfg = prospeccao.salvar_config(con, {"auto_followup_ativo": True})
+            self.assertTrue(cfg["auto_followup_ativo"])
+            self.assertTrue(cfg["auto_followup_sem_interesse"])
+            self.assertEqual(prospeccao.marcos_retorno(con), [3, 5, 7, 15, 30])
+
+            # cria lead principal (contatado, qualificado)
+            con.execute(
+                "INSERT INTO leads (place_id, nome, segmento, cidade, tipo, nota, avaliacoes, telefone, destinatario) "
+                "VALUES ('p1', 'Barbearia Alpha', 'barbearia', 'Bauru', 'sem_site', 4.8, 90, '5514999993001', '5514999993001')"
+            )
+            con.commit()
+            with mock.patch.object(prospeccao, "agora", return_value=base):
+                r0 = prospeccao.confirmar_envio(con, "p1", "1a abordagem", "k-init-1")
+            self.assertEqual(r0["proximo_contato"], "2026-12-04")  # dia 0 + 3d
+
+            # força janela todos os dias para testar exatamente 3, 5, 7, 15, 30
+            prospeccao.salvar_config(con, {"auto_dias": "1-7"})
+
+            def rodar_dia(offset, esperado_marco, esperado_prox):
+                inst = base + timedelta(days=offset)
+                automacao.registrar_conexao(con, "open", inst)
+                rsv = automacao.reservar(con, inst, random.Random(0))
+                if esperado_marco is None:
+                    self.assertTrue(rsv.get("nada"), f"dia {offset} não devia disparar: {rsv}")
+                    return
+                self.assertEqual(rsv["tipo"], "followup")
+                self.assertEqual(rsv["dias_retorno"], esperado_marco)
+                self.assertIn(f"Msg de {esperado_marco} dias para Barbearia Alpha", rsv["texto"])
+                with mock.patch.object(prospeccao, "agora", return_value=inst):
+                    automacao.confirmar(con, rsv["item"]["id"], rsv["item"]["chave"], rsv["texto"], f"evo-d{offset}")
+                prox = con.execute("SELECT proximo_contato FROM leads WHERE place_id='p1'").fetchone()[0]
+                self.assertEqual(prox, esperado_prox)
+
+            rodar_dia(2, None, None)
+            rodar_dia(3, 3, "2026-12-06")    # 01 + 5d
+            rodar_dia(4, None, None)
+            rodar_dia(5, 5, "2026-12-08")    # 01 + 7d
+            rodar_dia(7, 7, "2026-12-16")    # 01 + 15d
+            rodar_dia(15, 15, "2026-12-31")  # 01 + 30d
+            rodar_dia(30, 30, "")            # sequência concluída
+            rodar_dia(40, None, None)
+
+            # testa 'sem interesse' (com resposta antiga!), 'sem retorno', 'descadastrado' e abaixo do mínimo
+            for pid, tel, nota, aval, st, prox in (
+                ("si_ok", "5514999994001", 4.7, 70, "sem interesse", "2026-12-04"),
+                ("si_vazio", "5514999994002", 4.7, 70, "sem interesse", ""),
+                ("si_neg", "5514999994003", 4.7, 70, "sem interesse", "2026-12-04"),
+                ("si_baixo", "5514999994004", 4.9, 25, "sem interesse", "2026-12-04"),
+            ):
+                con.execute(
+                    "INSERT INTO leads (place_id, nome, segmento, cidade, tipo, nota, avaliacoes, telefone, destinatario) "
+                    "VALUES (?, ?, 'barbearia', 'Bauru', 'sem_site', ?, ?, ?, ?)",
+                    (pid, pid, nota, aval, tel, tel),
+                )
+                with mock.patch.object(prospeccao, "agora", return_value=base):
+                    prospeccao.confirmar_envio(con, pid, "Oi", f"k-{pid}")
+                con.execute("UPDATE leads SET status=?, proximo_contato=? WHERE place_id=?", (st, prox, pid))
+            # simula que si_ok já tinha respondido antes ("agora não") e foi marcado como sem interesse
+            con.execute(
+                "INSERT INTO mensagens (place_id, quando, autor, texto, origem, situacao) "
+                "VALUES ('si_ok', '2026-12-02 10:00:00', 'cliente', 'Agora não, obrigado', 'evolution', 'recebida')"
+            )
+            con.execute("UPDATE destinatarios SET contato='negada' WHERE telefone='5514999994003'")
+            con.commit()
+
+            # no dia 10 (catch-up): pega si_ok com o marco mais alto atingido (7d), pula vazio, negado e baixo
+            # limpa proximo_envio_em gravado pelo dia 30 antes de simular o dia 10
+            automacao.gravar_estado(con, "proximo_envio_em", None)
+            dia10 = base + timedelta(days=10)
+            automacao.registrar_conexao(con, "open", dia10)
+            r_catch = automacao.reservar(con, dia10, random.Random(0))
+            self.assertEqual((r_catch["telefone"], r_catch["dias_retorno"]), ("5514999994001", 7))
+            with mock.patch.object(prospeccao, "agora", return_value=dia10):
+                automacao.confirmar(con, r_catch["item"]["id"], r_catch["item"]["chave"], r_catch["texto"], "evo-si-1")
+            # ninguém mais deve ser reservado
+            self.assertTrue(automacao.reservar(con, dia10 + timedelta(minutes=30), random.Random(0)).get("nada"))
+
+            # desligando auto_followup_sem_interesse, si_ok não recebe no dia 15
+            prospeccao.salvar_config(con, {"auto_followup_sem_interesse": False})
+            dia15 = base + timedelta(days=15)
+            automacao.registrar_conexao(con, "open", dia15)
+            self.assertTrue(automacao.reservar(con, dia15, random.Random(0)).get("nada"))
             con.close()
 
     def test_filtro_nota_alta(self):

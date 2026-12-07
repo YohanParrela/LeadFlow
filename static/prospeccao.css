@@ -5,6 +5,27 @@
 .abas-sub button:hover { color:var(--tinta); }
 .abas-sub button[aria-selected=true] { background:var(--papel); color:var(--tinta); box-shadow:0 1px 2px rgba(15,23,42,.08); }
 
+/* sequência de retornos por dia (Biblioteca e Configurações) */
+.seq-ret { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:16px; padding:12px 16px;
+           background:var(--papel); border-radius:var(--r-cartao); box-shadow:var(--sombra); font-size:13.5px; }
+.seq-ret > span { color:var(--suave); font-weight:600; margin-right:4px; }
+.seq-chip { display:inline-flex; align-items:center; gap:5px; padding:5px 12px; border-radius:999px; font-size:13px;
+            font-weight:600; cursor:pointer; border:1px dashed var(--campo); background:var(--lateral); color:var(--suave); transition:all .15s; }
+.seq-chip:hover { border-color:var(--azul); color:var(--azul); }
+.seq-chip.ativo { border-style:solid; border-color:#86EFAC; background:var(--azul-claro); color:#166534; }
+.dias-box { margin-top:12px; padding:12px 14px; border-radius:12px; background:var(--lateral); border:1px solid var(--campo); }
+.dias-box > label { margin:0 0 8px; }
+.dias-linha { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.dias-linha button { border:1px solid var(--campo); background:var(--papel); border-radius:999px; padding:5px 12px;
+                     font-size:13px; font-weight:600; color:var(--suave); cursor:pointer; }
+.dias-linha button:hover { border-color:var(--azul); color:var(--tinta); }
+.dias-linha button[aria-pressed=true] { background:var(--marinho); border-color:var(--marinho); color:#fff; }
+.dias-linha input { width:92px; padding:5px 10px; font-size:13px; }
+.qualif-linha { display:flex; gap:12px 20px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+.qualif-linha .marcar { margin:0; }
+.qualif-aval { display:inline-flex; align-items:center; gap:8px; font-size:14px; color:var(--tinta); }
+.qualif-aval input { width:84px; padding:6px 10px; font-size:14px; }
+
 .ferramentas { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:18px; }
 .ferramentas select { width:auto; }
 .grade { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr)); gap:16px; margin-top:20px; align-items:start; }

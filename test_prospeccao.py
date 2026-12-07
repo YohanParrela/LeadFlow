@@ -328,7 +328,7 @@ class TesteHTTP(BancoTemporario):
         self.assertEqual(self.pedir_json("POST", rota, dados | {"nome": "Mensagem fixa"})[0], 409)
         self.assertEqual(self.pedir_json("GET", rota + "?etapa=abordagem"), (200, [{
             "id": modelo_id, "nome": "Mensagem fixa", "etapa": "abordagem", "texto": "Olá, {empresa}!",
-            "arquivado": 0, "usos": 0, "respostas": 0,
+            "arquivado": 0, "dias_retorno": None, "usos": 0, "respostas": 0,
         }]))
         self.assertEqual(self.pedir_json("POST", f"{rota}/{modelo_id}", {"etapa": "retorno", "texto": "Tudo bem?"}),
                          (200, {"ok": True}))
@@ -562,7 +562,7 @@ class BancoCampanhas(BancoTemporario):
         self.addCleanup(self.con.close)
         self.modelo = prospeccao.criar_modelo(self.con, "Primeira", "abordagem", "Olá, {empresa}! Nota {nota}.")
 
-    def lead(self, pid, numero, nota=4.8, avaliacoes=10, cidade="Bauru", status="novo"):
+    def lead(self, pid, numero, nota=4.8, avaliacoes=60, cidade="Bauru", status="novo"):
         telefone = f"551499999{numero:04d}" if numero is not None else ""
         with self.con:
             self.con.execute("""

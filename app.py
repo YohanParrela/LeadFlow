@@ -399,10 +399,13 @@ def uso_mes(con):
     return r[0] if r else 0
 
 
-def chamar_google(chave, texto, page_token=None):
+def chamar_google(chave, texto, page_token=None, *, min_rating=None):
     corpo = {"textQuery": texto, "languageCode": "pt-BR", "regionCode": "BR", "pageSize": 20}
     if page_token:
         corpo["pageToken"] = page_token
+    if min_rating is not None and min_rating > 0:
+        # Google Places API (New) arredonda minRating em passos de 0.5 (ex.: 4.5 traz >= 4.5)
+        corpo["minRating"] = min(5.0, float(min_rating))
     req = urllib.request.Request(PLACES_URL, data=json.dumps(corpo).encode(), method="POST", headers={
         "Content-Type": "application/json", "X-Goog-Api-Key": chave, "X-Goog-FieldMask": CAMPOS})
     with urllib.request.urlopen(req, timeout=30) as r:
@@ -427,9 +430,10 @@ progresso = {"rodando": False, "feitas": 0, "total": 0, "novos": 0, "pulados": 0
 trava = threading.Lock()
 
 
-def executar_busca(segmentos, uf, lista_cidades, refazer=False):
+def executar_busca(segmentos, uf, lista_cidades, refazer=False, nota_min=None, avaliacoes_min=0):
     chave_google = chave("GOOGLE_MAPS_API_KEY")
     con = conectar()
+    descartados = 0
     try:
         for seg in segmentos:
             for cidade in lista_cidades:
@@ -444,8 +448,16 @@ def executar_busca(segmentos, uf, lista_cidades, refazer=False):
                     if uso_mes(con) >= LIMITE_MENSAL:
                         progresso["mensagem"] = f"Parado: limite de {LIMITE_MENSAL} requisições do mês atingido."
                         return
-                    resp = chamar_google(chave_google, f"{seg} em {cidade} - {uf}", token)
+                    if nota_min is not None and nota_min > 0:
+                        resp = chamar_google(chave_google, f"{seg} em {cidade} - {uf}", token, min_rating=nota_min)
+                    else:
+                        resp = chamar_google(chave_google, f"{seg} em {cidade} - {uf}", token)
                     leads = extrair_leads(resp)
+                    if (nota_min is not None and nota_min > 0) or (avaliacoes_min and avaliacoes_min > 0):
+                        filtro_cfg = {"min_nota": nota_min or 0, "min_avaliacoes": avaliacoes_min or 0}
+                        filtrados = [l for l in leads if prospeccao.atende_minimo(l, filtro_cfg)]
+                        descartados += len(leads) - len(filtrados)
+                        leads = filtrados
                     novos = 0
                     with con:
                         con.execute("INSERT INTO uso VALUES (?,1) ON CONFLICT(mes) DO UPDATE SET requisicoes=requisicoes+1",
@@ -470,7 +482,7 @@ def executar_busca(segmentos, uf, lista_cidades, refazer=False):
                             (seg, cidade, uf, datetime.now().isoformat(" ", "seconds"), achados))
                 con.commit()
                 progresso["feitas"] += 1
-        progresso["mensagem"] = "Concluído."
+        progresso["mensagem"] = (f"Concluído. {descartados} fora do mínimo ignorado(s)." if descartados else "Concluído.")
     except urllib.error.HTTPError as e:
         progresso["mensagem"] = f"Erro do Google ({e.code}): {e.read().decode(errors='replace')[:300]}"
     except Exception as e:  # mostra na página em vez de morrer calado
@@ -494,6 +506,22 @@ def filtrar_leads(con, q, *, limite=2000):
         args += [f"%{q['texto']}%"] * 3
     if q.get("nota_alta"):
         sql += " AND nota > 4.5"
+    elif q.get("min_nota"):
+        try:
+            mn = float(q["min_nota"])
+            if 0 < mn <= 5:
+                sql += " AND nota > ?"
+                args.append(mn)
+        except ValueError:
+            pass
+    if q.get("min_avaliacoes"):
+        try:
+            ma = int(q["min_avaliacoes"])
+            if ma > 0:
+                sql += " AND COALESCE(avaliacoes, 0) >= ?"
+                args.append(ma)
+        except ValueError:
+            pass
     if q.get("com_whatsapp"):
         sql += " AND destinatario<>''"
     if q.get("hoje"):
@@ -516,9 +544,14 @@ def painel_hoje(con):
     amanha_iso = (hoje + timedelta(days=1)).isoformat()
     ordem_quente = {s: i for i, s in enumerate(STATUS_QUENTES)}
     toques = prospeccao.mapa_toques(con)
-    com_toques = lambda r: prospeccao.ficha_lead(r, whatsapp) | {"toques": toques.get(r["place_id"], 0)}
+    marcos = prospeccao.marcos_retorno(con)
+    com_info = lambda r: (
+        prospeccao.ficha_lead(r, whatsapp)
+        | {"toques": toques.get(r["place_id"], 0)}
+        | prospeccao.info_retorno_lead(con, r["place_id"], r["destinatario"] or "", hoje, marcos)
+    )
 
-    quentes = [com_toques(r) for r in con.execute(
+    quentes = [com_info(r) for r in con.execute(
         "SELECT * FROM leads WHERE status IN ('respondeu','interessado','negociando')")]
     quentes.sort(key=lambda l: (
         0 if l["proximo_contato"] and l["proximo_contato"] <= hoje_iso else 1,
@@ -527,18 +560,20 @@ def painel_hoje(con):
         -l["prioridade"],
     ))
 
-    retornos = [com_toques(r) for r in con.execute(
+    retornos = [com_info(r) for r in con.execute(
         "SELECT * FROM leads WHERE " + PARA_HOJE
         + " AND status NOT IN ('respondeu','interessado','negociando','sem interesse')", (hoje_iso,))]
     retornos.sort(key=lambda l: (l["proximo_contato"], -l["prioridade"], l["nome"] or ""))
 
-    sem_interesse = [com_toques(r) for r in con.execute(
+    sem_interesse = [com_info(r) for r in con.execute(
         "SELECT * FROM leads WHERE " + PARA_HOJE + " AND status='sem interesse'", (hoje_iso,))]
     sem_interesse.sort(key=lambda l: (l["proximo_contato"], -l["prioridade"], l["nome"] or ""))
 
     cfg = prospeccao.ler_config(con)
     cadencia = prospeccao.cadencia_config(cfg["cadencia_followup"])
-    auto = automacao.estado_automacao(con, prospeccao.agora())
+    agora_inst = prospeccao.agora()
+    auto = automacao.estado_automacao(con, agora_inst)
+    followup_elegiveis = automacao.contar_elegiveis_followup(con, agora_inst)
     sites_revisar_total = con.execute(
         "SELECT COUNT(*) FROM leads WHERE tipo='site_ruim' AND site_decisao='' AND status<>'vendido'"
     ).fetchone()[0]
@@ -560,17 +595,20 @@ def painel_hoje(con):
         SELECT COUNT(*) FROM fila f JOIN campanhas c ON c.id=f.campanha_id
         WHERE c.modo='automatico' AND c.estado='ativa' AND f.estado='pendente'
     """).fetchone()[0]
-    novos_com_zap = con.execute("""
-        SELECT COUNT(*) FROM leads
+    novos_linhas = con.execute("""
+        SELECT nota, avaliacoes FROM leads
         WHERE status='novo' AND destinatario<>''
           AND destinatario NOT IN (SELECT destinatario FROM leads WHERE status<>'novo' AND destinatario<>'')
-    """).fetchone()[0]
+    """).fetchall()
+    novos_com_zap = len(novos_linhas)
+    novos_qualificados = sum(1 for r in novos_linhas if prospeccao.atende_minimo(r, cfg))
     amanha = con.execute("SELECT COUNT(*) FROM leads WHERE proximo_contato=? AND status<>'vendido'",
                          (amanha_iso,)).fetchone()[0]
     ganho = vendas.resumo(con, hoje)
     return {
         "data": hoje_iso,
         "cadencia": cadencia,
+        "marcos_retorno": marcos,
         "quentes": quentes,
         "retornos": retornos,
         "sem_interesse": sem_interesse,
@@ -584,6 +622,9 @@ def painel_hoje(con):
         },
         "resumo": {
             "novos_com_zap": novos_com_zap,
+            "novos_qualificados": novos_qualificados,
+            "min_nota": cfg["min_nota"],
+            "min_avaliacoes": cfg["min_avaliacoes"],
             "sites_revisar_total": sites_revisar_total,
             "amanha": amanha,
             "ganho_mes": ganho["mes"]["total"],
@@ -592,6 +633,9 @@ def painel_hoje(con):
             "disparo": {
                 "campanhas_ativas": len(ativas_auto),
                 "auto_followup_ativo": bool(cfg.get("auto_followup_ativo")),
+                "auto_followup_sem_interesse": bool(cfg.get("auto_followup_sem_interesse", True)),
+                "auto_followup_elegiveis": followup_elegiveis,
+                "marcos_retorno": marcos,
                 "enviados_hoje": auto["hoje"],
                 "limite_hoje": auto["limite"],
                 "pendentes": pendentes_auto,
@@ -873,8 +917,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.responder(200, dados)
         if url.path == "/api/modelos":
             try:
+                dias_q = q.get("dias_retorno")
+                dias_val = None
+                if dias_q is not None and dias_q != "":
+                    if not re.fullmatch(r"\d+", dias_q):
+                        raise ValueError("Informe o dia do retorno entre 1 e 365.")
+                    dias_val = int(dias_q)
                 with closing(conectar()) as con:
-                    modelos = prospeccao.listar_modelos(con, q.get("etapa"), q.get("arquivados") == "1")
+                    modelos = prospeccao.listar_modelos(con, q.get("etapa"), q.get("arquivados") == "1", dias_val)
             except ValueError as e:
                 return self.erro(400, "modelo_invalido", str(e))
             return self.responder(200, modelos)
@@ -1008,7 +1058,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with closing(conectar()) as con:
                     if m[1] is None:
-                        novo = prospeccao.criar_modelo(con, d.get("nome"), d.get("etapa"), d.get("texto"))
+                        novo = prospeccao.criar_modelo(con, d.get("nome"), d.get("etapa"), d.get("texto"),
+                                                       d.get("dias_retorno"))
                         return self.responder(200, {"id": novo})
                     if modelo_id is None or not prospeccao.editar_modelo(con, modelo_id, d):
                         return self.erro(404, "modelo_inexistente", "Mensagem não encontrada.")
@@ -1041,12 +1092,26 @@ class Handler(BaseHTTPRequestHandler):
             lista = todas if d.get("cidade") == "*" else [c for c in todas if c == d.get("cidade")]
             if not segmentos or not lista:
                 return self.erro(400, "busca_invalida", "Escolha ao menos um segmento e uma cidade.")
+            nota_min = d.get("nota_min")
+            avaliacoes_min = d.get("avaliacoes_min", 0)
+            if nota_min is not None and nota_min != "":
+                if type(nota_min) not in (int, float) or not 0 <= float(nota_min) <= 5:
+                    return self.erro(400, "busca_invalida", "Informe uma nota mínima entre 0 e 5.")
+                nota_min = float(nota_min)
+            else:
+                nota_min = None
+            if avaliacoes_min is None or avaliacoes_min == "":
+                avaliacoes_min = 0
+            elif type(avaliacoes_min) is not int or not 0 <= avaliacoes_min <= 100000:
+                return self.erro(400, "busca_invalida", "Informe um mínimo de avaliações entre 0 e 100000.")
             with trava:
                 if progresso["rodando"]:
                     return self.erro(409, "busca_em_andamento", "Já tem uma busca rodando.")
                 progresso.update(rodando=True, feitas=0, total=len(segmentos) * len(lista), novos=0, pulados=0,
                                  mensagem="Iniciando...")
-            threading.Thread(target=executar_busca, args=(segmentos, uf, lista, bool(d.get("refazer"))), daemon=True).start()
+            threading.Thread(target=executar_busca,
+                             args=(segmentos, uf, lista, bool(d.get("refazer")), nota_min, avaliacoes_min),
+                             daemon=True).start()
             return self.responder(200, {"ok": True})
         m = re.fullmatch(r"/api/leads/([^/]+)/site", url.path)
         if m:

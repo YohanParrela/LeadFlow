@@ -18,8 +18,8 @@ _DESCADASTRO_RE = re.compile(
     r"nao mande mais|nao envie mais|nao me mande|nao me envie|"
     r"nao entre mais em contato|nao entrar mais em contato|"
     r"pare de (?:mandar|enviar|chamar|escrever)|parar de receber|"
-    r"(?:me )?tir(?:e|a) da lista|tir(?:e|a) meu numero|"
-    r"remov(?:a|e) meu numero|descadastr(?:ar|e|o)|"
+    r"(?:me )?tir(?:e|a|ar) da lista|tir(?:e|a|ar) meu numero|"
+    r"(?:me )?remov(?:a|e|er) da lista|remov(?:a|e|er) meu numero|descadastr(?:ar|e|o)|"
     r"vou bloquear|bloquear esse numero|isso e spam"
     r")\b"
 )
@@ -45,12 +45,12 @@ def _candidatos_telefone(telefone: str, normalizar) -> list[str]:
     norm = normalizar(bruto)
     if norm:
         saida.append(norm)
-    # WhatsApp no Brasil às vezes entrega JID sem o 9º dígito (55 + DDD + 8 dígitos).
-    if digitos.startswith("55") and len(digitos) == 12 and digitos[4] in "6789":
+    # WhatsApp no Brasil às vezes entrega JID sem o 9º dígito (55 + DDD + 8 dígitos), incluindo faixas 91xxx–95xxx.
+    if digitos.startswith("55") and len(digitos) == 12 and digitos[4] != "0":
         com_nove = digitos[:4] + "9" + digitos[4:]
         if com_nove not in saida:
             saida.append(com_nove)
-    elif len(digitos) == 10 and digitos[2] in "6789":
+    elif len(digitos) == 10 and digitos[2] != "0":
         com_nove = "55" + digitos[:2] + "9" + digitos[2:]
         if com_nove not in saida:
             saida.append(com_nove)
@@ -210,6 +210,9 @@ def _reserva_campanha(con, campanha, instante, config, rng):
             continue
         lead = con.execute("SELECT nome, segmento, cidade, nota, avaliacoes, tipo, site_decisao FROM leads WHERE place_id=?",
                            (item["place_id"],)).fetchone()
+        # pula empresas abaixo do mínimo configurado (ex.: nota > 4,5 e >= 50 avaliações), sem bloquear definitivo
+        if not prospeccao.atende_minimo(lead, config):
+            continue
         # lead com site próprio só sai depois que o Yohan olhar o site e aprovar (sites_para_revisar)
         if lead["tipo"] == "site_ruim" and lead["site_decisao"] != "mandar":
             if lead["site_decisao"] == "nao_mandar":
@@ -229,59 +232,119 @@ def _reserva_campanha(con, campanha, instante, config, rng):
     return None
 
 
-def _reservar_followup(con, instante, config, rng):
-    """Reserva um follow-up automático para leads 'contatado' sem resposta, quando ativado em Configurações."""
-    if not config.get("auto_followup_ativo"):
-        return None
-    modelo_id = config.get("auto_followup_modelo_id")
-    if not modelo_id:
-        return None
-    modelo = con.execute(
-        "SELECT id, texto FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0", (modelo_id,)
-    ).fetchone()
-    if modelo is None:
-        return None
+def _candidatos_followup_prontos(con, instante: datetime, config: dict) -> list[tuple]:
+    """Lista (lead, marco_ou_none, modelos_disponiveis) prontos para follow-up automático hoje."""
+    incluir_frio = bool(config.get("auto_followup_sem_interesse", True))
+    status_sql = "('contatado', 'sem interesse')" if incluir_frio else "('contatado')"
     hoje = instante.date()
     hoje_iso = hoje.isoformat()
-    corte_ultimo = (hoje - timedelta(days=config["auto_followup_dias"])).isoformat()
-    max_toques = config["auto_followup_max_toques"]
-    candidatos = con.execute("""
+    base = con.execute(f"""
         SELECT l.place_id, l.nome, l.segmento, l.cidade, l.nota, l.avaliacoes, l.destinatario,
-               COUNT(m.id) AS toques
+               l.status, l.ultimo_contato, l.proximo_contato, COUNT(m.id) AS toques
         FROM leads l
         LEFT JOIN destinatarios d ON d.telefone=l.destinatario
-        JOIN mensagens m ON m.place_id=l.place_id AND m.autor='eu' AND m.situacao='enviada'
-        WHERE l.status='contatado'
+        LEFT JOIN mensagens m ON m.place_id=l.place_id AND m.autor='eu' AND m.situacao='enviada'
+        WHERE l.status IN {status_sql}
           AND l.destinatario<>''
           AND COALESCE(d.contato, 'desconhecida')<>'negada'
-          AND l.proximo_contato<>'' AND l.proximo_contato<=?
-          AND l.ultimo_contato<>'' AND l.ultimo_contato<=?
-          AND NOT EXISTS (
-              SELECT 1 FROM mensagens mc
-              WHERE (mc.place_id=l.place_id OR mc.place_id IN (SELECT place_id FROM leads WHERE destinatario=l.destinatario))
-                AND mc.autor='cliente' AND mc.situacao='recebida'
+          AND (
+              (l.status='contatado' AND NOT EXISTS (
+                  SELECT 1 FROM mensagens mc
+                  WHERE (mc.place_id=l.place_id OR mc.place_id IN (SELECT place_id FROM leads WHERE destinatario=l.destinatario))
+                    AND mc.autor='cliente' AND mc.situacao='recebida'
+              ))
+              OR (l.status='sem interesse' AND l.proximo_contato<>'')
           )
           AND NOT EXISTS (
               SELECT 1 FROM fila f
               WHERE f.destinatario=l.destinatario AND f.estado IN ('aberto', 'incerto')
           )
         GROUP BY l.place_id
-        HAVING COUNT(m.id) >= 1 AND COUNT(m.id) < ?
-        ORDER BY l.proximo_contato, l.ultimo_contato, l.place_id
-    """, (hoje_iso, corte_ultimo, max_toques)).fetchall()
-    for lead in candidatos:
+        HAVING COUNT(m.id) >= 1 OR l.ultimo_contato<>''
+        ORDER BY CASE l.status WHEN 'contatado' THEN 0 ELSE 1 END, l.proximo_contato, l.ultimo_contato, l.place_id
+    """).fetchall()
+
+    agendados = prospeccao.modelos_retorno_agendados(con)
+    prontos = []
+    if agendados:
+        por_dia: dict[int, list[dict]] = {}
+        for m in agendados:
+            por_dia.setdefault(m["dias_retorno"], []).append(m)
+        marcos = sorted(por_dia)
+        for lead in base:
+            if not prospeccao.atende_minimo(lead, config):
+                continue
+            inicio = prospeccao.data_primeira_abordagem(con, lead["place_id"], lead["destinatario"])
+            if inicio is None:
+                continue
+            ultimo = prospeccao._parse_data_iso(lead["ultimo_contato"])
+            if ultimo is not None and ultimo >= hoje:
+                continue
+            dias_desde_inicio = (hoje - inicio).days
+            max_enviado = prospeccao.max_dia_retorno_enviado(con, lead["place_id"], inicio)
+            devidos = [d for d in marcos if d > max_enviado and dias_desde_inicio >= d]
+            if not devidos:
+                continue
+            marco = max(devidos)
+            gap_min = min(2, marco - max_enviado)
+            if ultimo is not None and (hoje - ultimo).days < gap_min:
+                continue
+            prontos.append((lead, marco, por_dia[marco]))
+        return prontos
+
+    # fallback: modelo único de retorno (quando ainda não há modelos configurados com dias_retorno)
+    modelo_id = config.get("auto_followup_modelo_id")
+    if not modelo_id:
+        return []
+    modelo = con.execute(
+        "SELECT id, nome, texto, dias_retorno FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0",
+        (modelo_id,),
+    ).fetchone()
+    if modelo is None:
+        return []
+    corte_ultimo = (hoje - timedelta(days=config["auto_followup_dias"])).isoformat()
+    max_toques = config["auto_followup_max_toques"]
+    mod_dict = dict(modelo)
+    for lead in base:
+        if not prospeccao.atende_minimo(lead, config):
+            continue
+        if lead["toques"] >= max_toques:
+            continue
+        if not lead["proximo_contato"] or lead["proximo_contato"] > hoje_iso:
+            continue
+        if not lead["ultimo_contato"] or lead["ultimo_contato"] > corte_ultimo:
+            continue
+        prontos.append((lead, None, [mod_dict]))
+    return prontos
+
+
+def contar_elegiveis_followup(con, instante: datetime) -> int:
+    config = prospeccao.ler_config(con)
+    return len(_candidatos_followup_prontos(con, instante, config))
+
+
+def _reservar_followup(con, instante, config, rng):
+    """Reserva um follow-up automático (por dia 3/5/7/15/30 ou modelo padrão) quando ativado em Configurações."""
+    if not config.get("auto_followup_ativo"):
+        return None
+    for lead, marco, modelos in _candidatos_followup_prontos(con, instante, config):
+        modelo = rng.choice(modelos)
         texto, faltando = prospeccao.renderizar(prospeccao.escolher_versao(modelo["texto"], rng), lead)
         if faltando or not texto.strip():
             continue
         chave = secrets.token_urlsafe(16)
         item_id = con.execute("""
             INSERT INTO fila (campanha_id, place_id, destinatario, ordem, estado, chave, aberto_em,
-                              automatico, texto, tipo, modelo_id)
-            VALUES (NULL, ?, ?, 0, 'aberto', ?, ?, 1, ?, 'followup', ?)
-        """, (lead["place_id"], lead["destinatario"], chave, instante.isoformat(" "), texto, modelo["id"])).lastrowid
+                              automatico, texto, tipo, modelo_id, dias_retorno)
+            VALUES (NULL, ?, ?, 0, 'aberto', ?, ?, 1, ?, 'followup', ?, ?)
+        """, (lead["place_id"], lead["destinatario"], chave, instante.isoformat(" "),
+              texto, modelo["id"], marco)).lastrowid
         gravar_estado(con, "proximo_envio_em", sortear_proximo_envio(config, instante, rng).isoformat(" "))
-        return {"item": {"id": item_id, "chave": chave}, "telefone": lead["destinatario"],
+        resp = {"item": {"id": item_id, "chave": chave}, "telefone": lead["destinatario"],
                 "texto": texto, "campanha_id": None, "tipo": "followup"}
+        if marco is not None:
+            resp["dias_retorno"] = marco
+        return resp
     return None
 
 
@@ -316,7 +379,8 @@ def reservar(con, instante: datetime, rng: random.Random) -> dict:
             ), c.id
         """, _limites_do_dia(instante)).fetchall()
         config = prospeccao.ler_config(con)
-        followup_ativo = bool(config.get("auto_followup_ativo") and config.get("auto_followup_modelo_id"))
+        followup_ativo = bool(config.get("auto_followup_ativo")
+                              and (prospeccao.modelos_retorno_agendados(con) or config.get("auto_followup_modelo_id")))
         if not campanhas and not followup_ativo:
             return {"nada": True, "motivo": "sem_campanha"}
         if not dentro_da_janela(config, instante):
@@ -444,7 +508,11 @@ def estado_automacao(con, instante: datetime) -> dict:
         config = prospeccao.ler_config(con)
         incertos = con.execute("""
             SELECT f.id AS item_id, l.nome AS empresa, f.destinatario AS telefone, f.texto, f.aberto_em,
-                   COALESCE(c.nome, 'Follow-up automático') AS campanha
+                   CASE
+                     WHEN c.nome IS NOT NULL THEN c.nome
+                     WHEN f.dias_retorno IS NOT NULL THEN 'Follow-up automático · ' || f.dias_retorno || 'd'
+                     ELSE 'Follow-up automático'
+                   END AS campanha
             FROM fila f JOIN leads l ON l.place_id=f.place_id LEFT JOIN campanhas c ON c.id=f.campanha_id
             WHERE f.automatico=1 AND f.estado='incerto' ORDER BY f.aberto_em, f.id
         """)
