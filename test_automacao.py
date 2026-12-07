@@ -74,22 +74,21 @@ class TesteAutomacao(BancoCampanhas):
     def estado_audio(self, telefone):
         return self.con.execute("SELECT audio FROM destinatarios WHERE telefone=?", (telefone,)).fetchone()[0]
 
-    def test_audio_so_depois_do_aceite_e_avanca_apos_confirmacao(self):
+    def test_audio_envia_em_qualquer_resposta_e_avanca_apos_confirmacao(self):
         telefone = self.lead("a", 1)
         campanha, audio_id = self.campanha_com_audio()
         pedido = self.reservar()
         self.assertNotIn("audio", pedido)
-        self.responder(telefone, "Sim", "sem-pedido-confirmado")
+        self.responder(telefone, "Oi", "sem-pedido-confirmado")
         self.assertEqual(self.estado_audio(telefone), "nao_pedido")
         self.confirmar(pedido)
         self.assertEqual(self.estado_audio(telefone), "pedido")
         self.avancar()
         self.responder(telefone, "Qual o assunto?", "duvida")
-        self.responder(telefone, "Pode mandar?", "pergunta")
-        self.assertEqual(self.reservar()["motivo"], "vazia")
-        self.responder(telefone, "Sim, pode mandar o áudio!", "aceite")
-        self.assertTrue(self.responder(telefone, "Sim", "aceite")["repetida"])
+        self.assertTrue(self.responder(telefone, "Qual o assunto?", "duvida")["repetida"])
         self.assertEqual(self.estado_audio(telefone), "aceito")
+        # Segunda mensagem antes do envio não duplica áudio na fila.
+        self.responder(telefone, "Oi, pode falar!", "segunda-msg")
         reserva = self.reservar()
         self.assertEqual((reserva["tipo"], reserva["campanha_id"], reserva["telefone"]), ("audio", campanha, telefone))
         self.assertEqual(base64.b64decode(self.preparar_audio(reserva)["audio"]), self.arquivo_audio.read_bytes())
@@ -105,6 +104,24 @@ class TesteAutomacao(BancoCampanhas):
         self.avancar()
         self.responder(telefone, "Pode mandar", "mais-uma")
         self.assertEqual(self.reservar()["motivo"], "vazia")
+
+    def test_audio_sai_mesmo_apos_atingir_limite_de_primeiras_mensagens_e_para_abordagem_anterior(self):
+        telefone = self.lead("a", 1)
+        pasta = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(mock.patch.object(prospeccao, "PASTA_AUDIOS", pasta))
+        (pasta / "oferta.ogg").write_bytes(b"OggS-teste")
+        audio_id = prospeccao.cadastrar_audio(self.con, "Oferta", "oferta.ogg")
+        campanha = self.campanha("Limite 1", limite=1)
+        prospeccao.salvar_config(self.con, {"auto_limite_diario": 1})
+        primeiro = self.reservar()
+        self.assertNotIn("Posso enviar um áudio?", primeiro["texto"])
+        self.confirmar(primeiro)
+        # Vincula o áudio na campanha depois que a 1ª mensagem já saiu.
+        prospeccao.editar_campanha(self.con, campanha, {"audio_id": audio_id})
+        self.avancar()
+        self.responder(telefone, "Oi, bom dia!", "resp-1")
+        reserva = self.reservar()
+        self.assertEqual((reserva["tipo"], reserva["telefone"]), ("audio", telefone))
 
     def test_audio_aberto_impede_outro_envio_e_falha_segura_permite_nova_reserva(self):
         telefone_a = self.lead("a", 1, cidade="Bauru")

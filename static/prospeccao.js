@@ -193,7 +193,7 @@ document.body.insertAdjacentHTML("beforeend", `
     </div>
     <input id="cArquivoAudio" type="file" accept=".ogg,.opus,.mp3,.m4a,.wav" hidden>
     <audio id="cAudioPlayer" class="audio-player" controls preload="none" hidden></audio>
-    <span class="sub" id="cAudioAjuda">Campanhas automáticas perguntam se podem mandar áudio e enviam como mensagem de voz assim que o lead aceitar. Formatos: OGG, OPUS, MP3, M4A ou WAV (até 10 MB).</span>
+    <span class="sub" id="cAudioAjuda">Campanhas automáticas enviam este áudio como mensagem de voz assim que o lead responder à primeira mensagem (exceto recusas/descadastro). Formatos: OGG, OPUS, MP3, M4A ou WAV (até 10 MB).</span>
     <span class="sub" id="cAudioEstado" role="status"></span>
   </div>
   <label id="cPreviaRot">Prévia</label>
@@ -961,11 +961,8 @@ function previaCampanha() {
     return;
   }
   const vs = versoes(m.texto);
-  const pedirAudio = $("cModo").value === "automatico" && $("cAudio").value &&
-    !$("cAudio").selectedOptions[0]?.disabled && m.etapa !== "pedido_audio";
   $("cPreviaRot").textContent = l ? `Prévia com ${l.nome}` : "Prévia";
   $("cPrevia").textContent = preencher(vs[0] || "", l).pronto +
-    (pedirAudio ? "\n\nPosso enviar um áudio?" : "") +
     (vs.length > 1 ? `
 
 (+ ${plural(vs.length - 1, "outra versão", "outras versões")}: cada envio sorteia uma)` : "");

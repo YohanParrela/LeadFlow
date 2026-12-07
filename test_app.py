@@ -934,13 +934,13 @@ class TesteAutomacaoHTTP(BancoCampanhas):
         self.assertEqual(self.pedir(navegador, "POST", f"/api/campanhas/{campanha}", {"audio_id": audio["id"]})[0], 200)
         self.auto(auto, "conexao", {"estado": "open"})
         _, pedido = self.auto(auto, "reservar")
-        self.assertTrue(pedido["texto"].endswith("Posso enviar um áudio?"))
+        self.assertNotIn("Posso enviar um áudio?", pedido["texto"])
         self.assertEqual(self.auto(auto, "confirmar", {
             "item_id": pedido["item"]["id"], "chave": pedido["item"]["chave"],
             "texto": pedido["texto"], "id_externo": "pedido-1",
         })[0], 200)
         self.assertEqual(self.auto(auto, "resposta", {
-            "telefone": telefone, "texto": "Pode enviar", "id_externo": "aceite-1",
+            "telefone": telefone, "texto": "Oi, quem é?", "id_externo": "aceite-1",
         })[0], 200)
         self.agora += timedelta(minutes=8)
         _, reserva = self.auto(auto, "reservar")

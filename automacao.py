@@ -24,15 +24,13 @@ _DESCADASTRO_RE = re.compile(
     r"vou bloquear|bloquear esse numero|isso e spam"
     r")\b"
 )
-_ACEITE_AUDIO = re.compile(
-    r"(?:(?:sim|claro) )?(?:(?:pode|podes) (?:me )?(?:mandar|enviar)|"
-    r"(?:manda|mande|envia|envie)|(?:quero receber))(?: (?:um |o )?audio)?(?: por favor)?"
-    r"|sim(?: por favor)?|pode|pode sim"
-)
 _RECUSA_AUDIO = re.compile(
-    r"nao(?: obrigado| obrigada| precisa(?: (?:mandar|enviar))?|"
-    r" (?:quero(?: receber)?|pode (?:mandar|enviar)|mande|envie)(?: (?:o |um )?audio)?)?"
-    r"|(?:prefiro|so) texto"
+    r"nao (?:obrigado|obrigada|tenho interesse|temos interesse|"
+    r"precisa(?: (?:mandar|enviar))?(?: (?:o |um )?audio)?|"
+    r"(?:quero|queremos)(?: receber)?(?: (?:o |um )?audio)?|"
+    r"(?:pode|podes) (?:mandar|enviar)(?: (?:o |um )?audio)?|"
+    r"(?:mande|manda|envie|envia)(?: (?:o |um )?audio)?)"
+    r"|sem interesse|(?:prefiro|so) texto"
 )
 
 
@@ -68,16 +66,17 @@ def _candidatos_telefone(telefone: str, normalizar) -> list[str]:
     return saida
 
 
-def _registrar_resposta_audio(con, pedido, destinatario, texto, quando):
-    if (pedido is None or pedido["etapa"] != "pedido_audio" or pedido["audio_id"] is None
-            or pedido["destinatario"] != destinatario):
+def _registrar_resposta_audio(con, pedido, destinatario, texto, quando, *, status_anterior):
+    if pedido is None or pedido["destinatario"] != destinatario or pedido["campanha_id"] is None:
         return
+    if pedido["tipo"] == "audio" or pedido["etapa"] == "pos_audio":
+        return
+    campanha_id, place_id = pedido["campanha_id"], pedido["place_id"]
     limpo = " ".join(re.sub(r"[^\w\s]", " ", _sem_acentos(texto)).split())
-    campanha_id, audio_id, place_id = pedido["campanha_id"], pedido["audio_id"], pedido["place_id"]
-    if _RECUSA_AUDIO.fullmatch(limpo):
+    if limpo and _RECUSA_AUDIO.fullmatch(limpo):
         con.execute("""
             UPDATE destinatarios SET audio='recusado', audio_em=?, audio_evidencia=?
-            WHERE telefone=? AND audio IN ('pedido', 'aceito')
+            WHERE telefone=? AND audio IN ('nao_pedido', 'pedido', 'aceito')
         """, (quando, texto[:300], destinatario))
         con.execute("""
             UPDATE fila SET estado='bloqueado', motivo='audio_recusado', finalizado_em=?
@@ -85,17 +84,30 @@ def _registrar_resposta_audio(con, pedido, destinatario, texto, quando):
               AND estado IN ('pendente', 'aberto')
         """, (quando, campanha_id, destinatario))
         return
-    if "?" in texto or not _ACEITE_AUDIO.fullmatch(limpo):
+    if pedido["etapa"] == "pedido_audio" and pedido["audio_id"] is not None:
+        audio_id = pedido["audio_id"]
+        aceita_nao_pedido = 0
+    elif pedido["tipo"] == "abordagem" and status_anterior == "contatado":
+        row = con.execute("""
+            SELECT a.id FROM campanhas c JOIN audios a ON a.id=c.audio_id
+            WHERE c.id=? AND c.modo='automatico' AND c.estado<>'encerrada' AND a.arquivado=0
+        """, (campanha_id,)).fetchone()
+        if row is None:
+            return
+        audio_id = row["id"]
+        aceita_nao_pedido = 1
+    else:
         return
     inserido = con.execute("""
         INSERT INTO fila (campanha_id, place_id, destinatario, ordem, tipo, audio_id)
         SELECT c.id, ?, d.telefone, 0, 'audio', a.id
         FROM destinatarios d JOIN campanhas c ON c.id=?
         JOIN audios a ON a.id=c.audio_id
-        WHERE d.telefone=? AND d.contato<>'negada' AND d.audio='pedido'
+        WHERE d.telefone=? AND d.contato<>'negada'
+          AND (d.audio='pedido' OR (?=1 AND d.audio='nao_pedido'))
           AND c.modo='automatico' AND c.estado<>'encerrada' AND a.id=? AND a.arquivado=0
         ON CONFLICT DO NOTHING
-    """, (place_id, campanha_id, destinatario, audio_id)).rowcount
+    """, (place_id, campanha_id, destinatario, aceita_nao_pedido, audio_id)).rowcount
     if inserido:
         con.execute("UPDATE destinatarios SET audio='aceito', audio_em=?, audio_evidencia=? WHERE telefone=?",
                     (quando, texto[:300], destinatario))
@@ -135,7 +147,7 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
         quando = instante.isoformat(" ", "seconds")
         hoje = instante.date().isoformat()
         ultimo_envio = con.execute("""
-            SELECT m.campanha_id, m.etapa, m.place_id, f.audio_id, f.destinatario
+            SELECT m.campanha_id, m.etapa, m.place_id, f.audio_id, f.destinatario, f.tipo
             FROM mensagens m LEFT JOIN fila f ON f.chave=m.chave
             WHERE (m.place_id=? OR m.place_id IN (SELECT place_id FROM leads WHERE destinatario=?))
               AND m.autor='eu' AND m.situacao='enviada'
@@ -201,7 +213,8 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
                 UPDATE fila SET estado='bloqueado', motivo='status', finalizado_em=?
                 WHERE destinatario=? AND tipo='abordagem' AND estado='pendente'
             """, (quando, destinatario))
-            _registrar_resposta_audio(con, ultimo_envio, destinatario, texto, quando)
+            _registrar_resposta_audio(con, ultimo_envio, destinatario, texto, quando,
+                                      status_anterior=status_atual)
         return {
             "ok": True, "encontrado": True, "repetida": False,
             "place_id": place_id, "status": novo_status, "descadastro": descadastro, "pausou": pausou,
@@ -253,11 +266,13 @@ def _limites_do_dia(instante):
 def _envios_do_chip_hoje(con, instante):
     inicio, fim = _limites_do_dia(instante)
     # A exclusão de uma campanha apaga a fila, mas preserva o evento do disparo.
+    # Áudios enviados como resposta a um lead que respondeu não consomem o limite diário de abordagens frias.
     return con.execute("""
         SELECT
             (SELECT COUNT(*) FROM fila
-             WHERE automatico=1 AND estado IN ('aberto', 'incerto', 'enviado') AND aberto_em>=? AND aberto_em<?)
-            + (SELECT COUNT(*) FROM eventos WHERE campanha_id IS NULL AND tipo IN ('abordado', 'retorno', 'pos_audio')
+             WHERE automatico=1 AND tipo<>'audio' AND estado IN ('aberto', 'incerto', 'enviado')
+               AND aberto_em>=? AND aberto_em<?)
+            + (SELECT COUNT(*) FROM eventos WHERE campanha_id IS NULL AND tipo IN ('abordado', 'retorno')
                AND json_extract(detalhe, '$.reserva_em')>=? AND json_extract(detalhe, '$.reserva_em')<?)
     """, (inicio, fim, inicio, fim)).fetchone()[0]
 
@@ -285,8 +300,6 @@ def _reserva_campanha(con, campanha, instante, config, rng):
             prospeccao._bloquear_item(con, item["id"], "dados_incompletos", instante)
             continue
         audio_id = campanha["audio_ativo"]
-        if audio_id is not None and campanha["etapa"] != "pedido_audio":
-            texto = f"{texto.rstrip()}\n\nPosso enviar um áudio?"
         chave = secrets.token_urlsafe(16)
         con.execute("""
             UPDATE fila SET estado='aberto', automatico=1, chave=?, aberto_em=?, texto=?, audio_id=? WHERE id=?
@@ -487,21 +500,22 @@ def reservar(con, instante: datetime, rng: random.Random) -> dict:
         proximo = ler_estado(con, "proximo_envio_em")
         if proximo and datetime.fromisoformat(proximo) > instante:
             return {"nada": True, "motivo": "intervalo"}
-        if _envios_do_chip_hoje(con, instante) >= config["auto_limite_diario"]:
-            return {"nada": True, "motivo": "limite"}
         abertos = con.execute("SELECT tipo FROM fila WHERE automatico=1 AND estado='aberto'").fetchall()
         if any(row["tipo"] == "audio" for row in abertos):
             return {"nada": True, "motivo": "envio_em_andamento"}
+        # Respostas em áudio têm prioridade e não ficam barradas pelo limite diário de abordagens frias.
+        for campanha in campanhas:
+            reserva = _reservar_audio(con, campanha["id"], instante, config, rng,
+                                      envio_em_andamento=bool(abertos))
+            if reserva is not None:
+                return reserva
+        if _envios_do_chip_hoje(con, instante) >= config["auto_limite_diario"]:
+            return {"nada": True, "motivo": "limite"}
         com_saldo = []
         for campanha in campanhas:
             _, usados, limite = prospeccao._limite_fila(con, campanha["id"], campanha["limite_diario"],
                                                        hoje=instante.date())
-            if usados + campanha["audios_hoje"] < campanha["limite_diario"]:
-                reserva = _reservar_audio(con, campanha["id"], instante, config, rng,
-                                           envio_em_andamento=bool(abertos))
-                if reserva is not None:
-                    return reserva
-            if usados < limite and usados + campanha["audios_hoje"] < campanha["limite_diario"]:
+            if usados < limite:
                 com_saldo.append(campanha)
         for campanha in com_saldo:
             reserva = _reserva_campanha(con, campanha, instante, config, rng)

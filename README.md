@@ -164,18 +164,17 @@ O sistema mostra que usa a Evolution API (condição da licença dela) em Config
 
 ### Áudio nas campanhas automáticas
 
-Ao criar ou editar uma campanha em **Prospecção**, escolha um item no campo **Áudio da campanha**
-ou clique em **Enviar áudio** para adicionar um arquivo à biblioteca e selecioná-lo. Use OGG, OPUS,
-MP3, M4A ou WAV de até 10 MB. O LeadFlow salva o arquivo na pasta `audios/` ao lado de `app.py`.
+Em **Prospecção → Biblioteca de mensagens e áudios** ou ao criar/editar uma campanha, clique em
+**Anexar áudio** e selecione o áudio na campanha. Use OGG, OPUS, MP3, M4A ou WAV de até 10 MB.
+O LeadFlow salva o arquivo na pasta `audios/` ao lado de `app.py`.
 
-O LeadFlow acrescenta “Posso enviar um áudio?” à abordagem. Você também pode usar um modelo da etapa
-**Pedido de áudio** como `modelo_id` da campanha pela API para escrever sua própria pergunta.
-Só respostas claras ao pedido confirmado, como “Sim” ou “Pode mandar o áudio”, liberam o envio.
-O áudio usa o mesmo intervalo e os limites do chip e da campanha. Quando a Evolution retorna o ID
-da mensagem de voz, o histórico registra o envio na etapa **Depois do áudio**.
+Assim que o lead responder à primeira mensagem da campanha (exceto descadastro ou recusa explícita
+como “Não, obrigado” ou “Prefiro texto”), o áudio entra na fila e é enviado como mensagem de voz nativa
+(PTT), respeitando o intervalo do chip e sem consumir o limite diário de primeiras abordagens.
+Quando a Evolution retorna o ID da mensagem de voz, o histórico registra o envio na etapa **Depois do áudio**.
 
-Para testar, reimporte `disparo.json`, ative o fluxo atualizado e use uma campanha com apenas um número
-de teste que você controla. Responda “Sim” e confira a mensagem de voz após o intervalo configurado.
+Para testar, reimporte `disparo.json`, ative o fluxo atualizado e use uma campanha com um número
+de teste que você controla. Responda à primeira mensagem e confira a mensagem de voz após o intervalo configurado.
 Se o arquivo sumir ou mudar após o cadastro, restaure o original na pasta `audios/` e clique em **Iniciar**
 para liberar o envio pendente.
 
