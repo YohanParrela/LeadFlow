@@ -1173,7 +1173,7 @@ cartaoAuto.innerHTML = `
   <p class="sub" style="margin:0 0 10px">Dispara a mensagem de cada dia da Biblioteca contado a partir da <b>1ª mensagem</b>, respeitando o limite diário do chip, o mínimo de nota/avaliações e pedidos de descadastro.</p>
   <div id="aFuSeq" class="sub" style="margin:0 0 10px"></div>
   <label class="marcar"><input type="checkbox" id="aFuAtivo"> Ligar follow-up automático pelo chip</label>
-  <label class="marcar" style="margin-top:6px"><input type="checkbox" id="aFuSemInt"> Enviar também para leads marcados como <b>Sem interesse</b> (pula descadastrados e "Sem retorno")</label>
+  <div class="marcar" style="margin-top:6px;flex-wrap:wrap"><label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" id="aFuSemInt"> Enviar também para leads <b>Sem interesse</b></label> a partir de <input id="aFuSemIntMin" type="number" min="0" max="365" aria-label="Dias mínimos para leads sem interesse" style="width:66px;padding:3px 6px"> dias (pula descadastrados e "Sem retorno")</div>
   <div class="cfg-grade" style="margin-top:6px">
     <div style="grid-column:1/-1"><label for="aFuModelo">Modelo padrão (opcional — só usado se não houver retornos por dia)</label>
       <select id="aFuModelo"><option value="">Usar os retornos por dia da Biblioteca</option></select></div>
@@ -1213,6 +1213,8 @@ function mostrarCfgAuto() {
   $("aPausar").checked = !!cfgProsp.pausar_ao_desconectar;
   $("aFuAtivo").checked = !!cfgProsp.auto_followup_ativo;
   $("aFuSemInt").checked = cfgProsp.auto_followup_sem_interesse !== false;
+  $("aFuSemIntMin").value = cfgProsp.auto_followup_sem_interesse_min_dias ?? 30;
+  $("aFuSemIntMin").disabled = !$("aFuSemInt").checked;
   $("aFuMax").value = cfgProsp.auto_followup_max_toques ?? 2;
   $("aFuDias").value = cfgProsp.auto_followup_dias ?? 3;
   $("aFuModelo").value = cfgProsp.auto_followup_modelo_id != null ? String(cfgProsp.auto_followup_modelo_id) : "";
@@ -1232,6 +1234,7 @@ $("aFuAtivo").onchange = () => {
   guardarCfg({auto_followup_ativo:$("aFuAtivo").checked, auto_followup_modelo_id:modelo});
 };
 $("aFuSemInt").onchange = () => guardarCfg({auto_followup_sem_interesse:$("aFuSemInt").checked});
+$("aFuSemIntMin").onchange = () => guardarCfg({auto_followup_sem_interesse_min_dias:Math.trunc(Number($("aFuSemIntMin").value))});
 $("aFuModelo").onchange = () => {
   const modelo = $("aFuModelo").value ? Number($("aFuModelo").value) : null;
   const dados = {auto_followup_modelo_id:modelo};

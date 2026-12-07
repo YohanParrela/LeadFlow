@@ -559,8 +559,9 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             rodar_dia(30, 30, "")            # sequência concluída
             rodar_dia(40, None, None)
 
-            # testa 'sem interesse' (com resposta antiga!), 'sem retorno', 'descadastrado' e abaixo do mínimo
+            # testa 'contatado' com Sem retorno (''), 'sem interesse' (com carência padrão 30d e resposta antiga), 'sem retorno', 'descadastrado' e abaixo do mínimo
             for pid, tel, nota, aval, st, prox in (
+                ("ct_vazio", "5514999994000", 4.8, 80, "contatado", ""),
                 ("si_ok", "5514999994001", 4.7, 70, "sem interesse", "2026-12-04"),
                 ("si_vazio", "5514999994002", 4.7, 70, "sem interesse", ""),
                 ("si_neg", "5514999994003", 4.7, 70, "sem interesse", "2026-12-04"),
@@ -582,11 +583,15 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             con.execute("UPDATE destinatarios SET contato='negada' WHERE telefone='5514999994003'")
             con.commit()
 
-            # no dia 10 (catch-up): pega si_ok com o marco mais alto atingido (7d), pula vazio, negado e baixo
-            # limpa proximo_envio_em gravado pelo dia 30 antes de simular o dia 10
+            # com padrão de 30d para 'sem interesse', no dia 10 ninguém dispara (ct_vazio também respeita 'Sem retorno')
             automacao.gravar_estado(con, "proximo_envio_em", None)
             dia10 = base + timedelta(days=10)
             automacao.registrar_conexao(con, "open", dia10)
+            self.assertEqual(prospeccao.ler_config(con)["auto_followup_sem_interesse_min_dias"], 30)
+            self.assertTrue(automacao.reservar(con, dia10, random.Random(0)).get("nada"))
+
+            # zerando a carência de 'sem interesse', no dia 10 (catch-up) pega si_ok com marco 7d e pula vazio, negado e baixo
+            prospeccao.salvar_config(con, {"auto_followup_sem_interesse_min_dias": 0})
             r_catch = automacao.reservar(con, dia10, random.Random(0))
             self.assertEqual((r_catch["telefone"], r_catch["dias_retorno"]), ("5514999994001", 7))
             with mock.patch.object(prospeccao, "agora", return_value=dia10):
@@ -594,11 +599,22 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             # ninguém mais deve ser reservado
             self.assertTrue(automacao.reservar(con, dia10 + timedelta(minutes=30), random.Random(0)).get("nada"))
 
-            # desligando auto_followup_sem_interesse, si_ok não recebe no dia 15
-            prospeccao.salvar_config(con, {"auto_followup_sem_interesse": False})
+            # voltando carência para 30d, si_ok não dispara no dia 15, mas dispara 30d no dia 30
+            prospeccao.salvar_config(con, {"auto_followup_sem_interesse_min_dias": 30})
             dia15 = base + timedelta(days=15)
             automacao.registrar_conexao(con, "open", dia15)
             self.assertTrue(automacao.reservar(con, dia15, random.Random(0)).get("nada"))
+            dia30 = base + timedelta(days=30)
+            automacao.registrar_conexao(con, "open", dia30)
+            r_30 = automacao.reservar(con, dia30, random.Random(0))
+            self.assertEqual((r_30["telefone"], r_30["dias_retorno"]), ("5514999994001", 30))
+
+            # desligando auto_followup_sem_interesse, não reserva mesmo no dia 30
+            prospeccao.salvar_config(con, {"auto_followup_sem_interesse": False})
+            automacao.gravar_estado(con, "proximo_envio_em", None)
+            con.execute("DELETE FROM fila WHERE place_id='si_ok'")
+            con.commit()
+            self.assertTrue(automacao.reservar(con, dia30, random.Random(0)).get("nada"))
             con.close()
 
     def test_filtro_nota_alta(self):

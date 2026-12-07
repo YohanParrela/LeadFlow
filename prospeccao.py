@@ -44,6 +44,7 @@ CONFIG_PADRAO = {
     "min_avaliacoes": 50,
     "auto_followup_ativo": False,
     "auto_followup_sem_interesse": True,
+    "auto_followup_sem_interesse_min_dias": 30,
     "auto_followup_modelo_id": None,
     "auto_followup_max_toques": 2,
     "auto_followup_dias": 3,
@@ -439,6 +440,9 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
         elif chave == "auto_followup_dias":
             if type(valor) is not int or not 1 <= valor <= 90:
                 raise ValueError("O intervalo mínimo do follow-up automático deve ser entre 1 e 90 dias.")
+        elif chave == "auto_followup_sem_interesse_min_dias":
+            if type(valor) is not int or not 0 <= valor <= 365:
+                raise ValueError("O mínimo de dias para leads sem interesse deve ser um inteiro entre 0 e 365.")
         elif chave == "auto_followup_modelo_id":
             if valor is not None and (type(valor) is not int or not 1 <= valor < 2**63):
                 raise ValueError("Escolha uma mensagem de retorno ativa.")

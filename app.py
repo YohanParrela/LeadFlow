@@ -543,12 +543,18 @@ def painel_hoje(con):
     hoje_iso = hoje.isoformat()
     amanha_iso = (hoje + timedelta(days=1)).isoformat()
     ordem_quente = {s: i for i, s in enumerate(STATUS_QUENTES)}
+    cfg = prospeccao.ler_config(con)
     toques = prospeccao.mapa_toques(con)
     marcos = prospeccao.marcos_retorno(con)
+    min_dias_frio = int(cfg.get("auto_followup_sem_interesse_min_dias") or 0)
+    marcos_frio = [m for m in marcos if m >= min_dias_frio]
     com_info = lambda r: (
         prospeccao.ficha_lead(r, whatsapp)
         | {"toques": toques.get(r["place_id"], 0)}
-        | prospeccao.info_retorno_lead(con, r["place_id"], r["destinatario"] or "", hoje, marcos)
+        | prospeccao.info_retorno_lead(
+            con, r["place_id"], r["destinatario"] or "", hoje,
+            marcos_frio if r["status"] == "sem interesse" else marcos,
+        )
     )
 
     quentes = [com_info(r) for r in con.execute(
@@ -569,7 +575,6 @@ def painel_hoje(con):
         "SELECT * FROM leads WHERE " + PARA_HOJE + " AND status='sem interesse'", (hoje_iso,))]
     sem_interesse.sort(key=lambda l: (l["proximo_contato"], -l["prioridade"], l["nome"] or ""))
 
-    cfg = prospeccao.ler_config(con)
     cadencia = prospeccao.cadencia_config(cfg["cadencia_followup"])
     agora_inst = prospeccao.agora()
     auto = automacao.estado_automacao(con, agora_inst)

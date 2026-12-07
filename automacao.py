@@ -246,6 +246,7 @@ def _candidatos_followup_prontos(con, instante: datetime, config: dict) -> list[
         LEFT JOIN mensagens m ON m.place_id=l.place_id AND m.autor='eu' AND m.situacao='enviada'
         WHERE l.status IN {status_sql}
           AND l.destinatario<>''
+          AND l.proximo_contato<>''
           AND COALESCE(d.contato, 'desconhecida')<>'negada'
           AND (
               (l.status='contatado' AND NOT EXISTS (
@@ -253,7 +254,7 @@ def _candidatos_followup_prontos(con, instante: datetime, config: dict) -> list[
                   WHERE (mc.place_id=l.place_id OR mc.place_id IN (SELECT place_id FROM leads WHERE destinatario=l.destinatario))
                     AND mc.autor='cliente' AND mc.situacao='recebida'
               ))
-              OR (l.status='sem interesse' AND l.proximo_contato<>'')
+              OR l.status='sem interesse'
           )
           AND NOT EXISTS (
               SELECT 1 FROM fila f
@@ -271,6 +272,7 @@ def _candidatos_followup_prontos(con, instante: datetime, config: dict) -> list[
         for m in agendados:
             por_dia.setdefault(m["dias_retorno"], []).append(m)
         marcos = sorted(por_dia)
+        min_dias_frio = int(config.get("auto_followup_sem_interesse_min_dias") or 0)
         for lead in base:
             if not prospeccao.atende_minimo(lead, config):
                 continue
@@ -282,7 +284,8 @@ def _candidatos_followup_prontos(con, instante: datetime, config: dict) -> list[
                 continue
             dias_desde_inicio = (hoje - inicio).days
             max_enviado = prospeccao.max_dia_retorno_enviado(con, lead["place_id"], inicio)
-            devidos = [d for d in marcos if d > max_enviado and dias_desde_inicio >= d]
+            min_marco = min_dias_frio if lead["status"] == "sem interesse" else 0
+            devidos = [d for d in marcos if d > max_enviado and d >= min_marco and dias_desde_inicio >= d]
             if not devidos:
                 continue
             marco = max(devidos)
