@@ -9,9 +9,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-import app
-import prospeccao
-from test_prospeccao import BancoCampanhas
+from leadflow import automacao, config, db, prospeccao, relogio
+from leadflow.leads import classificacao, repositorio
+from leadflow.prospeccao import audios
+from tests.test_prospeccao import BancoCampanhas
 
 
 class TesteVersoes(unittest.TestCase):
@@ -23,19 +24,19 @@ class TesteVersoes(unittest.TestCase):
 class TesteAutomacao(BancoCampanhas):
     def setUp(self):
         super().setUp()
-        import automacao
         self.auto = automacao
         self.instante = datetime(2026, 12, 7, 10)
         self.rng = random.Random(1)
-        relogio = mock.patch.object(prospeccao, "agora", side_effect=lambda: self.instante)
-        relogio.start()
-        self.addCleanup(relogio.stop)
+        patch_relogio = mock.patch.object(relogio, "agora", side_effect=lambda: self.instante)
+        patch_relogio.start()
+        self.addCleanup(patch_relogio.stop)
         with self.con:
             automacao.gravar_estado(self.con, "conexao_estado", "open")
 
     def campanha(self, nome="Campanha", filtros=None, limite=30, modo="automatico"):
-        return prospeccao.criar_campanha(self.con, nome, self.modelo, None, filtros or {},
-                                         limite, app.filtrar_leads, modo=modo)["id"]
+        return prospeccao.criar_campanha(
+            self.con, nome, self.modelo, None, filtros or {}, limite, repositorio.filtrar_leads, modo=modo
+        )["id"]
 
     def avancar(self, minutos=8):
         self.instante += timedelta(minutes=minutos)
@@ -47,26 +48,29 @@ class TesteAutomacao(BancoCampanhas):
         return self.con.execute("SELECT * FROM fila WHERE id=?", (reserva["item"]["id"],)).fetchone()
 
     def confirmar(self, reserva, id_externo="msg-1"):
-        return self.auto.confirmar(self.con, reserva["item"]["id"], reserva["item"]["chave"],
-                                    reserva["texto"], id_externo)
+        return self.auto.confirmar(
+            self.con, reserva["item"]["id"], reserva["item"]["chave"], reserva["texto"], id_externo
+        )
 
     def falhou(self, reserva, motivo):
         return self.auto.falhou(self.con, reserva["item"]["id"], reserva["item"]["chave"], motivo)
 
     def campanha_com_audio(self):
         pasta = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(mock.patch.object(prospeccao, "PASTA_AUDIOS", pasta))
+        self.enterContext(mock.patch.object(audios, "PASTA_AUDIOS", pasta))
         self.arquivo_audio = pasta / "oferta.ogg"
         self.arquivo_audio.write_bytes(b"OggS" + bytes(range(32)))
         audio_id = prospeccao.cadastrar_audio(self.con, "Oferta", "oferta.ogg")
         modelo = prospeccao.criar_modelo(self.con, "Pedir áudio", "pedido_audio", "Posso enviar um áudio?")
-        campanha = prospeccao.criar_campanha(self.con, "Com áudio", modelo, audio_id, {}, 30,
-                                             app.filtrar_leads, modo="automatico")["id"]
+        campanha = prospeccao.criar_campanha(
+            self.con, "Com áudio", modelo, audio_id, {}, 30, repositorio.filtrar_leads, modo="automatico"
+        )["id"]
         return campanha, audio_id
 
     def responder(self, telefone, texto, id_externo):
-        return self.auto.registrar_resposta(self.con, telefone, texto, id_externo,
-                                             normalizar=app.whatsapp, instante=self.instante)
+        return self.auto.registrar_resposta(
+            self.con, telefone, texto, id_externo, normalizar=classificacao.whatsapp, instante=self.instante
+        )
 
     def preparar_audio(self, reserva):
         return self.auto.preparar_audio(self.con, reserva["item"]["id"], reserva["item"]["chave"])
@@ -87,7 +91,6 @@ class TesteAutomacao(BancoCampanhas):
         self.responder(telefone, "Qual o assunto?", "duvida")
         self.assertTrue(self.responder(telefone, "Qual o assunto?", "duvida")["repetida"])
         self.assertEqual(self.estado_audio(telefone), "aceito")
-        # Segunda mensagem antes do envio não duplica áudio na fila.
         self.responder(telefone, "Oi, pode falar!", "segunda-msg")
         reserva = self.reservar()
         self.assertEqual((reserva["tipo"], reserva["campanha_id"], reserva["telefone"]), ("audio", campanha, telefone))
@@ -98,8 +101,10 @@ class TesteAutomacao(BancoCampanhas):
         self.assertEqual(list(map(tuple, self.con.execute(sql))), [("texto", "pedido_audio", None)])
         for _ in range(2):
             self.assertEqual(self.confirmar(reserva, "voz-1"), {"ok": True})
-        self.assertEqual(list(map(tuple, self.con.execute(sql))),
-                         [("texto", "pedido_audio", None), ("audio", "pos_audio", audio_id)])
+        self.assertEqual(
+            list(map(tuple, self.con.execute(sql))),
+            [("texto", "pedido_audio", None), ("audio", "pos_audio", audio_id)],
+        )
         self.assertEqual(self.reservar()["motivo"], "intervalo")
         self.avancar()
         self.responder(telefone, "Pode mandar", "mais-uma")
@@ -108,7 +113,7 @@ class TesteAutomacao(BancoCampanhas):
     def test_audio_sai_mesmo_apos_atingir_limite_de_primeiras_mensagens_e_para_abordagem_anterior(self):
         telefone = self.lead("a", 1)
         pasta = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(mock.patch.object(prospeccao, "PASTA_AUDIOS", pasta))
+        self.enterContext(mock.patch.object(audios, "PASTA_AUDIOS", pasta))
         (pasta / "oferta.ogg").write_bytes(b"OggS-teste")
         audio_id = prospeccao.cadastrar_audio(self.con, "Oferta", "oferta.ogg")
         campanha = self.campanha("Limite 1", limite=1)
@@ -116,7 +121,6 @@ class TesteAutomacao(BancoCampanhas):
         primeiro = self.reservar()
         self.assertNotIn("Posso enviar um áudio?", primeiro["texto"])
         self.confirmar(primeiro)
-        # Vincula o áudio na campanha depois que a 1ª mensagem já saiu.
         prospeccao.editar_campanha(self.con, campanha, {"audio_id": audio_id})
         self.avancar()
         self.responder(telefone, "Oi, bom dia!", "resp-1")
@@ -176,8 +180,10 @@ class TesteAutomacao(BancoCampanhas):
         with self.assertRaises(prospeccao.ConflitoProspeccao):
             self.preparar_audio(reserva)
         self.assertEqual(self.item(reserva)["estado"], "pendente")
-        self.assertEqual(tuple(self.con.execute("SELECT estado, pausa_motivo FROM campanhas WHERE id=?",
-                                                (campanha,)).fetchone()), ("pausada", "arquivo_audio"))
+        self.assertEqual(
+            tuple(self.con.execute("SELECT estado, pausa_motivo FROM campanhas WHERE id=?", (campanha,)).fetchone()),
+            ("pausada", "arquivo_audio"),
+        )
         self.arquivo_audio.write_bytes(original)
         self.auto.iniciar_campanha(self.con, campanha)
         self.avancar()
@@ -242,7 +248,7 @@ class TesteAutomacao(BancoCampanhas):
             self.preparar_audio(reserva)
 
     def test_fluxo_n8n_so_envia_audio_depois_de_preparar_a_reserva(self):
-        fluxo = json.loads(Path(__file__).with_name("n8n").joinpath("disparo.json").read_text(encoding="utf-8"))
+        fluxo = json.loads((config.PASTA / "n8n" / "disparo.json").read_text(encoding="utf-8"))
         nos = {no["name"]: no for no in fluxo["nodes"]}
         conexoes = fluxo["connections"]
 
@@ -263,13 +269,15 @@ class TesteAutomacao(BancoCampanhas):
         self.assertEqual(proximo(voz, 1), "Erro foi antes de sair?")
 
     def test_janela_fecha_no_minuto_final(self):
-        config = prospeccao.ler_config(self.con)
-        for dia, hora, minuto, espera in ((7, 8, 59, False), (7, 9, 0, True), (7, 11, 59, True),
-                                           (7, 12, 0, False), (7, 13, 59, False), (7, 14, 0, True),
-                                           (12, 10, 0, False)):
+        cfg = prospeccao.ler_config(self.con)
+        for dia, hora, minuto, espera in (
+            (7, 8, 59, False), (7, 9, 0, True), (7, 11, 59, True),
+            (7, 12, 0, False), (7, 13, 59, False), (7, 14, 0, True),
+            (12, 10, 0, False),
+        ):
             with self.subTest(dia=dia, hora=hora, minuto=minuto):
                 instante = self.instante.replace(day=dia, hour=hora, minute=minuto)
-                self.assertEqual(self.auto.dentro_da_janela(config, instante), espera)
+                self.assertEqual(self.auto.dentro_da_janela(cfg, instante), espera)
 
     def test_reservar_devolve_texto_e_telefone(self):
         telefone = self.lead("a", 1)
@@ -297,7 +305,7 @@ class TesteAutomacao(BancoCampanhas):
         self.campanha()
 
         def reservar(_):
-            with closing(app.conectar()) as con:
+            with closing(db.conectar()) as con:
                 return self.auto.reservar(con, self.instante, random.Random(1))
 
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -400,7 +408,7 @@ class TesteAutomacao(BancoCampanhas):
     def test_campanha_automatica_fora_da_prospeccao_rapida(self):
         self.lead("a", 1)
         campanha = self.campanha()
-        self.assertEqual(prospeccao.proximo_item(self.con, campanha, app.whatsapp),
+        self.assertEqual(prospeccao.proximo_item(self.con, campanha, classificacao.whatsapp),
                          {"fim": True, "motivo": "automatica"})
         item_id, = self.con.execute("SELECT id FROM fila").fetchone()
         with self.assertRaises(prospeccao.ConflitoProspeccao) as erro:
@@ -511,7 +519,7 @@ class TesteAutomacao(BancoCampanhas):
             self.avancar()
             resultado = self.falhou(self.reservar(), "erro_envio")
             self.assertEqual(resultado["pausou"], [campanha] if tentativa == 3 else [])
-            self.confirmar(confirmado)  # uma repetição antiga não zera a sequência atual
+            self.confirmar(confirmado)
         self.assertEqual([tuple(row) for row in self.con.execute("""
             SELECT id, estado, pausa_motivo FROM campanhas ORDER BY id
         """)], [(campanha, "pausada", "erros"), (manual, "ativa", "")])
@@ -597,8 +605,7 @@ class TesteAutomacao(BancoCampanhas):
     def test_close_pausa_na_hora(self):
         auto = self.campanha()
         manual = self.campanha("Manual", modo="manual")
-        self.assertEqual(self.auto.registrar_conexao(self.con, "close", self.instante),
-                         {"ok": True, "pausou": [auto]})
+        self.assertEqual(self.auto.registrar_conexao(self.con, "close", self.instante), {"ok": True, "pausou": [auto]})
         self.assertEqual([tuple(row) for row in self.con.execute("""
             SELECT id, estado, pausa_motivo FROM campanhas ORDER BY id
         """)], [(auto, "pausada", "desconectado"), (manual, "ativa", "")])
@@ -613,9 +620,10 @@ class TesteAutomacao(BancoCampanhas):
         self.assertEqual(self.con.execute("SELECT estado FROM campanhas WHERE id=?", (campanha,)).fetchone()[0], "ativa")
         self.avancar(1)
         self.assertEqual(self.reservar()["motivo"], "desconectado")
-        self.assertEqual(tuple(self.con.execute("""
-            SELECT estado, pausa_motivo FROM campanhas WHERE id=?
-        """, (campanha,)).fetchone()), ("pausada", "desconectado"))
+        self.assertEqual(
+            tuple(self.con.execute("SELECT estado, pausa_motivo FROM campanhas WHERE id=?", (campanha,)).fetchone()),
+            ("pausada", "desconectado"),
+        )
 
     def test_volta_da_conexao_nao_reativa(self):
         self.lead("a", 1)
@@ -674,7 +682,8 @@ class TesteAutomacao(BancoCampanhas):
                          ("open", "2026-12-07 10:00:00", 1, 20))
         self.assertTrue(estado["dentro_da_janela"])
         self.assertLess(datetime.fromisoformat(estado["proximo_envio_em"]), self.instante)
-        self.assertEqual(estado["incertos"], [{"item_id": reserva["item"]["id"], "empresa": "A",
-                                              "telefone": telefone, "texto": reserva["texto"],
-                                              "aberto_em": "2026-12-07 10:00:00", "campanha": "Campanha"}])
+        self.assertEqual(estado["incertos"], [{
+            "item_id": reserva["item"]["id"], "empresa": "A", "telefone": telefone,
+            "texto": reserva["texto"], "aberto_em": "2026-12-07 10:00:00", "campanha": "Campanha",
+        }])
         self.assertEqual(self.item(reserva)["estado"], "incerto")

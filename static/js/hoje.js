@@ -1,8 +1,4 @@
-/* LeadFlow: tela Hoje (central de ação do dia), fila "Fazer um por um", cadência e templates de retorno.
-   Roda depois do script do index.html e usa:
-   $, el, ico, aviso, cap, dataBr, somarDias, dataExtenso, reais, HOJE, quando, avatar,
-   salvar, atualizar, carregarAbordados, irPara, abrirDetalhe, seletorStatus, botaoZap, botaoIA,
-   iniciarFilaNovos, abrirBusca, renderizarModelo, tela, filtroStatus. */
+/* LeadFlow: tela Hoje (central de ação do dia), fila "Fazer um por um", cadência e templates de retorno. */
 
 let dadosHoje = null, pedidoHoje = 0;
 let modelosRetorno = [];
@@ -21,7 +17,6 @@ const MSG_RETORNO_PADRAO =
 const MSG_RETORNO_FRIO =
   "Olá! Conversamos um tempo atrás sobre um site para a {nome}. Passando só para saber se algo mudou por aí ou se já resolveram essa parte — sem compromisso nenhum.";
 
-// carrega os modelos ativos da etapa "retorno" da Biblioteca para usar no botão WhatsApp de follow-up
 window.recarregarModelosRetorno = async function recarregarModelosRetorno() {
   try {
     const r = await fetch("/api/modelos?etapa=retorno");
@@ -38,7 +33,6 @@ function escolherVersaoTexto(texto) {
   return partes[Math.floor(Math.random() * partes.length)];
 }
 
-// próximo passo da cadência de acordo com quantos toques já foram enviados para o lead
 window.diasCadenciaLead = function diasCadenciaLead(l) {
   const passos = cadenciaAtual.length ? cadenciaAtual : [3];
   const enviados = Math.max(0, Number(l?.toques || 0));
@@ -74,7 +68,7 @@ window.mensagemParaLead = function mensagemParaLead(l, modeloEscolhidoId = null)
   if (escolhido) {
     const sufixo = escolhido.dias_retorno != null ? ` (${escolhido.dias_retorno}d)` : "";
     return {
-      texto: renderizarModelo(escolhidoVersao(escolhido.texto), l),
+      texto: renderizarModelo(escolherVersaoTexto(escolhido.texto), l),
       versao: `Retorno: ${escolhido.nome}${sufixo}`.slice(0, 40),
       modelo_id: escolhido.id,
     };
@@ -88,7 +82,6 @@ window.mensagemParaLead = function mensagemParaLead(l, modeloEscolhidoId = null)
     modelo_id: null,
   };
 };
-const escolhidoVersao = escolherVersaoTexto;
 
 function resumoToques(l) {
   const n = Number(l.toques || 0);
@@ -226,7 +219,6 @@ function renderizarHoje(d) {
   $("btnFazerDia").replaceChildren(ico("seta"), filaLista.length ? `Fazer um por um (${filaLista.length})` : "Próximo lead novo");
   document.querySelectorAll(".conta-hoje").forEach(e => { e.textContent = totalFazer; e.hidden = !totalFazer; });
 
-  // KPIs
   $("hFazer").textContent = String(totalFazer);
   const partesFazer = [
     quentesHoje.length && `${quentesHoje.length} ${quentesHoje.length === 1 ? "quente" : "quentes"}`,
@@ -248,7 +240,6 @@ function renderizarHoje(d) {
 
   montarPendencias(d.pendencias || {});
 
-  // Barra de contexto: disparo automático + revisão de sites + leads novos qualificados
   const disp = d.resumo.disparo || {};
   const corChip = disp.conexao === "open" ? "ok" : disp.conexao === "connecting" ? "medio" : "ruim";
   const txtChip = disp.conexao === "open" ? "Chip conectado" : disp.conexao === "connecting" ? "Chip conectando" : "Chip desconectado";
@@ -266,9 +257,7 @@ function renderizarHoje(d) {
   const sitesTotal = d.resumo.sites_revisar_total || 0;
   const temMin = (d.resumo.min_nota || 0) > 0 || (d.resumo.min_avaliacoes || 0) > 0;
   const qtdNovos = temMin && d.resumo.novos_qualificados != null ? d.resumo.novos_qualificados : (d.resumo.novos_com_zap || 0);
-  const txtNovos = temMin
-    ? ` qualificados c/ WhatsApp`
-    : " novos c/ WhatsApp";
+  const txtNovos = temMin ? " qualificados c/ WhatsApp" : " novos c/ WhatsApp";
   const tipNovos = temMin
     ? `Nota > ${String(d.resumo.min_nota || 0).replace(".", ",")} e ≥ ${d.resumo.min_avaliacoes || 0} avaliações (${d.resumo.novos_com_zap || 0} novos no total)`
     : "";
@@ -288,7 +277,6 @@ function renderizarHoje(d) {
       el("span", {title: tipNovos}, el("b", {textContent: String(qtdNovos)}), txtNovos),
       el("button", {type: "button", className: "btn", textContent: "Próximo novo", onclick: iniciarFilaNovos})));
 
-  // Blocos de ação
   const blocos = [];
   if (d.quentes.length) {
     blocos.push(el("section", {className: "bloco-hoje", id: "blocoQuentes"},
@@ -367,7 +355,6 @@ window.iniciarFilaHoje = function iniciarFilaHoje() {
   window.comecarFilaLista(lista);
 };
 
-// ligações dos botões da tela Hoje
 $("hKpiVend").onclick = () => irPara("vendas");
 $("hKpiQuentes").onclick = () => {
   const bloco = document.getElementById("blocoQuentes");
@@ -377,6 +364,3 @@ $("hKpiQuentes").onclick = () => {
 $("hKpiFazer").onclick = () => iniciarFilaHoje();
 $("btnFazerDia").onclick = () => iniciarFilaHoje();
 $("btnNovaBuscaHoje").onclick = () => abrirBusca();
-
-recarregarModelosRetorno();
-if (tela === "hoje") carregarHoje();

@@ -4,10 +4,12 @@ from contextlib import closing
 from datetime import date
 from http.server import ThreadingHTTPServer
 
-import app
-import vendas
-import test_prospeccao
-from test_prospeccao import BancoCampanhas, BancoTemporario
+from leadflow import db, vendas
+from leadflow.http.base import ESTATICOS
+from leadflow.http.painel import Handler
+from leadflow.leads import repositorio
+from tests import test_prospeccao
+from tests.test_prospeccao import BancoCampanhas, BancoTemporario
 
 D = date
 
@@ -40,7 +42,7 @@ class TesteValidar(unittest.TestCase):
 
 class TesteMigracaoV4(BancoTemporario):
     def test_cria_tabela_vendas(self):
-        with closing(app.conectar()) as con:
+        with closing(db.conectar()) as con:
             self.assertGreaterEqual(con.execute("PRAGMA user_version").fetchone()[0], 4)
             colunas = [c[1] for c in con.execute("PRAGMA table_info(vendas)")]
             self.assertEqual(colunas, ["id", "place_id", "valor_site", "mensalidade", "vendido_em", "mensalidade_fim"])
@@ -101,41 +103,41 @@ class TesteVendasApp(BancoCampanhas):
     def test_vendido_exige_valor(self):
         self.lead("a", 1, status="negociando")
         with self.assertRaises(vendas.VendaInvalida):
-            app.atualizar_lead(self.con, "a", {"status": "vendido", "observacao": "não grava"})
+            repositorio.atualizar_lead(self.con, "a", {"status": "vendido", "observacao": "não grava"})
         self.assertEqual(self.status(), "negociando")
         self.assertEqual(self.con.execute("SELECT observacao FROM leads").fetchone()[0], "")
 
     def test_vendido_com_valor_grava_junto(self):
         self.lead("a", 1, status="negociando")
-        app.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": 100000, "mensalidade": 5000}})
+        repositorio.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": 100000, "mensalidade": 5000}})
         self.assertEqual(self.status(), "vendido")
         self.assertEqual(vendas.resumo(self.con, date.today())["mes"]["sites"], 100000)
 
     def test_venda_invalida_nao_muda_status(self):
         self.lead("a", 1, status="negociando")
         with self.assertRaises(vendas.VendaInvalida):
-            app.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": "mil"}})
+            repositorio.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": "mil"}})
         self.assertEqual(self.status(), "negociando")
 
     def test_volta_a_vendido_sem_mandar_valor_de_novo(self):
         self.lead("a", 1, status="negociando")
-        app.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": 100000}})
-        app.atualizar_lead(self.con, "a", {"status": "negociando"})
+        repositorio.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": 100000}})
+        repositorio.atualizar_lead(self.con, "a", {"status": "negociando"})
         self.assertEqual(vendas.resumo(self.con, date.today())["total"], 0)  # saiu da conta
-        app.atualizar_lead(self.con, "a", {"status": "vendido"})  # linha guardada: aceita
+        repositorio.atualizar_lead(self.con, "a", {"status": "vendido"})  # linha guardada: aceita
         self.assertEqual(vendas.resumo(self.con, date.today())["total"], 100000)
 
     def test_vendido_antigo_sem_valor_continua_editavel(self):
         self.lead("a", 1, status="vendido")
-        self.assertTrue(app.atualizar_lead(self.con, "a", {"observacao": "pagou", "status": "vendido"}))
+        self.assertTrue(repositorio.atualizar_lead(self.con, "a", {"observacao": "pagou", "status": "vendido"}))
         self.assertEqual(vendas.resumo(self.con, date.today())["sem_valor"][0]["place_id"], "a")
 
     def test_resumo_traz_ganho(self):
         self.lead("a", 1, status="negociando")
-        app.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": 100000, "mensalidade": 5000}})
-        self.assertEqual(app.resumo(self.con)["ganho"], {"mes": 100000, "qtd_sites": 1, "ativas": 5000, "sem_valor": 0})
+        repositorio.atualizar_lead(self.con, "a", {"status": "vendido", "venda": {"valor_site": 100000, "mensalidade": 5000}})
+        self.assertEqual(repositorio.resumo(self.con)["ganho"], {"mes": 100000, "qtd_sites": 1, "ativas": 5000, "sem_valor": 0})
         self.lead("b", 2, status="vendido")  # vendido antigo, sem valor
-        self.assertEqual(app.resumo(self.con)["ganho"]["sem_valor"], 1)
+        self.assertEqual(repositorio.resumo(self.con)["ganho"]["sem_valor"], 1)
 
 
 class TesteVendasHTTP(BancoTemporario):
@@ -143,9 +145,9 @@ class TesteVendasHTTP(BancoTemporario):
 
     def setUp(self):
         super().setUp()
-        with closing(app.conectar()) as con, con:
+        with closing(db.conectar()) as con, con:
             con.execute("INSERT INTO leads (place_id, nome, status) VALUES ('a', 'A', 'negociando')")
-        servidor = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        servidor = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.porta = servidor.server_port
         self.addCleanup(servidor.server_close)
         thread = threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
@@ -178,7 +180,7 @@ class TesteVendasHTTP(BancoTemporario):
         self.assertEqual((status, corpo["codigo"]), (400, "venda_invalida"))
 
     def test_preencher_venda_antiga_pela_rota(self):
-        with closing(app.conectar()) as con, con:
+        with closing(db.conectar()) as con, con:
             con.execute("UPDATE leads SET status='vendido'")
         status, corpo = self.pedir_json("POST", "/api/vendas/a", {"mensalidade": 100})
         self.assertEqual((status, corpo["codigo"]), (400, "venda_sem_valor"))
@@ -187,7 +189,7 @@ class TesteVendasHTTP(BancoTemporario):
         self.assertEqual(self.pedir_json("GET", "/api/vendas")[1]["sem_valor"], [])
 
     def test_vendas_js_servido(self):
-        self.assertIn("vendas.js", app.ESTATICOS)
+        self.assertIn("js/vendas.js", ESTATICOS)
 
 
 if __name__ == "__main__":

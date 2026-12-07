@@ -41,7 +41,7 @@ Ou clique em **Code → Download ZIP** aqui no GitHub e extraia a pasta.
 3. Em **APIs e serviços → Credenciais**, clique em **Criar credenciais → Chave de API**.
 4. Para não ter surpresa na fatura, crie um alerta em **Faturamento → Orçamentos e alertas**.
 
-O app para sozinho ao chegar em 900 consultas no mês. Esse número fica em `LIMITE_MENSAL`, no começo do `app.py`.
+O app para sozinho ao chegar em 900 consultas no mês. Esse número fica em `LIMITE_MENSAL`, em `leadflow/config.py`.
 
 ### 4. Guarde a chave no Windows
 
@@ -186,4 +186,11 @@ para liberar o envio pendente.
 - Toda vez que o app abre, ele guarda uma cópia do `leads.db` do dia na pasta `backups` e mantém as 7 mais recentes. Nem o banco nem as cópias vão para o GitHub. Para ter uma cópia fora do PC, copie essa pasta para outro lugar.
 - Nunca escreva suas chaves dentro dos arquivos do projeto.
 
-Testes: `python -m unittest test_app.py`
+## Arquitetura e desenvolvimento (para humanos e IAs)
+
+O código está organizado em módulos por domínio (`leadflow/` no backend, `static/css/` e `static/js/` no frontend, `tests/` para testes unitários). Para entender a arquitetura, o schema do banco, as rotas HTTP e as regras de negócio antes de modificar o projeto, comece por:
+
+- [AGENTS.md](AGENTS.md) — guia principal, regras invioláveis e roteador de leitura;
+- [docs/ARQUITETURA.md](docs/ARQUITETURA.md) — estrutura de pastas, dependências e portas HTTP (`8000` e `8001`).
+
+Testes: `python -m unittest discover -v`

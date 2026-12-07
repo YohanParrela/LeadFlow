@@ -1,0 +1,184 @@
+"""Consultas e atualização de leads, histórico de mensagens, resumo e taxa de resposta por versão."""
+import re
+from datetime import date, datetime, timedelta
+
+from leadflow import config, vendas
+from leadflow.leads import classificacao
+from leadflow.prospeccao import config as cfg_prosp
+from leadflow.prospeccao import fila
+
+
+def prioridade(lead) -> int:
+    return fila.prioridade(lead, bool(classificacao.whatsapp(lead["telefone"])))
+
+
+def filtrar_leads(con, q: dict, *, limite: int | None = 2000) -> list[dict]:
+    sql, args = "SELECT * FROM leads WHERE 1=1", []
+    for campo in ("status", "uf", "cidade", "segmento", "tipo"):
+        valor = q.get(campo)
+        if valor:
+            if campo == "status" and valor == "quentes":
+                sql += " AND status IN ('respondeu','interessado','negociando')"
+            elif campo == "segmento" and isinstance(valor, (list, tuple)):
+                itens = [str(v).strip() for v in valor if str(v).strip()]
+                if itens:
+                    sql += f" AND segmento IN ({','.join('?' * len(itens))})"
+                    args.extend(itens)
+            else:
+                sql += f" AND {campo}=?"  # campo vem da tupla fixa acima, não do usuário
+                args.append(valor)
+    if q.get("texto"):
+        sql += " AND (nome LIKE ? OR endereco LIKE ? OR observacao LIKE ?)"
+        args += [f"%{q['texto']}%"] * 3
+    if q.get("nota_alta"):
+        sql += " AND nota > 4.5"
+    elif q.get("min_nota"):
+        try:
+            mn = float(q["min_nota"])
+            if 0 < mn <= 5:
+                sql += " AND nota > ?"
+                args.append(mn)
+        except ValueError:
+            pass
+    if q.get("min_avaliacoes"):
+        try:
+            ma = int(q["min_avaliacoes"])
+            if ma > 0:
+                sql += " AND COALESCE(avaliacoes, 0) >= ?"
+                args.append(ma)
+        except ValueError:
+            pass
+    if q.get("com_whatsapp"):
+        sql += " AND destinatario<>''"
+    if q.get("hoje"):
+        sql += " AND " + config.PARA_HOJE
+        args.append(date.today().isoformat())
+    toques = cfg_prosp.mapa_toques(con)
+    leads = [
+        fila.ficha_lead(r, classificacao.whatsapp) | {"toques": toques.get(r["place_id"], 0)}
+        for r in con.execute(sql, args)
+    ]
+    leads.sort(key=lambda l: (l["segmento"] or "", -l["prioridade"], l["nome"] or ""))
+    return leads[:limite]
+
+
+def resultado_versoes(con) -> dict:
+    """Por versão da primeira mensagem enviada: quantos leads receberam e quantos responderam ou avançaram."""
+    primeira, respondeu = {}, set()
+    for m in con.execute("""
+        SELECT place_id, autor, versao FROM mensagens
+        WHERE (autor='eu' AND situacao='enviada') OR (autor='cliente' AND situacao='recebida')
+        ORDER BY id
+    """):
+        pid = m["place_id"]
+        if pid not in primeira:
+            # histórico que começa pelo cliente: o primeiro contato foi antes do registro, não entra na conta
+            primeira[pid] = (m["versao"] or "Outra") if m["autor"] == "eu" else None
+        elif m["autor"] == "cliente":
+            respondeu.add(pid)
+    avancou = {r[0] for r in con.execute("SELECT place_id FROM leads WHERE status IN ('negociando','vendido')")}
+    total = {}
+    for pid, versao in primeira.items():
+        if versao:
+            t = total.setdefault(versao, {"enviadas": 0, "respostas": 0})
+            t["enviadas"] += 1
+            t["respostas"] += pid in respondeu or pid in avancou
+    return total
+
+
+def resumo(con) -> dict:
+    contar = lambda campo: {
+        r[0]: r[1]
+        for r in con.execute(f"SELECT {campo}, COUNT(*) FROM leads GROUP BY {campo} ORDER BY COUNT(*) DESC, {campo}")
+    }
+    porstatus = contar("status")
+    hoje_iso = date.today().isoformat()
+    hoje = con.execute("SELECT COUNT(*) FROM leads WHERE " + config.PARA_HOJE, (hoje_iso,)).fetchone()[0]
+    hoje_sem_interesse = con.execute(
+        "SELECT COUNT(*) FROM leads WHERE " + config.PARA_HOJE + " AND status='sem interesse'",
+        (hoje_iso,),
+    ).fetchone()[0]
+    ganho = vendas.resumo(con, date.today())
+    return {
+        "total": sum(porstatus.values()),
+        "status": porstatus,
+        "tipo": contar("tipo"),
+        "segmento": contar("segmento"),
+        "cidade": contar("cidade"),
+        "hoje": hoje,
+        "hoje_sem_interesse": hoje_sem_interesse,
+        "versoes": resultado_versoes(con),
+        "ganho": {
+            "mes": ganho["mes"]["total"],
+            "qtd_sites": ganho["mes"]["qtd_sites"],
+            "ativas": ganho["ativas"]["valor"],
+            "sem_valor": len(ganho["sem_valor"]),
+        },
+    }
+
+
+def mensagens_do_lead(con, place_id: str, limite: int = 50) -> list[dict]:
+    # envio desfeito (confirmado por engano) não aparece na conversa nem vai para a IA
+    rs = con.execute(
+        "SELECT * FROM (SELECT * FROM mensagens WHERE place_id=? AND situacao IS NOT 'desfeita' "
+        "ORDER BY id DESC LIMIT ?) ORDER BY id",
+        (place_id, limite),
+    )
+    return [dict(r) for r in rs]
+
+
+def atualizar_lead(con, place_id: str, d: dict) -> bool:
+    with con:
+        if not con.in_transaction:
+            con.execute("BEGIN IMMEDIATE")
+        lead = con.execute(
+            "SELECT status, destinatario, proximo_contato FROM leads WHERE place_id=?",
+            (place_id,),
+        ).fetchone()
+        if lead is None:
+            return False
+        status = d.get("status")
+        if status in config.STATUS and status != lead["status"]:
+            if status == "vendido":
+                if "venda" in d:
+                    vendas.gravar(con, place_id, d["venda"], date.today())
+                elif not vendas.existe(con, place_id):
+                    raise vendas.VendaInvalida("venda_sem_valor")
+            con.execute("UPDATE leads SET status=? WHERE place_id=?", (status, place_id))
+            cfg_prosp.registrar_evento(
+                con, "status", place_id, lead["destinatario"] or None,
+                detalhe={"de": lead["status"], "para": status},
+            )
+            if status == "sem interesse" and "proximo_contato" not in d:
+                hoje = date.today().isoformat()
+                if not lead["proximo_contato"] or lead["proximo_contato"] <= hoje:
+                    dias = cfg_prosp.dias_proximo_followup(con, max(1, cfg_prosp.contar_toques(con, place_id)))
+                    retorno = (date.today() + timedelta(days=dias)).isoformat()
+                    con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (retorno, place_id))
+        if "observacao" in d:
+            con.execute("UPDATE leads SET observacao=? WHERE place_id=?", (str(d["observacao"])[:2000], place_id))
+        if "proximo_contato" in d and re.fullmatch(r"(\d{4}-\d\d-\d\d)?", str(d["proximo_contato"])):
+            con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (d["proximo_contato"], place_id))
+        mensagens = d.get("mensagens")
+        if isinstance(mensagens, list):
+            for m in mensagens:
+                if not isinstance(m, dict) or m.get("autor") not in ("eu", "cliente"):
+                    continue
+                texto = m.get("texto")
+                if not isinstance(texto, str) or not texto.strip():
+                    continue
+                texto = texto.strip()[:4000]
+                autor = m["autor"]
+                origem, situacao = ("assistente", "nao_confirmada") if autor == "eu" else ("cliente", "recebida")
+                if con.execute(
+                    "SELECT 1 FROM mensagens WHERE place_id=? AND autor=? AND texto=? AND situacao=?",
+                    (place_id, autor, texto, situacao),
+                ).fetchone():
+                    continue
+                con.execute(
+                    "INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (place_id, datetime.now().isoformat(" ", "seconds"), autor, texto,
+                     str(m.get("versao", ""))[:40], origem, situacao),
+                )
+    return True

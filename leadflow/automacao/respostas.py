@@ -1,0 +1,219 @@
+"""Processamento de respostas recebidas via Evolution/n8n: promoção a Respondeu, descadastro e fila de áudio."""
+import re
+import unicodedata
+from datetime import datetime
+
+from leadflow.automacao import estado as est
+from leadflow.prospeccao import config as cfg_prosp
+
+_DESCADASTRO_EXATO = {"sair", "pare", "parar", "stop", "descadastrar", "cancelar"}
+_DESCADASTRO_RE = re.compile(
+    r"\b(?:"
+    r"nao quero mais(?:\s+receber)?|"
+    r"nao mande mais|nao envie mais|nao me mande|nao me envie|"
+    r"nao entre mais em contato|nao entrar mais em contato|"
+    r"pare de (?:mandar|enviar|chamar|escrever)|parar de receber|"
+    r"(?:me )?tir(?:e|a|ar) da lista|tir(?:e|a|ar) meu numero|"
+    r"(?:me )?remov(?:a|e|er) da lista|remov(?:a|e|er) meu numero|descadastr(?:ar|e|o)|"
+    r"vou bloquear|bloquear esse numero|isso e spam"
+    r")\b"
+)
+_RECUSA_AUDIO = re.compile(
+    r"nao (?:obrigado|obrigada|tenho interesse|temos interesse|"
+    r"precisa(?: (?:mandar|enviar))?(?: (?:o |um )?audio)?|"
+    r"(?:quero|queremos)(?: receber)?(?: (?:o |um )?audio)?|"
+    r"(?:pode|podes) (?:mandar|enviar)(?: (?:o |um )?audio)?|"
+    r"(?:mande|manda|envie|envia)(?: (?:o |um )?audio)?)"
+    r"|sem interesse|(?:prefiro|so) texto"
+)
+
+
+def _sem_acentos(texto: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", texto.lower())
+    return "".join(c for c in nfkd if not unicodedata.combining(c))
+
+
+def eh_descadastro(texto: str) -> bool:
+    limpo = re.sub(r"[^\w\s]", " ", _sem_acentos(texto or "")).strip()
+    limpo = re.sub(r"\s+", " ", limpo)
+    if not limpo:
+        return False
+    return limpo in _DESCADASTRO_EXATO or bool(_DESCADASTRO_RE.search(limpo))
+
+
+def _candidatos_telefone(telefone: str, normalizar) -> list[str]:
+    bruto = telefone.split("@", 1)[0].split(":", 1)[0]
+    digitos = re.sub(r"\D", "", bruto)
+    saida = []
+    norm = normalizar(bruto)
+    if norm:
+        saida.append(norm)
+    # WhatsApp no Brasil às vezes entrega JID sem o 9º dígito (55 + DDD + 8 dígitos), incluindo faixas 91xxx–95xxx.
+    if digitos.startswith("55") and len(digitos) == 12 and digitos[4] != "0":
+        com_nove = digitos[:4] + "9" + digitos[4:]
+        if com_nove not in saida:
+            saida.append(com_nove)
+    elif len(digitos) == 10 and digitos[2] != "0":
+        com_nove = "55" + digitos[:2] + "9" + digitos[2:]
+        if com_nove not in saida:
+            saida.append(com_nove)
+    return saida
+
+
+def _registrar_resposta_audio(con, pedido, destinatario: str, texto: str, quando: str, *, status_anterior: str) -> None:
+    if pedido is None or pedido["destinatario"] != destinatario or pedido["campanha_id"] is None:
+        return
+    if pedido["tipo"] == "audio" or pedido["etapa"] == "pos_audio":
+        return
+    campanha_id, place_id = pedido["campanha_id"], pedido["place_id"]
+    limpo = " ".join(re.sub(r"[^\w\s]", " ", _sem_acentos(texto)).split())
+    if limpo and _RECUSA_AUDIO.fullmatch(limpo):
+        con.execute("""
+            UPDATE destinatarios SET audio='recusado', audio_em=?, audio_evidencia=?
+            WHERE telefone=? AND audio IN ('nao_pedido', 'pedido', 'aceito')
+        """, (quando, texto[:300], destinatario))
+        con.execute("""
+            UPDATE fila SET estado='bloqueado', motivo='audio_recusado', finalizado_em=?
+            WHERE campanha_id=? AND destinatario=? AND tipo='audio' AND audio_preparado=0
+              AND estado IN ('pendente', 'aberto')
+        """, (quando, campanha_id, destinatario))
+        return
+    if pedido["etapa"] == "pedido_audio" and pedido["audio_id"] is not None:
+        audio_id = pedido["audio_id"]
+        aceita_nao_pedido = 0
+    elif pedido["tipo"] == "abordagem" and status_anterior == "contatado":
+        row = con.execute("""
+            SELECT a.id FROM campanhas c JOIN audios a ON a.id=c.audio_id
+            WHERE c.id=? AND c.modo='automatico' AND c.estado<>'encerrada' AND a.arquivado=0
+        """, (campanha_id,)).fetchone()
+        if row is None:
+            return
+        audio_id = row["id"]
+        aceita_nao_pedido = 1
+    else:
+        return
+    inserido = con.execute("""
+        INSERT INTO fila (campanha_id, place_id, destinatario, ordem, tipo, audio_id)
+        SELECT c.id, ?, d.telefone, 0, 'audio', a.id
+        FROM destinatarios d JOIN campanhas c ON c.id=?
+        JOIN audios a ON a.id=c.audio_id
+        WHERE d.telefone=? AND d.contato<>'negada'
+          AND (d.audio='pedido' OR (?=1 AND d.audio='nao_pedido'))
+          AND c.modo='automatico' AND c.estado<>'encerrada' AND a.id=? AND a.arquivado=0
+        ON CONFLICT DO NOTHING
+    """, (place_id, campanha_id, destinatario, aceita_nao_pedido, audio_id)).rowcount
+    if inserido:
+        con.execute("UPDATE destinatarios SET audio='aceito', audio_em=?, audio_evidencia=? WHERE telefone=?",
+                    (quando, texto[:300], destinatario))
+        cfg_prosp.registrar_evento(con, "audio_aceito", place_id, destinatario, campanha_id)
+
+
+def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = None, *,
+                       normalizar, instante: datetime) -> dict:
+    """Registra uma resposta recebida no WhatsApp, promove o lead para Respondeu e trata descadastros."""
+    if not isinstance(telefone, str) or not telefone.strip():
+        raise ValueError("Informe o telefone de quem respondeu.")
+    if not isinstance(texto, str) or not texto.strip():
+        raise ValueError("Informe o texto da mensagem recebida.")
+    if id_externo is not None and (not isinstance(id_externo, str) or not id_externo.strip()):
+        raise ValueError("Informe um identificador válido da mensagem.")
+    texto = texto.strip()[:4000]
+    id_externo = id_externo.strip() if id_externo else None
+    candidatos = _candidatos_telefone(telefone, normalizar)
+    if not candidatos:
+        return {"ok": True, "encontrado": False, "repetida": False}
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        if id_externo and con.execute("SELECT 1 FROM mensagens WHERE id_externo=?", (id_externo,)).fetchone():
+            return {"ok": True, "encontrado": True, "repetida": True}
+        placeholders = ",".join("?" * len(candidatos))
+        lead = con.execute(f"""
+            SELECT place_id, status, destinatario, proximo_contato FROM leads
+            WHERE destinatario IN ({placeholders})
+            ORDER BY CASE status WHEN 'novo' THEN 1 ELSE 0 END, ultimo_contato DESC, rowid DESC
+            LIMIT 1
+        """, candidatos).fetchone()
+        if lead is None:
+            return {"ok": True, "encontrado": False, "repetida": False}
+        place_id = lead["place_id"]
+        destinatario = lead["destinatario"]
+        status_atual = lead["status"]
+        quando = instante.isoformat(" ", "seconds")
+        hoje = instante.date().isoformat()
+        ultimo_envio = con.execute("""
+            SELECT m.campanha_id, m.etapa, m.place_id, f.audio_id, f.destinatario, f.tipo
+            FROM mensagens m LEFT JOIN fila f ON f.chave=m.chave
+            WHERE (m.place_id=? OR m.place_id IN (SELECT place_id FROM leads WHERE destinatario=?))
+              AND m.autor='eu' AND m.situacao='enviada'
+            ORDER BY m.id DESC LIMIT 1
+        """, (place_id, destinatario)).fetchone()
+        campanha_id = ultimo_envio["campanha_id"] if ultimo_envio else None
+        if campanha_id is None:
+            camp = con.execute("""
+                SELECT campanha_id FROM mensagens
+                WHERE (place_id=? OR place_id IN (SELECT place_id FROM leads WHERE destinatario=?))
+                  AND autor='eu' AND situacao='enviada' AND campanha_id IS NOT NULL
+                ORDER BY id DESC LIMIT 1
+            """, (place_id, destinatario)).fetchone()
+            campanha_id = camp[0] if camp else None
+        con.execute("""
+            INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, canal, tipo,
+                                   campanha_id, id_externo)
+            VALUES (?, ?, 'cliente', ?, '', 'evolution', 'recebida', 'evolution', 'texto', ?, ?)
+        """, (place_id, quando, texto, campanha_id, id_externo))
+        detalhe = {"id_externo": id_externo} if id_externo else {}
+        cfg_prosp.registrar_evento(con, "respondeu", place_id, destinatario, campanha_id, detalhe)
+
+        descadastro = eh_descadastro(texto)
+        novo_status = status_atual
+        pausou = []
+        if descadastro:
+            con.execute("""
+                INSERT INTO destinatarios (telefone, contato, contato_em, contato_origem, contato_evidencia)
+                VALUES (?, 'negada', ?, 'whatsapp_resposta', ?)
+                ON CONFLICT(telefone) DO UPDATE SET
+                    contato='negada', contato_em=excluded.contato_em,
+                    contato_origem=excluded.contato_origem, contato_evidencia=excluded.contato_evidencia
+            """, (destinatario, quando, texto[:300]))
+            con.execute("""
+                UPDATE fila SET estado='bloqueado', motivo='descadastrado', finalizado_em=?
+                WHERE destinatario=? AND (estado='pendente'
+                    OR (tipo='audio' AND estado='aberto' AND audio_preparado=0))
+            """, (quando, destinatario))
+            cfg_prosp.registrar_evento(con, "descadastro", place_id, destinatario, campanha_id,
+                                       {"evidencia": texto[:300]})
+            if status_atual != "vendido":
+                novo_status = "sem interesse"
+                con.execute("UPDATE leads SET status=?, proximo_contato='' WHERE place_id=?", (novo_status, place_id))
+                if novo_status != status_atual:
+                    cfg_prosp.registrar_evento(con, "status", place_id, destinatario,
+                                               detalhe={"de": status_atual, "para": novo_status, "origem": "descadastro"})
+            inicio, fim = est._limites_do_dia(instante)
+            qtd_hoje = con.execute("""
+                SELECT COUNT(DISTINCT destinatario) FROM eventos
+                WHERE tipo='descadastro' AND quando>=? AND quando<?
+            """, (inicio, fim)).fetchone()[0]
+            if qtd_hoje >= 3:
+                pausou = est.pausar_automaticas(con, "descadastros")
+        else:
+            if status_atual in ("novo", "contatado", "sem interesse"):
+                novo_status = "respondeu"
+                con.execute("UPDATE leads SET status=? WHERE place_id=?", (novo_status, place_id))
+                cfg_prosp.registrar_evento(con, "status", place_id, destinatario,
+                                           detalhe={"de": status_atual, "para": novo_status, "origem": "resposta"})
+            if status_atual != "vendido" and (not lead["proximo_contato"] or lead["proximo_contato"] > hoje):
+                con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (hoje, place_id))
+            con.execute("""
+                UPDATE fila SET estado='bloqueado', motivo='status', finalizado_em=?
+                WHERE destinatario=? AND tipo='abordagem' AND estado='pendente'
+            """, (quando, destinatario))
+            _registrar_resposta_audio(con, ultimo_envio, destinatario, texto, quando, status_anterior=status_atual)
+        return {
+            "ok": True,
+            "encontrado": True,
+            "repetida": False,
+            "place_id": place_id,
+            "status": novo_status,
+            "descadastro": descadastro,
+            "pausou": pausou,
+        }

@@ -1,5 +1,4 @@
 /* LeadFlow: vendas — caixinha do valor, tela Vendas e linha da venda nos detalhes.
-   Usa $, el, ico, aviso, dataBr, reais, HOJE e carregarResumo do index.html e api, comIcones de /static/prospeccao.js.
    Dinheiro chega e sai da API em centavos. */
 
 // "1200", "1.200", "1200,50", "1.200,50" → centavos; vazio, negativo ou com letras → null
@@ -14,7 +13,6 @@ const textoVenda = v => reais(v.valor_site) + (v.mensalidade ? ` + ${reais(v.men
 const rotaLead = id => "/api/leads/" + encodeURIComponent(id);
 const rotaVenda = id => "/api/vendas/" + encodeURIComponent(id);
 
-// ---------- caixinha ----------
 document.body.insertAdjacentHTML("beforeend", `
 <dialog id="venda" aria-labelledby="vTitulo" aria-describedby="vSub"><form class="corpo" id="vForm" novalidate>
   <button class="btn icone fechar" type="button" data-fecha data-ico="x" aria-label="Fechar"></button>
@@ -48,7 +46,6 @@ $("vForm").onsubmit = e => {
   $("venda").close();
 };
 
-// abre a caixinha; devolve {valor_site, mensalidade[, vendido_em]} ou null se cancelar
 function pedirVenda(lead, venda = null, {comData = false} = {}) {
   respostaVenda = null;
   $("vTitulo").textContent = "Venda: " + lead.nome;
@@ -63,7 +60,6 @@ function pedirVenda(lead, venda = null, {comData = false} = {}) {
   return new Promise(ok => $("venda").addEventListener("close", () => ok(respostaVenda), {once: true}));
 }
 
-// status → Vendido. Se o lead já teve venda, ela volta sem perguntar; senão pede o valor.
 async function marcarVendido(l) {
   try {
     await api(rotaLead(l.place_id), {status: "vendido"});
@@ -111,7 +107,6 @@ async function mensalidadeFim(v, fim) {
   aoAbrirVendas();
 }
 
-// ---------- detalhes do lead ----------
 function linhaVenda(l) {
   const p = el("p", {className: "venda-det", textContent: "Venda: carregando…"});
   api("/api/vendas").then(r => {
@@ -123,7 +118,6 @@ function linhaVenda(l) {
   return p;
 }
 
-// ---------- tela Vendas ----------
 $("telaVendas").innerHTML = `
   <header>
     <div class="titulo">
@@ -168,7 +162,6 @@ window.aoAbrirVendas = async function aoAbrirVendas() {
     el("tbody", {}, ...r.vendas.map(linhaTabela)))));
 };
 
-// no celular a tabela vira cartão e cada célula mostra o rótulo (data-r) antes do valor
 function celula(rotulo, conteudo) {
   const td = el("td", {}, conteudo);
   td.dataset.r = rotulo;

@@ -69,8 +69,10 @@ def gravar(con, place_id: str, d: dict, hoje: date) -> None:
         return
     campos.setdefault("vendido_em", hoje.isoformat())
     colunas = ", ".join(campos)
-    con.execute(f"INSERT INTO vendas (place_id, {colunas}) VALUES (?{', ?' * len(campos)})",
-                (place_id, *campos.values()))
+    con.execute(
+        f"INSERT INTO vendas (place_id, {colunas}) VALUES (?{', ?' * len(campos)})",
+        (place_id, *campos.values()),
+    )
 
 
 def _mes(d: date) -> int:

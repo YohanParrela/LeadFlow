@@ -1,0 +1,75 @@
+# Frontend (SPA HTML/CSS/JS Puro)
+
+O frontend não usa bundler, transpilador nem framework. Toda edição em `index.html`, `static/css/*` ou `static/js/*` tem efeito imediato ao recarregar o navegador (`Cache-Control: no-store` em todas as rotas estáticas).
+
+---
+
+## 1. Estrutura de Arquivos e Ordem Determinística de Scripts
+
+### CSS (`index.html` `<head>`)
+1. `/static/css/base.css` — design tokens (`:root`), layout da sidebar, botões, KPIs, tabela de leads, diálogos (`#busca`, `#detalhe`, `#confirmar`, `#ia`), tela Hoje, tela Vendas e responsividade.
+2. `/static/css/prospeccao.css` — estilos das telas Prospecção, Biblioteca, revisão de sites, modal de Prospecção Rápida e cartão do chip automático.
+
+> **Nota sobre tokens CSS:** `--azul` (`#15803D`) e `--azul-claro` (`#E7F6EC`) guardam a cor **verde** de ação por compatibilidade histórica entre `base.css` e `prospeccao.css`. Não renomeie sem atualizar ambos.
+
+### JavaScript (`index.html` — ordem obrigatória de `<script>`)
+
+Os scripts compartilham o escopo global do documento (sem ES Modules). A ordem abaixo **não pode ser invertida**:
+
+| Ordem | Arquivo | Responsabilidade |
+| --- | --- | --- |
+| 1 | `static/js/core.js` | Constantes (`SEGMENTOS`, `UFS`, `STATUS`, `TIPOS`, `ICO`), helpers DOM (`$`, `el`, `ico`, `comIcones`), `api()`, `aviso()`, formatação (`reais`, `quando`, `dataBr`), navegação (`irPara`), `salvar()`, `carregarConfig()`, `renderizarModelo()`, **`abrirWhatsApp(alvo, texto)`** (unificado), controle de `abordados` e mínimos (`abaixoDoMinimo`, `confirmarMinimo`). |
+| 2 | `static/js/leads.js` | Tela Leads: modal `#busca`, seleção de segmentos/cidades, polling `acompanhar()`, etapas rápidas (`ETAPAS_LEADS`), `carregarResumo()`, `carregarLeads()`, botão "Próximo novo" e exportação CSV. |
+| 3 | `static/js/detalhe.js` | Gaveta `#detalhe`, histórico de conversa (`carregarConversa`), diálogo `#confirmar` (`pedirConfirmacao`, atalho `Enter`/`Esc`), cache de modelos de retorno (`window.recarregarModelosRetorno`), desfazer envio manual e botão de exemplo grátis. |
+| 4 | `static/js/ia.js` | Diálogo `#ia`: geração de primeira mensagem (3 versões), follow-up, análise de site e sugestão de resposta; controle de corrida com `iaPedido` + `AbortController`; link de site exemplo salvo por lead. |
+| 5 | `static/js/hoje.js` | Tela Hoje (`#telaHoje`): KPIs, barra de pendências, blocos Quentes / Retornos / Sem interesse, modo "Fazer um por um" (`iniciarFilaHoje`) e ganchos `window.carregarHoje` / `window.atualizarCadenciaLocal`. |
+| 6 | `static/js/prospeccao/api.js` | Constantes da prospecção (`ETAPAS`, `FORA`, `PULAR`, `PAUSAS`, `CONEXAO`, `BLOQUEIOS`), estado `cfgProsp`, `preencher()` (prévia de variáveis) e `versoes()` (separador `---`). |
+| 7 | `static/js/prospeccao/templates.js` | Injeta o HTML das seções `#telaProsp`, `#telaBiblio` e dos diálogos (`#mDlg`, `#cDlg`, `#eDlg`, `#sDlg`, `#rDlg`). |
+| 8 | `static/js/prospeccao/biblioteca.js` | CRUD da Biblioteca de Mensagens e Áudios (upload binário `application/octet-stream`, player `<audio>`, renomear, arquivar, filtro por etapa e `dias_retorno`). |
+| 9 | `static/js/prospeccao/campanhas.js` | Lista de campanhas, prévia e criação/edição (`#cDlg`), revisão de sites (`#sDlg`), enviados (`#eDlg`), painel do chip e resolução de incertos (`#pChip`), polling de `/api/automacao` (30s). |
+| 10 | `static/js/prospeccao/rapida.js` | Modal de Prospecção Rápida (`#rDlg`): máquina de estados (`carregando | pronto | pular | aguardando | fim`), aviso de horário comercial, atalhos de teclado e retomada de texto aberto. |
+| 11 | `static/js/prospeccao/config.js` | Injeta os cartões de Prospecção e Envio automático/Follow-up em `#telaConfig`, carrega/salva configurações e define o roteador `window.aoAbrirTela`. |
+| 12 | `static/js/vendas.js` | Tela Vendas (`#telaVendas`), modal `#venda` (`pedirVenda`, `marcarVendido`), `window.aoAbrirVendas` e encerramento de mensalidade (conversão reais ↔ centavos inteiros). |
+| 13 | `static/js/init.js` | Bootstrap final determinístico: chama `carregarConfig()`, `/api/config`, `carregarCidades()`, `carregarResumo()`, `acompanhar()`, `recarregarModelosRetorno()` e `carregarHoje()`. |
+
+---
+
+## 2. Regra Obrigatória da Allowlist `ESTATICOS`
+
+O servidor da porta `8000` **não** serve arquivos arbitrários da pasta `static/`. Ele só responde para caminhos listados explicitamente em `leadflow/http/base.py` (`ESTATICOS`).
+
+Ao adicionar ou renomear qualquer `.css` ou `.js`:
+1. Atualize `ESTATICOS` em `leadflow/http/base.py`.
+2. Atualize a tag `<link>` ou `<script>` em `index.html`.
+3. Rode `python -m unittest discover -v` — `tests/test_arquitetura.py` garante sincronismo bidirecional entre `ESTATICOS`, `index.html` e os arquivos em disco.
+
+---
+
+## 3. Contratos Globais e Armazenamento
+
+### Contrato de `abrirWhatsApp(alvo, texto)` (`core.js`)
+Definida em um único lugar (`core.js`). Aceita tanto:
+- uma string de número normalizado (`"5514999999999"`), usada em `prospeccao/rapida.js`, quanto
+- um objeto `lead` (`alvo?.whatsapp`), usado em `leads.js`, `detalhe.js`, `ia.js` e `hoje.js`.
+
+**Nunca** crie uma segunda definição global `abrirWhatsApp` em outro script.
+
+### `localStorage` vs `/api/config` (Banco SQLite)
+
+| Onde fica | Chaves | Uso |
+| --- | --- | --- |
+| Banco (`GET/POST /api/config`) | `vendedor`, `abrir_em`, `min_nota`, `min_avaliacoes`, `limite_global`, `horario_*`, `dias_uteis`, `cadencia_followup`, `auto_*`, `pausar_ao_desconectar` | Persiste no `leads.db` entre navegadores/reinícios. (`vendedor` antigo no `localStorage` é migrado automaticamente no primeiro `carregarConfig()`.) |
+| `localStorage` (só neste navegador) | `msgFixa`, `msgRetorno`, `msgRetornoFrio` | Mensagem fixa de 1ª abordagem e fallbacks locais de retorno (quando não há modelo na Biblioteca). |
+| `localStorage` | `notaAlta`, `minAvaliacoes`, `soWhatsapp`, `esconderAbordados`, `esconderSemInteresse`, `fixaNaBiblioteca` | Preferências visuais de filtros/exibição e flag de migração da mensagem fixa para a Biblioteca. |
+| `localStorage` | `siteExemplo:<place_id>` | Se o usuário marcou "Já tenho um site exemplo pronto" e o link dele. |
+| `localStorage` | `textoAberto:<item_id>` | Rascunho do texto aberto na Prospecção Rápida (apagado ao confirmar/desistir/pular). |
+
+---
+
+## 4. Atalhos de Teclado
+
+- **Diálogo `#confirmar` (`detalhe.js`):** `Enter` (fora de `<textarea>`) confirma "Sim, enviei"; `Esc` fecha ("Não enviei").
+- **Prospecção Rápida (`prospeccao/rapida.js`):**
+  - Estado `pronto`: `Enter` abre WhatsApp, `P` abre motivos de pular, `D` alterna detalhes do lead, `Ctrl+Enter` foca editor de texto, `?` exibe ajuda de atalhos.
+  - Estado `aguardando`: `Enter` confirma envio ("Sim, enviei"), `Esc` desiste (volta para `pendente`).
+  - Estado `pular`: `1`..`4` seleciona o motivo (`numero_errado`, `fora_do_perfil`, `depois`, `ja_falei`).

@@ -1,0 +1,199 @@
+# Regras de Negócio e Invariantes Críticas
+
+Este é o documento mais importante para evitar regressões graves (duplicidade de envios, banimento de chip, perda de faturamento ou quebra de cadência). **Leia a seção correspondente antes de alterar qualquer lógica.**
+
+---
+
+## 1. Classificação de Leads e Prioridade (`leadflow/leads/classificacao.py`, `prospeccao/fila.py`)
+
+### Classificação de presença online
+- Apenas empresas com `businessStatus == "OPERATIONAL"` (ou ausente) são importadas.
+- Sem `websiteUri` → `sem_site`.
+- Domínio em `config.REDES_SOCIAIS` (Instagram, Facebook, WhatsApp, Linktree, TikTok, etc.) → `so_rede_social`.
+- Outro domínio → `checar_site()` baixa o HTML (até 300 KB, fallback SSL sem verificação se `SSLError`):
+  - HTTP `401`, `403`, `429`, `503` são tratados como bloqueio anti-robô (retorna lista vazia = empresa descartada para não gerar falso positivo).
+  - Outros erros HTTP ou falha de rede → `fora do ar`.
+  - HTML analisado por `analisar_html()`: sem HTTPS (`http://`), sem `<meta name="viewport">`, copyright com ano `<= ano_atual - 3`, ou hospedado em `config.PLATAFORMAS_GRATIS` (Wix, Blogspot, Netlify, Vercel, etc.).
+  - Se houver 1+ problemas → `site_ruim`; se 0 problemas → empresa ignorada na busca.
+
+### Normalização de WhatsApp (`classificacao.whatsapp`)
+- Remove não-dígitos; remove prefixo `55` se tiver 12 ou 13 dígitos; remove zeros à esquerda.
+- Só retorna `"55" + d` se `len(d) == 11` e `d[2] == "9"` (celular brasileiro). Telefones fixos ou inválidos retornam `None` (armazenado como `destinatario = ''`).
+
+### Fórmula de Prioridade (0 a 100)
+```text
+pontos = min(log10(avaliacoes + 1) / log10(301), 1) * 40
+       + (15 se nota >= 4.5 else 8 se nota >= 4.0 else 0)
+       + (25 se tem_whatsapp else 0)
+       + {so_rede_social: 20, site_ruim: 15, sem_site: 10}[tipo]
+```
+
+### Filtro de Qualificação Mínima (`cfg_prosp.atende_minimo`)
+- `min_nota` (padrão `4.5`): comparação **estritamente maior** (`nota > min_nota`). Nota igual a `4.5` ou `None` **não passa**.
+- `min_avaliacoes` (padrão `50`): comparação **maior ou igual** (`avaliacoes >= min_avaliacoes`).
+- No disparo automático, leads abaixo do mínimo são **pulados sem bloqueio definitivo** (caso o usuário reduza o mínimo depois, voltam a ficar elegíveis).
+
+---
+
+## 2. Ciclo de Vida do Lead (`config.STATUS`)
+
+Valores válidos: `novo`, `contatado`, `respondeu`, `interessado`, `negociando`, `vendido`, `sem interesse`.
+Leads quentes (`STATUS_QUENTES`): `negociando`, `interessado`, `respondeu`.
+
+Transições automáticas importantes:
+- **Confirmação de envio (`confirmar_envio`):** apenas `novo → contatado`; outros status permanecem inalterados. Atualiza `ultimo_contato = hoje` e recalcula `proximo_contato`.
+- **Desfazer envio manual (`desfazer_envio`):** se não sobrar outro envio confirmado e o número deixar de estar abordado e `status == 'contatado'`, volta para `novo` e limpa `ultimo_contato`/`proximo_contato`.
+- **Resposta recebida (`/api/auto/resposta`):**
+  - Se for **descadastro** (`eh_descadastro()`): grava `destinatarios.contato = 'negada'`, bloqueia itens pendentes (e áudios abertos com `audio_preparado=0`), e se `status != 'vendido'` muda para `sem interesse` com `proximo_contato = ''` ("Sem retorno").
+  - Se **não** for descadastro: promove `novo | contatado | sem interesse → respondeu`, puxa `proximo_contato = hoje` (se não for `vendido` e estiver vazio ou no futuro) e bloqueia itens pendentes de `abordagem` desse destinatário.
+- **Mudança manual para `sem interesse` (`atualizar_lead`):** se o payload não trouxer `proximo_contato` explícito e o lead estiver sem retorno ou vencido, agenda automaticamente via `dias_proximo_followup`. Passar `proximo_contato: ""` explicitamente desativa retornos futuros ("Sem retorno").
+- **Mudança para `vendido` (`atualizar_lead`):** exige `venda` válida no payload ou registro prévio em `vendas`; caso contrário levanta `VendaInvalida("venda_sem_valor")` sem alterar o status.
+
+---
+
+## 3. Regra de Ouro de Envio e Anti-Duplicação
+
+1. **Abrir WhatsApp ou copiar texto NUNCA conta como envio:**
+   - No modo manual (WhatsApp / Assistente IA / Prospecção rápida), abrir o link gera apenas intenção; o banco só marca `situacao='enviada'` e `destinatarios.primeira_abordagem_em` quando o usuário clica **"Sim, enviei"** (`confirmar_envio` / `confirmar_item`).
+   - Mensagens salvas pelo rascunho do assistente entram com `origem='assistente', situacao='nao_confirmada'`.
+2. **Idempotência obrigatória:**
+   - `confirmar_envio` verifica `mensagens.chave` antes de inserir; chamada repetida com a mesma `chave` retorna `repetida: True` sem duplicar linha, evento ou contador.
+   - `id_externo` é único globalmente (`idx_mensagens_id_externo`); tentar associar o mesmo `id_externo` a outra `chave` retorna `409 id_externo`.
+3. **Bloqueio de reabordagem por número (`destinatarios`):**
+   - A trava é por **telefone normalizado (`destinatario`)**, não apenas por `place_id`. Se duas empresas compartilham o mesmo celular, abordar uma bloqueia automaticamente itens `pendente` de `abordagem` em outras campanhas (`motivo='ja_abordado'`).
+   - Nenhum destinatário com item `aberto` ou `incerto` em qualquer campanha recebe nova reserva (manual ou automática).
+4. **Proibição de desfazer envios da Evolution:**
+   - `desfazer_envio` filtra `canal IS NOT 'evolution'`. Envios automáticos já saíram pelo chip e jamais podem ser desfeitos como se não tivessem ocorrido.
+
+---
+
+## 4. Máquina de Estados da Fila (`fila`)
+
+```mermaid
+stateDiagram-v2
+    [*] --> pendente
+    pendente --> aberto : "abrir_item (manual) / reservar (auto)"
+    pendente --> pulado : "pular_item (numero_errado | fora_do_perfil)"
+    pendente --> bloqueado : "motivo_bloqueio | site_recusado | dados_incompletos | descadastro | resposta"
+
+    aberto --> enviado : "confirmar_item / confirmar (auto)"
+    aberto --> pendente : "desistir_item (manual) | erro_envio (auto abordagem/audio) | audio nao preparado > 10m"
+    aberto --> pulado : "pular_item (manual) | erro_envio (auto followup)"
+    aberto --> bloqueado : "sem_whatsapp | audio_indisponivel | descadastro (se audio_preparado=0)"
+    aberto --> incerto : "auto aberto ha >= 10 min (exceto audio nao preparado)"
+
+    incerto --> enviado : "confirmar tardio / resolver_incerto(saiu=True)"
+    incerto --> pendente : "resolver_incerto(saiu=False) em abordagem/audio"
+    incerto --> pulado : "resolver_incerto(saiu=False) em followup"
+
+    enviado --> pendente : "desfazer_envio (SOMENTE manual, campanha nao encerrada)"
+    enviado --> bloqueado : "desfazer_envio (manual, campanha encerrada)"
+```
+
+Regras da revisão de site (`site_ruim`):
+- Leads `site_ruim` entram na fila com `site_decisao = ''`.
+- O disparo automático **pula** (não bloqueia) enquanto `site_decisao == ''`.
+- Se `site_decisao == 'nao_mandar'`, bloqueia o item com `motivo = 'site_recusado'`.
+- Só dispara quando `site_decisao == 'mandar'`.
+
+---
+
+## 5. Disparo Automático: Prioridade, Limites, Janelas e Pausas (`leadflow/automacao/`)
+
+### Ordem exata de `automacao.reservar(con, instante, rng)`
+1. `marcar_incertos(con, instante)`: itens `automatico=1, estado='aberto'` com `aberto_em < instante - 10 min`:
+   - Se `tipo='audio'` e `audio_preparado=0` → **volta para `pendente`** (o arquivo ainda não foi entregue ao n8n, certeza de que não saiu).
+   - Todos os outros → viram **`incerto`** (aparecem em "Não sei se saiu" para conferência manual; **nunca** reenviados automaticamente).
+2. Checa conexão do chip (`conexao_estado`):
+   - `connecting` por `< 5 min` → `{ nada: true, motivo: "conectando" }` (HTTP traduz para `"desconectado"`).
+   - `connecting` por `>= 5 min` → pausa campanhas automáticas (se `pausar_ao_desconectar`) e retorna `desconectado`.
+   - `!= "open"` → `desconectado`.
+3. Carrega campanhas `modo='automatico' AND estado='ativa'`, ordenadas por menor quantidade de envios hoje (rodízio justo) e `c.id`. Verifica se há campanha ativa ou `auto_followup_ativo` configurado (`sem_campanha`).
+4. Checa janela (`auto_dias` e `auto_janelas`, `inicio <= hora < fim` → `fora_da_janela`).
+5. Checa intervalo sorteado (`proximo_envio_em > instante` → `intervalo`).
+6. Checa concorrência: se existir item `tipo='audio'` aberto → `envio_em_andamento`.
+7. **Prioridade 1 — Áudio PTT (`_reservar_audio`):**
+   - **Ignora o limite diário de abordagens frias** (é resposta a um lead que acabou de responder).
+   - Se já houver outro item aberto (`abertos`), espera (`envio_em_andamento`).
+   - Seleciona o primeiro `fila.tipo='audio', estado='pendente'` com campanha ativa, áudio não arquivado, `destinatarios.contato <> 'negada'`, `destinatarios.audio = 'aceito'`, lead não vendido e sem item `aberto`/`incerto` para o telefone.
+8. **Limite diário do chip (`_envios_do_chip_hoje` >= `auto_limite_diario`):**
+   - Conta `fila` com `automatico=1, tipo<>'audio', estado IN ('aberto','incerto','enviado')` do dia **+** eventos órfãos de campanhas excluídas (`campanha_id IS NULL AND tipo IN ('abordado','retorno')` com `reserva_em` no dia).
+   - Áudios **não** consomem esse limite.
+9. **Prioridade 2 — Abordagem de campanha (`_reserva_campanha`):**
+   - Filtra campanhas com saldo (`_limite_fila` respeita `campanha.limite_diario` e `config.limite_global`).
+   - Pula leads abaixo de `atende_minimo` ou `site_ruim` sem aprovação; bloqueia por `motivo_bloqueio`, `site_recusado` ou `dados_incompletos` (variável faltando no modelo).
+10. **Prioridade 3 — Follow-up automático (`_reservar_followup`):**
+    - Só roda quando `auto_followup_ativo == True` e nenhuma abordagem saiu na rodada.
+
+### Gatilhos de Pausa Automática (`pausar_automaticas`)
+
+| Gatilho | `pausa_motivo` | Também desliga `auto_followup_ativo`? |
+| --- | --- | --- |
+| `conexao_estado == 'close'` (se `pausar_ao_desconectar=True`) | `desconectado` | Não |
+| `conexao_estado == 'connecting'` por `>= 5 min` (se `pausar_ao_desconectar=True`) | `desconectado` | Não |
+| `falhas_seguidas >= 3` em `falhou(motivo='erro_envio')` | `erros` | **Sim** (`auto_followup_pausa='erros'`) |
+| `>= 3` destinatários distintos com evento `descadastro` no mesmo dia | `descadastros` | **Sim** (`auto_followup_pausa='descadastros'`) |
+| Arquivo de áudio ausente ou alterado (bytes/SHA-256) em `preparar_audio` | `arquivo_audio` (só na campanha afetada) | Não |
+
+Nota: qualquer confirmação nova em `automacao.confirmar()` zera `falhas_seguidas = 0`. Retomar campanha exige ação explícita do usuário (`Iniciar`) e chip `open`.
+
+---
+
+## 6. Fluxo Completo de Áudio PTT (`audios.py`, `respostas.py`, `disparo.py`)
+
+1. **Cadastro / Upload:** apenas extensões `ogg`, `opus`, `mp3`, `m4a`, `wav`, tamanho `1 byte .. 10 MB`, com validação obrigatória de *magic bytes* (`OggS`, `RIFF/WAVE`, `ftyp`, `ID3` ou frame sync MP3). Grava nome aleatório em `audios/` + `bytes` + `sha256`.
+2. **Primeira abordagem com áudio vinculado:** quando a campanha automática tem `audio_id` ativo, a confirmação da abordagem grava `mensagens.etapa = 'pedido_audio'` e `destinatarios.audio = 'pedido'`.
+3. **Resposta do cliente (`_registrar_resposta_audio`):**
+   - Ignora se último envio já foi `tipo='audio'` ou `etapa='pos_audio'`.
+   - Se a resposta casar integralmente com `_RECUSA_AUDIO` (ex.: "não obrigado", "prefiro texto", "sem interesse") → marca `destinatarios.audio = 'recusado'` e bloqueia item `audio` pendente/aberto não preparado.
+   - Caso contrário (qualquer resposta positiva/neutra à primeira abordagem de campanha automática com áudio ativo, e sem descadastro) → insere item `tipo='audio'` na `fila` (`ON CONFLICT DO NOTHING`), marca `destinatarios.audio = 'aceito'` e registra evento `audio_aceito`.
+4. **Preparo (`preparar_audio`):**
+   - Precisa ocorrer em **menos de 2 minutos** após `aberto_em` e com `audio_preparado == 0`.
+   - Revalida campanha ativa, conexão `open`, destinatário `aceito`, lead não vendido e integridade SHA-256 + bytes do arquivo em disco.
+   - Se o arquivo mudou/sumiu: devolve item à fila, pausa a campanha (`arquivo_audio`) e lança `409 audio_indisponivel`.
+   - Se válido: marca `audio_preparado = 1` e devolve `{ "audio": "<base64>" }`.
+5. **Confirmação:** exige `audio_preparado == 1` (salvo se já `enviado`), grava `mensagens.tipo = 'audio'`, `etapa = 'pos_audio'`, `audio_id` e evento `pos_audio`.
+
+---
+
+## 7. Cadência e Follow-up Automático (`modelos.py`, `disparo.py`)
+
+Existem **dois modos** (selecionados automaticamente):
+
+### Modo 1 — Marcos por dia (preferencial, quando existem modelos `etapa='retorno'` ativos com `dias_retorno`)
+- Ex.: modelos cadastrados para `3`, `5`, `7`, `15`, `30` dias.
+- Conta dias a partir de `data_primeira_abordagem(con, place_id, destinatario)`.
+- Elegíveis: `status='contatado'` (sem nenhuma mensagem recebida do cliente) ou `status='sem interesse'` (quando `auto_followup_sem_interesse=True`).
+- **Travas obrigatórias:**
+  - `proximo_contato <> ''` ("Sem retorno" nunca dispara).
+  - `destinatarios.contato <> 'negada'` e `atende_minimo(lead, config)`.
+  - Nunca dispara duas vezes no mesmo dia (`ultimo_contato >= hoje`).
+  - Para `status == 'sem interesse'`, só considera marcos `>= auto_followup_sem_interesse_min_dias` (padrão **30 dias**).
+  - Escolhe o **maior** marco vencido (`max(devidos)`), evitando spam de marcos atrasados, e exige intervalo mínimo `gap_min = min(2, marco - max_enviado)` dias desde o último contato.
+- Ao confirmar envio, `confirmar_envio()` agenda o próximo marco automaticamente (ou limpa `proximo_contato = ''` após o último marco).
+
+### Modo 2 — Fallback (modelo único `auto_followup_modelo_id`)
+- Usado apenas se não houver nenhum modelo com `dias_retorno`.
+- Exige `toques < auto_followup_max_toques`, `proximo_contato <= hoje` e `ultimo_contato <= hoje - auto_followup_dias`.
+
+---
+
+## 8. Vendas e Mensalidades (`leadflow/vendas.py`)
+
+- **Unidade monetária:** sempre `int` em centavos (`valor_site >= 1`, `mensalidade >= 0`).
+- **Criação vs Edição:** primeira gravação exige `valor_site`; atualizações subsequentes são parciais.
+- **Contagem de mensalidades (`meses_de_mensalidade`):**
+  - Começa a contar no **mês seguinte** a `vendido_em` (no mês da venda entra só `valor_site`).
+  - O mês de `mensalidade_fim` **ainda conta** no total e no mês corrente.
+  - Se encerrada no mesmo mês da venda → `0` meses pagos.
+  - Mensalidades com `mensalidade_fim` preenchido **saem imediatamente de `ativas`** (MRR recorrente), mesmo que ainda paguem o mês atual.
+- Apenas leads com `leads.status == 'vendido'` entram nos cálculos de `vendas.resumo()`. Leads vendidos antigos sem linha em `vendas` aparecem em `sem_valor`.
+
+---
+
+## 9. Assistente de IA (`leadflow/ia/`)
+
+- `prompts.py` injeta o perfil do vendedor, dados do lead, histórico recente (até 10 mensagens, excluindo `desfeita`), regras anti-alucinação (não inventar endereço/preço/prazo), diagnóstico antes do preço, uma pergunta por mensagem e opção de site exemplo pronto (`site_exemplo`).
+- `acao == 'exemplo'` persiste o JSON validado em `leads.exemplo` para que abrir `/exemplo/<place_id>` várias vezes não faça novas chamadas pagas à API River.
+- `separar_versoes()` divide respostas com marcador `===` (para `mensagem`, `followup`, `resposta`).
+- **No frontend (`static/js/ia.js`):** chamadas concorrentes são protegidas contra race condition por contador sequencial `iaPedido` e `AbortController` (`iaControle`) — respostas antigas de outro lead ou clique anterior são canceladas/descartadas.

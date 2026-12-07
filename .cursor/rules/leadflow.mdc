@@ -1,0 +1,11 @@
+---
+description: Diretrizes arquiteturais e regras invioláveis do projeto LeadFlow (ponteiro para AGENTS.md).
+alwaysApply: true
+---
+
+A fonte única de verdade deste repositório é `AGENTS.md` na raiz do projeto.
+
+Antes de editar qualquer arquivo:
+1. Leia `AGENTS.md` completamente.
+2. Consulte o arquivo correspondente em `docs/` conforme o Roteador de Leitura de `AGENTS.md`.
+3. Não adicione dependências Python externas nem build step no frontend; valide sempre com `python -m unittest discover -v`.
