@@ -914,7 +914,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         if url.path == "/":
-            return self.responder(200, (PASTA / "index.html").read_bytes(), "text/html; charset=utf-8")
+            return self.responder(200, (PASTA / "index.html").read_bytes(), "text/html; charset=utf-8",
+                                  {"Cache-Control": "no-store"})
         if url.path.startswith("/static/"):
             nome = url.path.removeprefix("/static/")
             tipo = ESTATICOS.get(nome)
@@ -924,7 +925,7 @@ class Handler(BaseHTTPRequestHandler):
                 arquivo = (PASTA / "static" / nome).read_bytes()
             except (FileNotFoundError, IsADirectoryError):
                 return self.erro(404, "nao_encontrado", "Arquivo não encontrado.")
-            return self.responder(200, arquivo, tipo)
+            return self.responder(200, arquivo, tipo, {"Cache-Control": "no-store"})
         if url.path == "/api/config":
             with closing(conectar()) as con:
                 dados = prospeccao.ler_config(con)
@@ -948,8 +949,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.responder(200, modelos)
         if url.path == "/api/audios":
             with closing(conectar()) as con:
-                audios = prospeccao.listar_audios(con)
+                audios = prospeccao.listar_audios(con, q.get("arquivados") == "1")
             return self.responder(200, audios)
+        m = re.fullmatch(r"/api/audios/([0-9]+)/arquivo", url.path)
+        if m:
+            audio_id = id_sqlite(m[1])
+            if audio_id is None:
+                return self.erro(404, "audio_inexistente", "Áudio não encontrado.")
+            try:
+                with closing(conectar()) as con:
+                    encontrado = prospeccao.arquivo_audio(con, audio_id)
+            except ValueError as e:
+                return self.erro(409, "arquivo_audio", str(e))
+            if encontrado is None:
+                return self.erro(404, "audio_inexistente", "Áudio não encontrado.")
+            dados, mime = encontrado
+            return self.responder(200, dados, mime, {"Cache-Control": "no-store"})
         if url.path == "/api/campanhas":
             with closing(conectar()) as con:
                 campanhas = prospeccao.listar_campanhas(con)
@@ -1076,11 +1091,13 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/audios":
             try:
                 if self.headers.get_content_type() == "application/octet-stream":
-                    arquivo = urllib.parse.parse_qs(url.query).get("arquivo", [None])[0]
+                    qs = urllib.parse.parse_qs(url.query)
+                    arquivo = qs.get("arquivo", [None])[0]
+                    nome_audio = qs.get("nome", [None])[0]
                     erro = ErroHTTP(400, "audio_invalido", "O arquivo de áudio chegou incompleto.")
                     corpo = self.ler_corpo(prospeccao.LIMITE_AUDIO, erro, "O áudio excede o limite de 10 MB.")
                     with closing(conectar()) as con:
-                        audio = prospeccao.salvar_upload_audio(con, arquivo, corpo)
+                        audio = prospeccao.salvar_upload_audio(con, arquivo, corpo, nome=nome_audio)
                     return self.responder(200, audio)
                 d = self.ler_json()
                 with closing(conectar()) as con:
@@ -1090,6 +1107,17 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.erro(400, "audio_invalido", str(e))
             return self.responder(200, {"id": audio_id})
+        m = re.fullmatch(r"/api/audios/([0-9]+)", url.path)
+        if m:
+            audio_id = id_sqlite(m[1])
+            d = self.ler_json()
+            try:
+                with closing(conectar()) as con:
+                    if audio_id is None or not prospeccao.editar_audio(con, audio_id, d):
+                        return self.erro(404, "audio_inexistente", "Áudio não encontrado.")
+            except ValueError as e:
+                return self.erro(400, "audio_invalido", str(e))
+            return self.responder(200, {"ok": True})
         m = re.fullmatch(r"/api/modelos(?:/([0-9]+))?", url.path)
         if m:
             d = self.ler_json()

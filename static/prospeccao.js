@@ -69,7 +69,7 @@ function comIcones(raiz) {
 const ABAS_PROSP = ativa => `
   <div class="abas-sub" role="tablist" aria-label="Seções de prospecção">
     <button type="button" role="tab" aria-selected="${ativa === "prospeccao"}" data-ir="prospeccao">Campanhas</button>
-    <button type="button" role="tab" aria-selected="${ativa === "biblioteca"}" data-ir="biblioteca">Biblioteca de mensagens</button>
+    <button type="button" role="tab" aria-selected="${ativa === "biblioteca"}" data-ir="biblioteca">Biblioteca de mensagens e áudios</button>
   </div>`;
 
 $("telaProsp").innerHTML = `
@@ -91,11 +91,26 @@ $("telaBiblio").innerHTML = `
   <header>
     <div class="titulo">
       <h1>Prospecção</h1>
-      <p class="lead-sub">Mensagens prontas para as campanhas e os retornos. Os áudios entram aqui na próxima etapa.</p>
+      <p class="lead-sub">Mensagens e áudios prontos para as campanhas e os retornos.</p>
     </div>
-    <div class="acoes-topo"><button class="btn primario" id="bNova" data-ico="livro">Nova mensagem</button></div>
+    <div class="acoes-topo">
+      <button class="btn" id="bNovoAudio" type="button">Anexar áudio</button>
+      <input id="bArquivoAudio" type="file" accept=".ogg,.opus,.mp3,.m4a,.wav" hidden>
+      <button class="btn primario" id="bNova" data-ico="livro">Nova mensagem</button>
+    </div>
   </header>
   ${ABAS_PROSP("biblioteca")}
+  <section class="audios-sec" id="bAudiosSec" aria-label="Áudios das campanhas">
+    <div class="audios-topo">
+      <div>
+        <h2>Áudios para envio automático</h2>
+        <p class="sub">Anexe seu áudio (.ogg, .opus, .mp3, .m4a ou .wav até 10 MB) e depois selecione ele na campanha. Ele sai como mensagem de voz nativa no WhatsApp.</p>
+      </div>
+      <button class="btn" id="bNovoAudioSec" type="button">Anexar áudio</button>
+    </div>
+    <p class="sub" id="bAudioEstado" role="status"></p>
+    <div class="grade-audios" id="bAudiosLista"></div>
+  </section>
   <div class="seq-ret" id="bSequencia" aria-label="Sequência de retornos por dia"></div>
   <div class="ferramentas">
     <select id="bEtapa" aria-label="Etapa"><option value="">Todas as etapas</option></select>
@@ -170,11 +185,17 @@ document.body.insertAdjacentHTML("beforeend", `
   <p class="sub" id="cFixos" hidden>Os filtros ficam como na criação. Para incluir leads novos que passaram a se encaixar, use Atualizar fila no cartão da campanha.</p>
   <div class="linha-rot"><label for="cModelo">Mensagem de abordagem</label><button type="button" id="cNovaMsg">Nova mensagem</button></div>
   <select id="cModelo"></select>
-  <div class="linha-rot"><label for="cAudio">Áudio da campanha</label><button type="button" id="cEnviarAudio">Enviar áudio</button></div>
-  <input id="cArquivoAudio" type="file" accept=".ogg,.opus,.mp3,.m4a,.wav" hidden>
-  <select id="cAudio" aria-describedby="cAudioAjuda"></select>
-  <span class="sub" id="cAudioAjuda">Campanhas automáticas enviam o áudio após o aceite do lead. Limite de 10 MB por arquivo.</span>
-  <span class="sub" id="cAudioEstado" role="status"></span>
+  <div class="audio-box">
+    <label for="cAudio">Áudio da campanha (enviado como mensagem de voz)</label>
+    <div class="audio-linha">
+      <select id="cAudio" aria-describedby="cAudioAjuda"></select>
+      <button type="button" class="btn" id="cEnviarAudio">Anexar áudio</button>
+    </div>
+    <input id="cArquivoAudio" type="file" accept=".ogg,.opus,.mp3,.m4a,.wav" hidden>
+    <audio id="cAudioPlayer" class="audio-player" controls preload="none" hidden></audio>
+    <span class="sub" id="cAudioAjuda">Campanhas automáticas perguntam se podem mandar áudio e enviam como mensagem de voz assim que o lead aceitar. Formatos: OGG, OPUS, MP3, M4A ou WAV (até 10 MB).</span>
+    <span class="sub" id="cAudioEstado" role="status"></span>
+  </div>
   <label id="cPreviaRot">Prévia</label>
   <p class="previa" id="cPrevia" aria-labelledby="cPreviaRot"></p>
   <label for="cLimite">Limite de primeiras mensagens por dia</label>
@@ -318,23 +339,105 @@ function renderizarSequenciaRetornos(retornosAtivos) {
   );
 }
 
+function formatarBytes(n) {
+  if (!n || n < 1024) return `${n || 0} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+}
+
+function cartaoAudio(a) {
+  const info = [a.formato && a.formato.toUpperCase(), a.bytes && formatarBytes(a.bytes)].filter(Boolean).join(" · ");
+  return el("article", {className:"cartao-p audio-card" + (a.arquivado ? " apagado" : "")},
+    el("div", {className:"topo"},
+      el("h3", {textContent:a.nome}),
+      info && el("span", {className:"selo etapa", textContent:info})),
+    el("audio", {className:"audio-player", controls:true, preload:"none", src:`/api/audios/${a.id}/arquivo`}),
+    el("div", {className:"botoes"},
+      el("button", {className:"btn", type:"button", textContent:"Renomear", onclick: () => renomearAudio(a)}),
+      el("button", {className:"btn", type:"button", textContent:a.arquivado ? "Restaurar" : "Arquivar",
+        onclick: () => arquivarAudio(a, !a.arquivado)})));
+}
+
+async function renomearAudio(a) {
+  const novo = prompt("Novo nome para o áudio:", a.nome);
+  if (novo === null || !novo.trim() || novo.trim() === a.nome) return;
+  try { await api(`/api/audios/${a.id}`, {nome:novo.trim()}); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  aviso(`Áudio renomeado para "${novo.trim()}".`);
+  carregarBiblioteca();
+}
+
+async function arquivarAudio(a, arquivar) {
+  try { await api(`/api/audios/${a.id}`, {arquivado:arquivar}); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  carregarBiblioteca();
+  aviso(arquivar ? `Áudio "${a.nome}" arquivado.` : `Áudio "${a.nome}" restaurado.`,
+        {acao:{rotulo:"Desfazer", fn: () => arquivarAudio(a, !arquivar)}});
+}
+
+function renderizarAudiosBiblioteca(audios) {
+  const arquivados = $("bVer").value === "1";
+  if (!audios.length) {
+    $("bAudiosLista").replaceChildren(el("div", {className:"vazio-audio"},
+      el("span", {className:"sub", textContent: arquivados
+        ? "Nenhum áudio arquivado."
+        : "Nenhum áudio anexado ainda. Clique em \"Anexar áudio\" para subir seu arquivo (.ogg, .mp3, .m4a ou .wav)."})));
+    return;
+  }
+  $("bAudiosLista").replaceChildren(...audios.map(cartaoAudio));
+}
+
+async function enviarAudioBiblioteca(arquivo) {
+  if (!arquivo) return;
+  const estado = $("bAudioEstado");
+  if (!arquivo.size || arquivo.size > 10 * 1024 * 1024) {
+    estado.textContent = "Escolha um arquivo de áudio de até 10 MB.";
+    return;
+  }
+  $("bNovoAudio").disabled = true;
+  $("bNovoAudioSec").disabled = true;
+  estado.textContent = `Enviando "${arquivo.name}"…`;
+  try {
+    const audio = await api(`/api/audios?${new URLSearchParams({arquivo:arquivo.name})}`, arquivo);
+    estado.textContent = "";
+    aviso(`Áudio "${audio.nome}" anexado! Agora você já pode escolher ele em qualquer campanha.`);
+    if ($("bVer").value === "1") $("bVer").value = "0";
+    carregarBiblioteca();
+  } catch (e) {
+    estado.textContent = e.message;
+    aviso(e.message, {erro:true});
+  } finally {
+    $("bNovoAudio").disabled = false;
+    $("bNovoAudioSec").disabled = false;
+  }
+}
+
+$("bNovoAudio").onclick = $("bNovoAudioSec").onclick = () => $("bArquivoAudio").click();
+$("bArquivoAudio").onchange = () => {
+  const arquivo = $("bArquivoAudio").files[0];
+  $("bArquivoAudio").value = "";
+  enviarAudioBiblioteca(arquivo);
+};
+
 async function carregarBiblioteca() {
   $("bDia").hidden = $("bEtapa").value !== "retorno";
   if ($("bEtapa").value !== "retorno") $("bDia").value = "";
-  let modelos, retornosAtivos = [];
+  let modelos, retornosAtivos = [], audios = [];
   try {
     await garantirFixa();
     const q = new URLSearchParams({arquivados:$("bVer").value});
     if ($("bEtapa").value) q.set("etapa", $("bEtapa").value);
     if ($("bEtapa").value === "retorno" && $("bDia").value) q.set("dias_retorno", $("bDia").value);
-    [modelos, retornosAtivos] = await Promise.all([
+    [modelos, retornosAtivos, audios] = await Promise.all([
       api("/api/modelos?" + q),
       api("/api/modelos?etapa=retorno"),
+      api(`/api/audios?arquivados=${$("bVer").value}`),
     ]);
   } catch (e) {
     $("bLista").replaceChildren(el("p", {className:"vazio-p erro", textContent:e.message}));
     return;
   }
+  renderizarAudiosBiblioteca(audios);
   renderizarSequenciaRetornos(retornosAtivos);
   if (!modelos.length) {
     const arquivadas = $("bVer").value === "1";
@@ -725,11 +828,36 @@ async function atualizarFila(c) {
 }
 
 async function carregarModelosAbordagem(manter = null) {
-  modelosAbordagem = await api("/api/modelos?etapa=abordagem");
-  const opcoesM = modelosAbordagem.map(m => el("option", {value:m.id, textContent:m.nome}));
+  const [abordagens, pedidosAudio] = await Promise.all([
+    api("/api/modelos?etapa=abordagem"),
+    api("/api/modelos?etapa=pedido_audio"),
+  ]);
+  modelosAbordagem = [...abordagens, ...pedidosAudio];
+  const opcoesM = modelosAbordagem.map(m => el("option", {
+    value:m.id,
+    textContent: m.etapa === "pedido_audio" ? `${m.nome} (Pedido de áudio)` : m.nome,
+  }));
   if (campEditada) opcoesM.unshift(el("option", {value:"", textContent:`Manter a atual: ${campEditada.modelo}`}));
   $("cModelo").replaceChildren(...opcoesM);
   if (manter != null) $("cModelo").value = manter;
+}
+
+function atualizarPlayerCampanha() {
+  const player = $("cAudioPlayer");
+  const id = $("cAudio").value;
+  const desabilitado = $("cAudio").selectedOptions[0]?.disabled;
+  if (!id || desabilitado) {
+    player.pause();
+    player.removeAttribute("src");
+    player.hidden = true;
+    return;
+  }
+  const src = `/api/audios/${id}/arquivo`;
+  if (player.getAttribute("src") !== src) {
+    player.pause();
+    player.src = src;
+  }
+  player.hidden = false;
 }
 
 async function abrirCampanha(c = null) {
@@ -747,6 +875,7 @@ async function abrirCampanha(c = null) {
   $("cAudio").replaceChildren(el("option", {value:"", textContent:"Sem áudio"}), ...opcoesAudio);
   $("cAudio").value = c?.audio_id ?? "";
   $("cAudioEstado").textContent = "";
+  atualizarPlayerCampanha();
   $("cTitulo").textContent = c ? "Editar campanha" : "Nova campanha";
   $("cSalvar").textContent = c ? "Salvar" : "Criar campanha";
   $("cSalvar").disabled = false;
@@ -833,7 +962,7 @@ function previaCampanha() {
   }
   const vs = versoes(m.texto);
   const pedirAudio = $("cModo").value === "automatico" && $("cAudio").value &&
-    !$("cAudio").selectedOptions[0]?.disabled;
+    !$("cAudio").selectedOptions[0]?.disabled && m.etapa !== "pedido_audio";
   $("cPreviaRot").textContent = l ? `Prévia com ${l.nome}` : "Prévia";
   $("cPrevia").textContent = preencher(vs[0] || "", l).pronto +
     (pedirAudio ? "\n\nPosso enviar um áudio?" : "") +
@@ -856,7 +985,8 @@ for (const id of ["cCid", "cTipo", "cNota", "cMinAval"])
   $(id).addEventListener("change", () => agendarPrevia());
 $("cMinAval").addEventListener("input", () => agendarPrevia(300));
 $("cModelo").onchange = previaCampanha;
-$("cAudio").onchange = previaCampanha;
+$("cAudio").onchange = () => { atualizarPlayerCampanha(); previaCampanha(); };
+$("cDlg").addEventListener("close", () => { $("cAudioPlayer").pause(); });
 $("cEnviarAudio").onclick = () => $("cArquivoAudio").click();
 $("cArquivoAudio").onchange = async () => {
   const arquivo = $("cArquivoAudio").files[0];
@@ -874,7 +1004,8 @@ $("cArquivoAudio").onchange = async () => {
     if (seletor.firstElementChild === primeiraOpcao && $("cDlg").open) {
       seletor.add(el("option", {value:audio.id, textContent:audio.nome}));
       seletor.value = audio.id;
-      estado.textContent = "Áudio enviado e selecionado.";
+      estado.textContent = "Áudio anexado e selecionado.";
+      atualizarPlayerCampanha();
       previaCampanha();
     } else {
       aviso("Áudio enviado para a biblioteca.");
@@ -888,7 +1019,7 @@ $("cArquivoAudio").onchange = async () => {
 };
 $("cNovaMsg").onclick = () => {
   aoSalvarModelo = async (id, etapa) => {
-    await carregarModelosAbordagem(etapa === "abordagem" ? id : null).catch(e => aviso(e.message, {erro:true}));
+    await carregarModelosAbordagem(["abordagem", "pedido_audio"].includes(etapa) ? id : null).catch(e => aviso(e.message, {erro:true}));
     previaCampanha();
   };
   editarModelo(null, "abordagem");

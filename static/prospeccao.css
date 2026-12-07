@@ -181,3 +181,21 @@ dialog.foco { width:min(880px,96vw); }
 .incertos .botoes { flex:none; gap:8px; margin:0; }
 .incertos .btn { padding:7px 12px; font-size:13.5px; }
 @media (max-width:760px) { .incertos li { flex-direction:column; } }
+
+/* biblioteca e anexo de áudios */
+.audios-sec { margin-top:18px; padding:18px 20px; background:var(--papel); border-radius:var(--r-cartao); box-shadow:var(--sombra); }
+.audios-topo { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+.audios-topo h2 { margin:0 0 2px; font-size:17px; font-weight:800; }
+.audios-topo .sub { margin:0; }
+.audios-topo .btn { flex:none; }
+.grade-audios { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr)); gap:12px; margin-top:12px; }
+.audio-card { padding:14px 16px; gap:10px; border:1px solid var(--campo); box-shadow:none; background:var(--lateral); }
+.audio-card h3 { margin:0; font-size:15.5px; font-weight:700; overflow-wrap:anywhere; }
+.audio-player { width:100%; height:36px; margin-top:2px; }
+.vazio-audio { grid-column:1 / -1; padding:12px 14px; border-radius:10px; border:1px dashed var(--campo); background:var(--lateral); }
+.audio-box { margin-top:12px; padding:12px 14px; border-radius:12px; background:var(--lateral); border:1px solid var(--campo); display:flex; flex-direction:column; gap:8px; }
+.audio-box > label { margin:0; }
+.audio-linha { display:flex; gap:8px; align-items:center; }
+.audio-linha select { flex:1; min-width:0; }
+.audio-linha .btn { flex:none; white-space:nowrap; }
+.audio-box .sub { margin:0; }

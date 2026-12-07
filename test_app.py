@@ -1014,6 +1014,43 @@ class TesteAutomacaoHTTP(BancoCampanhas):
         self.assertEqual(self.pedir(navegador, "GET", "/api/audios"), (200, []))
         self.assertFalse(pasta.exists())
 
+    def test_audio_player_renomear_arquivar_e_no_cache(self):
+        import http.client
+        from contextlib import closing
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        pasta = Path(self.enterContext(TemporaryDirectory())) / "audios"
+        self.enterContext(patch.object(self.app.prospeccao, "PASTA_AUDIOS", pasta))
+        navegador = self.servidor_navegador()
+        conteudo = b"OggS-audio-teste"
+        status, audio = self.pedir(navegador, "POST", "/api/audios?arquivo=oferta.ogg", conteudo,
+                                   **{"Content-Type": "application/octet-stream"})
+        self.assertEqual(status, 200)
+        self.assertEqual(audio["formato"], "ogg")
+        self.assertEqual(audio["bytes"], len(conteudo))
+        with closing(http.client.HTTPConnection("127.0.0.1", navegador, timeout=5)) as c:
+            c.request("GET", f'/api/audios/{audio["id"]}/arquivo')
+            r = c.getresponse()
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.getheader("Content-Type"), "audio/ogg")
+            self.assertEqual(r.read(), conteudo)
+            c.request("GET", "/static/prospeccao.js")
+            js = c.getresponse()
+            self.assertEqual(js.status, 200)
+            self.assertEqual(js.getheader("Cache-Control"), "no-store")
+            js.read()
+        self.assertEqual(self.pedir(navegador, "POST", f'/api/audios/{audio["id"]}', {"nome": "Pitch novo"})[0], 200)
+        self.assertEqual(self.pedir(navegador, "POST", f'/api/audios/{audio["id"]}', {"nome": "   "})[0], 400)
+        self.assertEqual(self.pedir(navegador, "POST", f'/api/audios/{audio["id"]}', {"arquivado": True})[0], 200)
+        self.assertEqual(self.pedir(navegador, "GET", "/api/audios"), (200, []))
+        status, arqs = self.pedir(navegador, "GET", "/api/audios?arquivados=1")
+        self.assertEqual(status, 200)
+        self.assertEqual([a["nome"] for a in arqs], ["Pitch novo"])
+        self.assertEqual(self.pedir(navegador, "POST", "/api/audios/99999", {"nome": "Nada"})[0], 404)
+        self.assertEqual(self.pedir(navegador, "GET", "/api/audios/99999/arquivo")[0], 404)
+
     def test_auto_falhou_e_conexao_validam_entrada(self):
         self.lead("a", 1)
         self.campanha_auto()

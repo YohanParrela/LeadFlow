@@ -1074,7 +1074,16 @@ def cadastrar_audio(con, nome, arquivo):
         return _inserir_audio(con, nome.strip(), arquivo, formato, dados)
 
 
-def salvar_upload_audio(con, arquivo, dados):
+AUDIO_MIMES = {
+    "ogg": "audio/ogg",
+    "opus": "audio/ogg",
+    "mp3": "audio/mpeg",
+    "m4a": "audio/mp4",
+    "wav": "audio/wav",
+}
+
+
+def salvar_upload_audio(con, arquivo, dados, nome=None):
     formato = _formato_audio(arquivo)
     if not 0 < len(dados) <= LIMITE_AUDIO:
         raise ValueError("Escolha um arquivo de áudio de até 10 MB.")
@@ -1091,8 +1100,8 @@ def salvar_upload_audio(con, arquivo, dados):
             }
     if not esperado:
         raise ValueError("O conteúdo do arquivo não corresponde ao formato de áudio.")
-    nome = Path(arquivo).stem.strip()
-    if not nome:
+    nome_limpo = nome.strip() if isinstance(nome, str) and nome.strip() else Path(arquivo).stem.strip()
+    if not nome_limpo:
         raise ValueError("Informe um nome para o arquivo de áudio.")
     PASTA_AUDIOS.mkdir(exist_ok=True)
     caminho = PASTA_AUDIOS / f"{secrets.token_hex(16)}.{formato}"
@@ -1101,17 +1110,34 @@ def salvar_upload_audio(con, arquivo, dados):
         with fonte:
             fonte.write(dados)
         with con:
-            audio_id = _inserir_audio(con, nome, caminho.name, formato, dados)
+            audio_id = _inserir_audio(con, nome_limpo, caminho.name, formato, dados)
     except BaseException:
         caminho.unlink(missing_ok=True)
         raise
-    return {"id": audio_id, "nome": nome}
+    return {"id": audio_id, "nome": nome_limpo, "formato": formato, "bytes": len(dados), "arquivado": 0}
 
 
-def listar_audios(con):
+def listar_audios(con, arquivados: bool = False):
     return [dict(audio) for audio in con.execute("""
-        SELECT id, nome FROM audios WHERE arquivado=0 ORDER BY nome COLLATE NOCASE, id
-    """)]
+        SELECT id, nome, formato, bytes, arquivado FROM audios
+        WHERE arquivado=? ORDER BY nome COLLATE NOCASE, id
+    """, (1 if arquivados else 0,))]
+
+
+def editar_audio(con, audio_id: int, dados: dict) -> bool:
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        atual = con.execute("SELECT nome, arquivado FROM audios WHERE id=?", (audio_id,)).fetchone()
+        if atual is None:
+            return False
+        nome = dados.get("nome", atual["nome"])
+        arquivado = dados.get("arquivado", atual["arquivado"])
+        if not isinstance(nome, str) or not nome.strip():
+            raise ValueError("Informe o nome do áudio.")
+        if type(arquivado) not in (bool, int) or arquivado not in (0, 1):
+            raise ValueError("Informe se o áudio está arquivado.")
+        con.execute("UPDATE audios SET nome=?, arquivado=? WHERE id=?", (nome.strip(), int(arquivado), audio_id))
+        return True
 
 
 def ler_audio_cadastrado(audio):
@@ -1119,6 +1145,14 @@ def ler_audio_cadastrado(audio):
     if len(dados) != audio["bytes"] or hashlib.sha256(dados).hexdigest() != audio["sha256"]:
         raise ValueError("O arquivo de áudio mudou depois do cadastro.")
     return dados
+
+
+def arquivo_audio(con, audio_id: int) -> tuple[bytes, str] | None:
+    audio = con.execute("SELECT * FROM audios WHERE id=?", (audio_id,)).fetchone()
+    if audio is None:
+        return None
+    dados = ler_audio_cadastrado(audio)
+    return dados, AUDIO_MIMES.get(audio["formato"], "application/octet-stream")
 
 
 def _validar_campos_campanha(con, dados):
