@@ -131,13 +131,22 @@ No celular do chip: WhatsApp → **Aparelhos conectados** → **Conectar aparelh
 Invoke-RestMethod -Method Delete -Uri http://127.0.0.1:8080/instance/delete/leadflow -Headers @{apikey="SUA_EVOLUTION_API_KEY"}
 ```
 
-### 5. Ligue o fluxo no n8n
+### 5. Ligue os fluxos no n8n
 
 ```powershell
 docker compose exec n8n n8n import:workflow --input=/fluxos/disparo.json
+docker compose exec n8n n8n import:workflow --input=/fluxos/respostas.json
 ```
 
-Abra <http://127.0.0.1:5679>, crie seu usuário do n8n (fica só no seu PC), abra o fluxo **LeadFlow · Disparo** e ative a chave **Active** no canto de cima.
+Abra <http://127.0.0.1:5679>, crie seu usuário do n8n (fica só no seu PC), abra **LeadFlow · Disparo** e **LeadFlow · Respostas** e ative os dois.
+
+Para a Evolution avisar o n8n quando um cliente responder (colocando o lead automaticamente em **Respondeu** na tela **Hoje**, salvando na conversa e detectando pedidos de descadastro), rode uma vez trocando `SUA_EVOLUTION_API_KEY`:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/webhook/set/leadflow -Headers @{apikey="SUA_EVOLUTION_API_KEY"} -ContentType "application/json" -Body '{"webhook":{"enabled":true,"url":"http://n8n:5678/webhook/leadflow-respostas","byEvents":false,"base64":false,"events":["MESSAGES_UPSERT"]}}'
+```
+
+Para ativar o **follow-up automático** (opcional, desligado por padrão), crie uma mensagem da etapa **Retorno** em **Prospecção → Biblioteca de mensagens** e ligue em **Configurações → Envio automático (chip)**. Ele só envia para leads em **Contatado** que ainda não responderam e respeita o limite diário do chip.
 
 **Nunca use "Retry" numa execução que falhou nem ligue "Retry On Fail" no nó de envio:** repetir pode mandar a mesma mensagem duas vezes. Se o envio der erro sem a certeza de que a mensagem não saiu (tempo esgotado, rede caída), o fluxo não devolve o lead para a fila. Depois de 10 minutos ele aparece em **Não sei se saiu** para você conferir no celular do chip.
 

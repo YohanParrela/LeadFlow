@@ -195,6 +195,219 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             self.assertEqual(app.resumo(con)["hoje"], 0)  # vendido sai do follow-up
             con.close()
 
+    def test_followup_sem_interesse(self):
+        import tempfile
+        from datetime import date, timedelta
+        from pathlib import Path
+        from unittest import mock
+        import app
+        hoje = date.today()
+        em_3_dias = (hoje + timedelta(days=app.DIAS_FOLLOWUP)).isoformat()
+        em_10_dias = (hoje + timedelta(days=10)).isoformat()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
+            con = app.conectar()
+            for pid in ("a", "b", "c"):
+                con.execute("INSERT INTO leads (place_id, nome, segmento, tipo) VALUES (?, ?, 'barbearia', 'sem_site')",
+                            (pid, pid.upper()))
+            con.commit()
+
+            # marcar sem interesse sem data agenda follow-up no prazo padrão (3 dias)
+            app.atualizar_lead(con, "a", {"status": "sem interesse"})
+            self.assertEqual(con.execute("SELECT proximo_contato FROM leads WHERE place_id='a'").fetchone()[0], em_3_dias)
+            self.assertEqual(app.resumo(con)["hoje"], 0)
+
+            # com data vencida ou de hoje, entra em Para hoje e conta em hoje_sem_interesse
+            app.atualizar_lead(con, "a", {"proximo_contato": hoje.isoformat()})
+            app.atualizar_lead(con, "b", {"status": "contatado", "proximo_contato": hoje.isoformat()})
+            r = app.resumo(con)
+            self.assertEqual(r["hoje"], 2)
+            self.assertEqual(r["hoje_sem_interesse"], 1)
+            self.assertEqual({l["place_id"] for l in app.filtrar_leads(con, {"hoje": "1"})}, {"a", "b"})
+
+            # se já tinha data futura, marcar sem interesse preserva a data
+            app.atualizar_lead(con, "c", {"proximo_contato": em_10_dias})
+            app.atualizar_lead(con, "c", {"status": "sem interesse"})
+            self.assertEqual(con.execute("SELECT proximo_contato FROM leads WHERE place_id='c'").fetchone()[0], em_10_dias)
+
+            # limpar proximo_contato manualmente tira de Para hoje
+            app.atualizar_lead(con, "a", {"proximo_contato": ""})
+            r = app.resumo(con)
+            self.assertEqual(r["hoje"], 1)
+            self.assertEqual(r["hoje_sem_interesse"], 0)
+
+            # passar status + proximo_contato="" juntos respeita o vazio manual
+            app.atualizar_lead(con, "b", {"status": "sem interesse", "proximo_contato": ""})
+            self.assertEqual(con.execute("SELECT proximo_contato FROM leads WHERE place_id='b'").fetchone()[0], "")
+            self.assertEqual(app.resumo(con)["hoje"], 0)
+            con.close()
+
+    def test_painel_hoje_e_filtro_quentes(self):
+        import tempfile
+        from datetime import date, timedelta
+        from pathlib import Path
+        from unittest import mock
+        import app
+        hoje = date.today()
+        ontem = (hoje - timedelta(days=1)).isoformat()
+        amanha = (hoje + timedelta(days=1)).isoformat()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
+            con = app.conectar()
+            leads = [
+                ("q1", "Neg Atrasado", "negociando", ontem, "(14) 99999-0001"),
+                ("q2", "Int Amanha", "interessado", amanha, "(14) 99999-0002"),
+                ("q3", "Resp Sem Data", "respondeu", "", "(14) 99999-0003"),
+                ("r1", "Contatado Hoje", "contatado", hoje.isoformat(), "(14) 99999-0004"),
+                ("f1", "Sem Interesse", "sem interesse", ontem, "(14) 99999-0005"),
+                ("n1", "Novo Zap", "novo", "", "(14) 99999-0006"),
+                ("v1", "Vendido Sem Valor", "vendido", ontem, "(14) 99999-0007"),
+            ]
+            for pid, nome, st, prox, tel in leads:
+                con.execute(
+                    "INSERT INTO leads (place_id, nome, segmento, tipo, status, proximo_contato, telefone, destinatario) "
+                    "VALUES (?, ?, 'barbearia', 'sem_site', ?, ?, ?, ?)",
+                    (pid, nome, st, prox, tel, app.whatsapp(tel) or ""),
+                )
+            con.commit()
+
+            # filtro status=quentes retorna só respondeu/interessado/negociando
+            self.assertEqual({l["place_id"] for l in app.filtrar_leads(con, {"status": "quentes"})}, {"q1", "q2", "q3"})
+
+            # painel_hoje separa sem duplicar e ordena quentes (atrasado primeiro)
+            p = app.painel_hoje(con)
+            self.assertEqual([l["place_id"] for l in p["quentes"]], ["q1", "q2", "q3"])
+            self.assertEqual([l["place_id"] for l in p["retornos"]], ["r1"])
+            self.assertEqual([l["place_id"] for l in p["sem_interesse"]], ["f1"])
+            self.assertEqual(p["pendencias"]["vendas_sem_valor"], 1)
+            self.assertEqual(p["resumo"]["novos_com_zap"], 1)
+            self.assertEqual(p["resumo"]["amanha"], 1)
+            self.assertEqual(p["cadencia"], [3, 7, 15, 30])
+            con.close()
+
+    def test_cadencia_progressiva_e_toques(self):
+        import tempfile
+        from datetime import datetime
+        from pathlib import Path
+        from unittest import mock
+        import app
+        import prospeccao
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
+            con = app.conectar()
+            con.execute("INSERT INTO leads (place_id, nome, segmento, tipo, telefone, destinatario) "
+                        "VALUES ('a', 'A', 'barbearia', 'sem_site', '(14) 99999-0001', '5514999990001')")
+            con.commit()
+            with mock.patch.object(prospeccao, "agora", return_value=datetime(2026, 12, 1, 10, 0)):
+                r1 = prospeccao.confirmar_envio(con, "a", "Oi 1", "chave-001")
+                self.assertEqual(r1["proximo_contato"], "2026-12-04")  # +3d
+            with mock.patch.object(prospeccao, "agora", return_value=datetime(2026, 12, 4, 10, 0)):
+                r2 = prospeccao.confirmar_envio(con, "a", "Oi 2", "chave-002")
+                self.assertEqual(r2["proximo_contato"], "2026-12-11")  # +7d
+            with mock.patch.object(prospeccao, "agora", return_value=datetime(2026, 12, 11, 10, 0)):
+                r3 = prospeccao.confirmar_envio(con, "a", "Oi 3", "chave-003")
+                self.assertEqual(r3["proximo_contato"], "2026-12-26")  # +15d
+            self.assertEqual(app.filtrar_leads(con, {})[0]["toques"], 3)
+            with self.assertRaises(ValueError):
+                prospeccao.salvar_config(con, {"cadencia_followup": "0,5"})
+            cfg = prospeccao.salvar_config(con, {"cadencia_followup": "2, 5, 10"})
+            self.assertEqual(cfg["cadencia_followup"], "2,5,10")
+            con.close()
+
+    def test_prompt_followup_e_filtro_whatsapp_e_sites_globais(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        import app
+        import prospeccao
+        hist = [{"autor": "eu", "texto": "Oi, tudo bem?"}]
+        p_ativo = app.montar_prompt(self.lead(status="contatado", ultimo_contato="2026-12-01"), "followup", "", "", hist)[1]["content"]
+        self.assertIn("follow-up curto e natural", p_ativo)
+        self.assertIn("Profissional: Oi, tudo bem?", p_ativo)
+        p_frio = app.montar_prompt(self.lead(status="sem interesse", ultimo_contato="2026-12-01"), "followup", "falar do print", "", hist)[1]["content"]
+        self.assertIn("sem interesse", p_frio)
+        self.assertIn("falar do print", p_frio)
+
+        self.assertIn("hoje.js", app.ESTATICOS)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
+            con = app.conectar()
+            con.execute("INSERT INTO leads (place_id, nome, segmento, tipo, telefone, destinatario, site_atual) "
+                        "VALUES ('z1', 'Com Zap', 'barbearia', 'site_ruim', '(14) 99999-0001', '5514999990001', 'https://a.com')")
+            con.execute("INSERT INTO leads (place_id, nome, segmento, tipo, telefone, destinatario, site_atual, site_decisao) "
+                        "VALUES ('z2', 'Fixo', 'barbearia', 'site_ruim', '(14) 3333-4444', '', 'https://b.com', 'mandar')")
+            con.commit()
+            self.assertEqual([l["place_id"] for l in app.filtrar_leads(con, {"com_whatsapp": "1"})], ["z1"])
+            self.assertEqual([s["place_id"] for s in prospeccao.todos_sites_para_revisar(con, app.whatsapp)], ["z1"])
+            con.close()
+
+    def test_webhook_resposta_descadastro_e_followup_automatico(self):
+        import random, tempfile
+        from datetime import datetime
+        from pathlib import Path
+        from unittest import mock
+        import app
+        import automacao
+        import prospeccao
+        t0 = datetime(2026, 12, 1, 10, 0)  # terça dentro da janela
+        t1 = datetime(2026, 12, 7, 10, 0)  # segunda dentro da janela (+6d)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "DB", Path(d) / "t.db"):
+            con = app.conectar()
+            for i, pid in enumerate(("a", "b", "c", "d"), 1):
+                tel = f"(14) 99999-000{i}"
+                con.execute("INSERT INTO leads (place_id, nome, segmento, cidade, tipo, telefone, destinatario) "
+                            "VALUES (?, ?, 'barbearia', 'Bauru', 'sem_site', ?, ?)",
+                            (pid, f"Empresa {pid.upper()}", tel, app.whatsapp(tel)))
+            con.commit()
+            m_ret = prospeccao.criar_modelo(con, "Retorno 1", "retorno", "Oi {empresa}, conseguiu ver?")
+            with mock.patch.object(prospeccao, "agora", return_value=t0):
+                for i, pid in enumerate(("a", "b", "c", "d"), 1):
+                    prospeccao.confirmar_envio(con, pid, "Primeira msg", f"init-000{i}")
+
+            # exige modelo de retorno para ativar follow-up automático
+            with self.assertRaises(ValueError):
+                prospeccao.salvar_config(con, {"auto_followup_ativo": True})
+            prospeccao.salvar_config(con, {"auto_followup_ativo": True, "auto_followup_modelo_id": m_ret,
+                                           "auto_followup_max_toques": 2, "auto_followup_dias": 3})
+
+            # resposta via JID brasileiro sem o 9º dígito promove 'a' para 'respondeu' e é idempotente
+            res = automacao.registrar_resposta(con, "551499990001@s.whatsapp.net", "Oi, quanto custa?",
+                                               "wamid-1", normalizar=app.whatsapp, instante=t1)
+            self.assertEqual((res["encontrado"], res["repetida"], res["status"], res["descadastro"]),
+                             (True, False, "respondeu", False))
+            dup = automacao.registrar_resposta(con, "551499990001@s.whatsapp.net", "Oi, quanto custa?",
+                                               "wamid-1", normalizar=app.whatsapp, instante=t1)
+            self.assertTrue(dup["repetida"])
+            desc = automacao.registrar_resposta(con, "5514988887777@s.whatsapp.net", "Oi",
+                                                "wamid-x", normalizar=app.whatsapp, instante=t1)
+            self.assertFalse(desc["encontrado"])
+
+            # descadastro bloqueia 'b' e limpa proximo_contato
+            opt = automacao.registrar_resposta(con, "5514999990002", "Por favor, pare de mandar mensagens",
+                                               "wamid-2", normalizar=app.whatsapp, instante=t1)
+            self.assertTrue(opt["descadastro"])
+            self.assertEqual(con.execute("SELECT status, proximo_contato FROM leads WHERE place_id='b'").fetchone()[:],
+                             ("sem interesse", ""))
+            self.assertEqual(con.execute("SELECT contato FROM destinatarios WHERE telefone='5514999990002'").fetchone()[0], "negada")
+
+            # follow-up automático pula 'a' (respondeu) e 'b' (descadastrado) e reserva 'c'
+            automacao.registrar_conexao(con, "open", t1)
+            rsv = automacao.reservar(con, t1, random.Random(0))
+            self.assertEqual(rsv["tipo"], "followup")
+            self.assertEqual(rsv["telefone"], "5514999990003")
+            self.assertIn("Empresa C", rsv["texto"])
+            with mock.patch.object(prospeccao, "agora", return_value=t1):
+                automacao.confirmar(con, rsv["item"]["id"], rsv["item"]["chave"], rsv["texto"], "evo-fu-1")
+            self.assertEqual(prospeccao.contar_toques(con, "c"), 2)
+            # cadência no 2º toque: 2026-12-07 + 7d = 2026-12-14
+            self.assertEqual(con.execute("SELECT proximo_contato FROM leads WHERE place_id='c'").fetchone()[0], "2026-12-14")
+
+            # 3 descadastros no mesmo dia pausam follow-up automático
+            with mock.patch.object(prospeccao, "agora", return_value=t1):
+                automacao.registrar_resposta(con, "5514999990003", "Me tire da lista", "wamid-3",
+                                             normalizar=app.whatsapp, instante=t1)
+                automacao.registrar_resposta(con, "5514999990004", "STOP", "wamid-4",
+                                             normalizar=app.whatsapp, instante=t1)
+            self.assertFalse(prospeccao.ler_config(con)["auto_followup_ativo"])
+            self.assertEqual(automacao.ler_estado(con, "auto_followup_pausa"), "descadastros")
+            con.close()
+
     def test_filtro_nota_alta(self):
         import tempfile
         from pathlib import Path

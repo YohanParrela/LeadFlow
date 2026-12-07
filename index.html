@@ -72,6 +72,7 @@
   .btn:disabled { opacity:.5; cursor:default; }
 
   .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin:26px 0 26px; }
+  .kpis.tres-col { grid-template-columns:repeat(3,1fr); margin:22px 0 16px; }
   .kpi { display:flex; align-items:center; gap:14px; padding:16px 18px; border-radius:var(--r-cartao); background:var(--papel);
          border:1px solid transparent; box-shadow:var(--sombra); text-align:left; cursor:pointer; transition:border-color .15s; min-width:0; }
   .kpi:hover { border-color:var(--campo); }
@@ -87,6 +88,66 @@
   .kpi.destaque span, .kpi.destaque small { color:var(--lateral-txt); }
   .kpi.destaque b { color:#4ADE80; }
   .kpi.destaque:hover { border-color:var(--marinho-2); }
+
+  /* tela Hoje: central de ação do dia */
+  .pendencias { background:#FFFBEB; border:1px solid #FDE68A; border-radius:var(--r-cartao); padding:14px 18px; margin:20px 0 0; display:flex; flex-direction:column; gap:10px; }
+  .pendencias-tit { font-size:13.5px; font-weight:700; color:#92400E; display:flex; align-items:center; gap:8px; }
+  .pendencias ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+  .pendencias li { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:14px; color:var(--tinta); }
+  .pendencias .btn { padding:6px 12px; font-size:13px; flex:none; }
+  .hoje-barra { display:flex; align-items:center; justify-content:space-between; gap:12px 20px; flex-wrap:wrap;
+                background:var(--papel); border-radius:var(--r-cartao); box-shadow:var(--sombra); padding:12px 18px; margin-bottom:24px; font-size:13.5px; }
+  .hoje-barra-grp { display:flex; align-items:center; gap:10px; flex-wrap:wrap; color:var(--suave); }
+  .hoje-barra-grp b { color:var(--tinta); }
+  .ponto { width:9px; height:9px; border-radius:50%; display:inline-block; flex:none; background:#94A3B8; }
+  .ponto.ok { background:var(--vivo); }
+  .ponto.medio { background:#F59E0B; }
+  .ponto.ruim { background:var(--perigo); }
+  .hoje-barra .btn { padding:7px 13px; font-size:13.5px; }
+  .bloco-hoje { margin-bottom:26px; }
+  .bloco-topo { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 12px; }
+  .bloco-topo h2 { margin:0; font-size:17px; font-weight:800; letter-spacing:-.02em; display:flex; align-items:center; gap:9px; }
+  .bloco-topo .dot { width:10px; height:10px; border-radius:50%; flex:none; }
+  .bloco-topo .dot.quente { background:#F59E0B; }
+  .bloco-topo .dot.retorno { background:var(--azul); }
+  .bloco-topo .dot.frio { background:#94A3B8; }
+  .bloco-topo .qtd { font-size:12.5px; font-weight:700; padding:2px 9px; border-radius:20px; background:var(--lateral); color:var(--tinta); }
+  .bloco-topo .dica { font-size:13px; color:var(--suave); }
+  .bloco-topo .link { margin-left:auto; font-size:13.5px; }
+  .lista-tarefas { display:flex; flex-direction:column; gap:10px; }
+  .tarefa { display:grid; grid-template-columns:minmax(220px,1.5fr) auto auto; align-items:center; gap:14px 18px;
+            background:var(--papel); border-radius:var(--r-cartao); box-shadow:var(--sombra); padding:14px 18px;
+            border-left:4px solid transparent; transition:border-color .15s, box-shadow .15s; }
+  .tarefa.quente { border-left-color:#F59E0B; }
+  .tarefa.atrasada { border-left-color:var(--perigo); }
+  .tarefa.fria { background:#FAFBFC; box-shadow:none; border:1px solid var(--linha); border-left:4px solid #CBD5E1; }
+  .tarefa.fria .avatar { background:#64748B; }
+  .tarefa-info { min-width:0; }
+  .tarefa-toques { display:block; font-size:12px; font-weight:600; color:#475569; margin-top:3px; }
+  .tarefa-obs { display:block; font-size:12.5px; color:var(--suave); margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:440px; }
+  .tarefa-meta { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .tarefa-quando { font-size:13px; font-weight:600; padding:4px 10px; border-radius:20px; background:var(--lateral); color:var(--suave); white-space:nowrap; }
+  .tarefa-quando.hoje { background:var(--azul-claro); color:var(--azul); }
+  .tarefa-quando.atrasado { background:#FEF2F2; color:var(--perigo); }
+  .btn.suave { padding:6px 10px; font-size:12.5px; color:var(--suave); background:transparent; border-color:var(--campo); border-radius:8px; }
+  .btn.suave:hover { color:var(--tinta); background:var(--lateral); }
+  .tudo-feito { background:var(--papel); border-radius:var(--r-cartao); box-shadow:var(--sombra); padding:36px 24px; text-align:center; }
+  .tudo-feito svg { width:48px; height:48px; padding:11px; border-radius:50%; background:var(--azul-claro); color:var(--azul); margin-bottom:10px; }
+  .tudo-feito h2 { margin:0 0 6px; font-size:20px; font-weight:800; letter-spacing:-.02em; }
+  .tudo-feito p { margin:0 auto 18px; max-width:460px; color:var(--suave); font-size:14.5px; }
+  .tudo-feito .botoes { justify-content:center; margin-top:0; }
+
+  /* etapas rápidas na tela Leads */
+  .etapas-leads { display:flex; gap:8px; flex-wrap:wrap; margin:20px 0 14px; }
+  .etapa-btn { display:inline-flex; align-items:center; gap:7px; padding:7px 14px; border:1px solid var(--campo); border-radius:999px;
+               background:var(--papel); font-size:13.5px; font-weight:600; color:var(--suave); cursor:pointer; transition:all .15s; }
+  .etapa-btn:hover { border-color:#CBD5E1; color:var(--tinta); }
+  .etapa-btn[aria-pressed=true] { background:var(--marinho); border-color:var(--marinho); color:#fff; }
+  .etapa-btn span { font-size:12px; font-weight:700; padding:1px 7px; border-radius:999px; background:var(--lateral); color:var(--suave); }
+  .etapa-btn[aria-pressed=true] span { background:rgba(255,255,255,.16); color:#fff; }
+  .filtros-leads { display:grid; grid-template-columns:2fr repeat(3,1fr); gap:10px; margin-bottom:10px; }
+  .barra-lista { display:flex; align-items:center; justify-content:space-between; gap:8px 20px; flex-wrap:wrap; margin:0 0 10px; }
+  .barra-lista #total { margin:0; }
 
   /* vendas (tela e caixinha em /static/vendas.js) */
   button.link { background:none; border:0; padding:0; color:var(--azul); font:inherit; font-weight:500; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
@@ -134,6 +195,10 @@
   th.c, td.c { text-align:center; }
   tr.grupo th { background:var(--lateral); font-size:13px; font-weight:700; color:var(--tinta); padding:9px 16px; border-bottom:1px solid var(--linha); }
   tr.grupo th span { margin-left:8px; font-weight:500; color:var(--suave); }
+  tr.grupo.frio th { background:#F8FAFC; color:var(--suave); border-top:2px solid var(--campo); }
+  tr.grupo.frio th::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:#94A3B8; margin-right:8px; vertical-align:1px; }
+  tbody tr.sem-interesse td { background:#FAFBFC; }
+  tbody tr.sem-interesse .avatar { background:#64748B; }
   .emp { display:flex; align-items:center; gap:14px; min-width:220px; }
   .avatar { width:42px; height:42px; border-radius:11px; background:var(--marinho); color:#fff; font-weight:700; font-size:15px; letter-spacing:.02em;
             display:grid; place-items:center; flex:none; }
@@ -246,9 +311,11 @@
   @media (max-width:1100px) {
     .app { grid-template-columns:208px 1fr; }
     main { padding:28px 28px 40px; }
-    .kpis { grid-template-columns:repeat(2,1fr); }
-    .filtros { grid-template-columns:repeat(4,1fr); }
+    .kpis, .kpis.tres-col { grid-template-columns:repeat(2,1fr); }
+    .filtros, .filtros-leads { grid-template-columns:repeat(3,1fr); }
     .busca { grid-column:1 / -1; }
+    .tarefa { grid-template-columns:1fr auto; }
+    .tarefa-meta { grid-column:1 / -1; }
   }
 
   /* celular: cartões no lugar da tabela e navegação embaixo */
@@ -268,14 +335,18 @@
     main { padding:18px 16px; }
     header { flex-direction:column; align-items:stretch; gap:14px; }
     .titulo { min-width:0; }
-    #telaLeads h1, #telaLeads .lead-sub { display:none; }
-    .marca.movel { display:flex; margin:0; }
+    #telaLeads h1, #telaLeads .lead-sub, #telaHoje .marca.movel + h1 { display:block; }
+    .marca.movel { display:flex; margin:0 0 8px; }
     .marca.movel svg { color:var(--azul); }
     h1 { font-size:26px; }
     .acoes-topo .primario { flex:1; padding:13px; font-size:15.5px; }
     #exportar .txt { display:none; }
-    .kpis { display:none; }
-    .filtros { grid-template-columns:1fr 1fr; gap:10px; margin-top:14px; }
+    .kpis.tres-col { grid-template-columns:1fr; gap:10px; margin:16px 0 12px; }
+    .tarefa { grid-template-columns:1fr; gap:10px; padding:14px; }
+    .tarefa .acoes { justify-content:stretch; }
+    .tarefa .acoes .btn.zap { flex:1; }
+    .pendencias li { flex-direction:column; align-items:flex-start; }
+    .filtros, .filtros-leads { grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
     .tabela { overflow:visible; background:none; box-shadow:none; border-radius:0; }
     table, tbody { display:block; }
     thead { display:none; }
@@ -286,6 +357,9 @@
     tbody tr:not(.grupo):not(.vazio-tr):hover td { background:none; }
     tr.grupo, tr.vazio-tr { display:block; border:0; padding:6px 2px; margin:0; background:none; box-shadow:none; }
     tr.grupo th { display:block; background:none; padding:0; border:0; }
+    tr.grupo.frio th { padding-top:8px; }
+    tbody tr.sem-interesse { background:#F8FAFC; border:1px dashed var(--campo); }
+    tbody tr.sem-interesse td { background:none; }
     .t-emp { grid-area:emp; } .t-tipo { grid-area:tipo; } .t-prio { grid-area:prio; } .t-st { grid-area:st; } .t-acoes { grid-area:acoes; }
     .t-quando { grid-area:quando; font-size:13.5px; }
     .t-quando::before { content:"Retorno: "; color:var(--suave); font-weight:400; }
@@ -311,10 +385,9 @@
 <aside>
   <div class="marca" data-ico="logo">LeadFlow</div>
   <nav aria-label="Seções">
-    <button class="nav" data-view="leads" aria-current="page" data-ico="maleta">Leads</button>
-    <button class="nav" data-view="hoje" data-ico="agenda">Para hoje <span class="conta conta-hoje" hidden></span></button>
+    <button class="nav" data-view="hoje" aria-current="page" data-ico="agenda">Hoje <span class="conta conta-hoje" hidden></span></button>
+    <button class="nav" data-view="leads" data-ico="maleta">Leads</button>
     <button class="nav" data-view="prospeccao" data-ico="alvo">Prospecção</button>
-    <button class="nav" data-view="biblioteca" data-ico="livro">Biblioteca</button>
     <button class="nav" data-view="vendas" data-ico="dinheiro">Vendas</button>
   </nav>
   <div class="rodape">
@@ -324,42 +397,63 @@
 </aside>
 
 <main>
-<section id="telaLeads">
+<section id="telaHoje">
+  <header>
+    <div class="titulo">
+      <div class="marca movel" data-ico="logo">LeadFlow</div>
+      <h1>Hoje</h1>
+      <p class="lead-sub" id="hojeSub">Carregando suas tarefas do dia…</p>
+    </div>
+    <div class="acoes-topo">
+      <button class="btn primario" id="btnFazerDia" data-ico="seta">Fazer um por um</button>
+      <button class="btn" id="btnNovaBuscaHoje" data-ico="busca">Nova busca</button>
+    </div>
+  </header>
+
+  <div id="hojePendencias" class="pendencias" hidden></div>
+  <div class="kpis tres-col" id="hojeKpis">
+    <button class="kpi" id="hKpiFazer" data-ico="agenda"><div><span>Fazer agora</span><b id="hFazer">0</b><small id="hFazerSub"></small></div></button>
+    <button class="kpi" id="hKpiQuentes" data-ico="conversa"><div><span>Leads quentes</span><b id="hQuentes">0</b><small id="hQuentesSub"></small></div></button>
+    <button class="kpi destaque" id="hKpiVend" data-ico="dinheiro" title="Abre a tela Vendas"><div><span>Ganho este mês</span><b id="hVend">R$ 0</b><small id="hVendSub"></small></div></button>
+  </div>
+  <div class="hoje-barra" id="hojeBarra"></div>
+  <div id="hojeBlocos"></div>
+</section>
+
+<section id="telaLeads" hidden>
   <header>
     <div class="titulo">
       <div class="marca movel" data-ico="logo">LeadFlow</div>
       <h1 id="titulo">Leads</h1>
-      <p class="lead-sub" id="subtitulo"></p>
+      <p class="lead-sub" id="subtitulo">Base completa de empresas encontradas. Use as etapas abaixo para filtrar rápido.</p>
     </div>
     <div class="acoes-topo">
       <button class="btn primario" id="novaBusca" data-ico="busca">Nova busca</button>
-      <button class="btn" id="fila" data-ico="seta" title="Abre o lead novo de maior prioridade com WhatsApp; ao enviar ou pular, vem o próximo"><span class="longo">Próximo lead</span><span class="curto">Próximo</span></button>
-      <button class="btn" id="exportar" data-ico="baixar" aria-label="Exportar CSV"><span class="txt">Exportar CSV</span></button>
+      <button class="btn" id="fila" data-ico="seta" title="Abre o lead novo de maior prioridade com WhatsApp; ao enviar ou pular, vem o próximo"><span class="longo">Próximo novo</span><span class="curto">Próximo</span></button>
+      <button class="btn" id="exportar" data-ico="baixar" aria-label="Exportar CSV"><span class="txt">CSV</span></button>
     </div>
   </header>
 
-  <div class="kpis">
-    <button class="kpi" id="kpiTotal" data-ico="predio"><div><span>Total de leads</span><b id="kTotal">0</b></div></button>
-    <button class="kpi" id="kpiHoje" data-ico="agenda"><div><span>Para hoje</span><b id="kHoje">0</b></div></button>
-    <button class="kpi" id="kpiNeg" data-ico="conversa"><div><span>Negociando</span><b id="kNeg">0</b></div></button>
-    <button class="kpi destaque" id="kpiVend" data-ico="dinheiro" title="Abre a tela Vendas"><div><span>Ganho este mês</span><b id="kVend">R$ 0</b><small id="kVendSub"></small></div></button>
-  </div>
-
   <div id="prog" role="status"></div>
 
-  <div class="filtros">
-    <div class="busca" data-ico="busca"><input id="fTexto" type="search" placeholder="Buscar empresa" aria-label="Buscar por nome, endereço ou observação"></div>
+  <div class="etapas-leads" id="etapasLeads" role="group" aria-label="Filtrar por etapa"></div>
+
+  <div class="filtros-leads">
+    <div class="busca" data-ico="busca"><input id="fTexto" type="search" placeholder="Buscar empresa, endereço ou observação" aria-label="Buscar por nome, endereço ou observação"></div>
     <select id="fSeg" aria-label="Segmento"></select>
     <select id="fCidade" aria-label="Cidade"></select>
     <select id="fTipo" aria-label="Tipo"><option value="">Tipo</option><option value="sem_site">Sem site</option><option value="so_rede_social">Só rede social</option><option value="site_ruim">Site ruim</option></select>
-    <select id="fStatus" aria-label="Status"></select>
   </div>
-  <div class="opcoes-lista">
-    <label class="nota-alta" id="fNotaRotulo"><input type="checkbox" id="fNota"> Só empresas com nota acima de 4,5</label>
-    <label class="nota-alta" id="fAbordadosRotulo"><input type="checkbox" id="fAbordados"
-      title="Esconde quem já recebeu mensagem: status diferente de Novo, ou celular que já recebeu abordagem por outra empresa da lista"> Esconder já abordados</label>
+  <div class="barra-lista">
+    <div class="opcoes-lista">
+      <label class="nota-alta" id="fNotaRotulo"><input type="checkbox" id="fNota"> Só nota acima de 4,5</label>
+      <label class="nota-alta" id="fZapRotulo"><input type="checkbox" id="fZap"
+        title="Esconde empresas sem celular/WhatsApp (telefone fixo ou vazio)"> Só com WhatsApp</label>
+      <label class="nota-alta" id="fAbordadosRotulo"><input type="checkbox" id="fAbordados"
+        title="Esconde quem já recebeu mensagem: status diferente de Novo, ou celular que já recebeu abordagem por outra empresa da lista"> Esconder já abordados</label>
+    </div>
+    <p id="total"></p>
   </div>
-  <p id="total"></p>
 
   <div class="tabela"><table>
     <thead><tr><th>Empresa</th><th>Tipo</th><th class="c" title="0 a 100: avaliações, nota, celular e tipo de lead">Prioridade <span data-ico="info"></span></th>
@@ -378,7 +472,7 @@
   </div>
   <div class="cartao">
     <h2>Mensagem fixa do WhatsApp (sem IA)</h2>
-    <label for="msg">Enviada pelo botão WhatsApp de cada empresa. Se quiser, use {nome} para o nome da empresa e {segmento} para o segmento (ex.: barbearia).</label>
+    <label for="msg">Usada na primeira abordagem de leads <b>Novos</b>. Para follow-ups, o botão WhatsApp usa automaticamente um modelo da etapa <b>Retorno</b> na <button type="button" class="link" onclick="irPara('biblioteca')">Biblioteca de mensagens</button> (com suporte a variações <code>---</code>). Variáveis: <code>{nome}</code>, <code>{segmento}</code>, <code>{cidade}</code>, <code>{nota}</code>, <code>{avaliacoes}</code>.</label>
     <textarea id="msg"></textarea>
   </div>
   <div class="cartao">
@@ -430,6 +524,13 @@
 <dialog id="confirmar" aria-labelledby="confTitulo" aria-describedby="confSub"><div class="corpo">
   <h2 id="confTitulo">Você enviou a mensagem?</h2>
   <span class="sub" id="confSub"></span>
+  <div id="confModeloBox" hidden>
+    <label for="confModelo">Trocar modelo de retorno (reabre no WhatsApp se quiser)</label>
+    <div style="display:flex;gap:8px;align-items:center">
+      <select id="confModelo"></select>
+      <button type="button" class="btn" id="confReabrir">Reabrir WhatsApp</button>
+    </div>
+  </div>
   <label for="confTexto">Texto enviado (ajuste se mudou algo no WhatsApp)</label>
   <textarea id="confTexto"></textarea>
   <p id="confErro" class="erro" role="alert"></p>
@@ -445,10 +546,11 @@
   <label class="marcar"><input type="checkbox" id="iaTemSite"> Já tenho um site exemplo pronto para essa empresa</label>
   <input id="iaSite" type="url" aria-label="Link do site exemplo" placeholder="Link do exemplo (vazio = só oferecer o print)" hidden>
   <div class="botoes">
-    <button class="btn primario" data-acao="mensagem">Escrever primeira mensagem</button>
+    <button class="btn primario" data-acao="mensagem" id="iaMsg">Escrever primeira mensagem</button>
+    <button class="btn" data-acao="followup" id="iaFollowup">Escrever follow-up</button>
     <button class="btn" data-acao="analise" id="iaAnalise">Analisar o site atual</button>
   </div>
-  <label for="iaCliente">O cliente respondeu? Cole aqui a mensagem dele</label>
+  <label for="iaCliente">O cliente respondeu? Cole aqui a mensagem dele (ou observação para o follow-up)</label>
   <textarea id="iaCliente" placeholder="Ex.: Quanto custa? Já tenho Instagram, preciso de site?"></textarea>
   <div class="botoes" style="margin-top:8px"><button class="btn" data-acao="resposta">Sugerir resposta</button></div>
   <div class="versoes" id="iaVersoes" role="group" aria-label="Versões da mensagem"></div>
@@ -457,7 +559,7 @@
   <p id="iaStatus" role="status"></p>
   <div class="botoes">
     <button class="btn" id="iaCopiar">Copiar</button>
-    <a id="iaZap" class="btn zap" target="_blank" rel="noopener" data-ico="zap">Abrir no WhatsApp</a>
+    <button type="button" id="iaZap" class="btn zap" data-ico="zap">Abrir no WhatsApp</button>
     <button class="btn" id="iaFechar" style="margin-left:auto">Fechar</button>
   </div>
 </div></dialog>
@@ -513,11 +615,16 @@ document.querySelectorAll("[data-fecha]").forEach(b => b.onclick = () => b.close
 // clicar fora fecha a busca e os detalhes (no IA não, para não perder o texto)
 for (const d of [$("busca"), $("detalhe")]) d.addEventListener("click", e => { if (e.target === d) d.close(); });
 
-let tela = "leads";  // leads | hoje | config | prospeccao | biblioteca | vendas
-// telas com seção própria; leads e hoje usam a mesma lista
-const TELAS = {config:"telaConfig", prospeccao:"telaProsp", biblioteca:"telaBiblio", vendas:"telaVendas"};
+let tela = "hoje";  // hoje | leads | config | prospeccao | biblioteca | vendas
+const TELAS = {hoje:"telaHoje", leads:"telaLeads", config:"telaConfig", prospeccao:"telaProsp", biblioteca:"telaBiblio", vendas:"telaVendas"};
+let filtroStatus = "";  // "" | "novo" | "quentes" | "contatado" | "sem interesse" | "vendido"
 const HOJE = new Date().toLocaleDateString("sv");  // AAAA-MM-DD no fuso local
 const dataBr = s => s ? s.split("-").reverse().join("/") : "";
+const somarDias = (iso, dias) => { const d = new Date(iso + "T00:00"); d.setDate(d.getDate() + dias); return d.toLocaleDateString("sv"); };
+const dataExtenso = iso => {
+  const d = new Date(iso + "T00:00");
+  return cap(d.toLocaleDateString("pt-BR", {weekday:"long", day:"2-digit", month:"long"}));
+};
 // centavos → "R$ 1.200" ou "R$ 1.200,50" (cartão Ganho este mês e /static/vendas.js)
 const reais = c => "R$ " + (c / 100).toLocaleString("pt-BR", {minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2});
 const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
@@ -545,31 +652,23 @@ function estrelas(l) {
 
 // o filtro de nota vem ligado e a escolha fica salva neste navegador
 $("fNota").checked = localStorage.getItem("notaAlta") !== "0";
+$("fZap").checked = localStorage.getItem("soWhatsapp") === "1";
 $("fAbordados").checked = localStorage.getItem("esconderAbordados") === "1";
+let abrirEmZap = "desktop";
+window.setAbrirEmZap = v => { abrirEmZap = v === "web" ? "web" : "desktop"; };
+window.definirFiltroStatus = v => { filtroStatus = v; marcarEtapas(); };
 
 // navegação
 function irPara(v) {
   tela = v;
-  $("fNotaRotulo").hidden = $("fAbordadosRotulo").hidden = v === "hoje";  // retorno marcado aparece com qualquer nota
-  document.querySelectorAll(".nav").forEach(b => b.dataset.view === v ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
-  $("telaLeads").hidden = v in TELAS;
+  const navAlvo = v === "biblioteca" ? "prospeccao" : v;
+  document.querySelectorAll(".nav").forEach(b => b.dataset.view === navAlvo ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   for (const [nome, id] of Object.entries(TELAS)) $(id).hidden = nome !== v;
-  if (v in TELAS) { window.aoAbrirTela?.(v); return; }  // aoAbrirTela vem de /static/prospeccao.js
-  $("titulo").textContent = v === "hoje" ? "Para hoje" : "Leads";
-  $("subtitulo").textContent = SUBTITULOS[v];
-  atualizar();
+  if (v === "hoje") { window.carregarHoje?.(); return; }
+  if (v === "leads") { carregarResumo(); carregarLeads(); carregarAbordados(); return; }
+  window.aoAbrirTela?.(v);  // aoAbrirTela vem de /static/prospeccao.js
 }
 document.querySelectorAll(".nav").forEach(b => b.onclick = () => irPara(b.dataset.view));
-$("kpiTotal").onclick = () => { $("fStatus").value = ""; irPara("leads"); };
-$("kpiHoje").onclick = () => irPara(tela === "hoje" ? "leads" : "hoje");
-$("kpiNeg").onclick = () => { $("fStatus").value = $("fStatus").value === "negociando" ? "" : "negociando"; atualizar(); };
-$("kpiVend").onclick = () => irPara("vendas");
-function marcarKpis() {
-  const st = $("fStatus").value;
-  $("kpiTotal").setAttribute("aria-pressed", tela === "leads" && !st);
-  $("kpiHoje").setAttribute("aria-pressed", tela === "hoje");
-  $("kpiNeg").setAttribute("aria-pressed", st === "negociando");
-}
 
 // configurações
 // chave nova para não trazer de volta o modelo antigo que possa estar salvo em "msg"
@@ -592,6 +691,8 @@ async function carregarConfig() {
     const r = await fetch("/api/config");
     if (!r.ok) return;  // servidor antigo: segue com o valor deste navegador
     const cfg = await r.json();
+    if (cfg.abrir_em) abrirEmZap = cfg.abrir_em;
+    if (cfg.cadencia_followup) window.atualizarCadenciaLocal?.(cfg.cadencia_followup);
     if (!cfg.vendedor && local) {
       if (await salvarConfig({vendedor: local})) localStorage.removeItem("vendedor");
     } else {
@@ -610,7 +711,8 @@ $("filtroSeg").oninput = () => { const t = $("filtroSeg").value.toLowerCase();
   $("segs").querySelectorAll("label").forEach(l => l.hidden = !l.textContent.includes(t)); };
 UFS.forEach(u => $("uf").append(el("option", {value:u, textContent:u})));
 $("uf").value = "SP";
-$("novaBusca").onclick = () => { $("buscaErro").textContent = ""; estimar(); $("busca").showModal(); };
+const abrirBusca = () => { $("buscaErro").textContent = ""; estimar(); $("busca").showModal(); };
+$("novaBusca").onclick = abrirBusca;
 
 async function carregarCidades() {
   $("cidade").replaceChildren(el("option", {textContent:"carregando…"}));
@@ -644,7 +746,7 @@ $("buscar").onclick = async () => {
   if (!r.ok) { $("buscaErro").textContent = d.erro; return; }
   $("refazer").checked = false;
   $("busca").close();
-  if (tela in TELAS) irPara("leads");
+  if (tela !== "leads") irPara("leads");
   acompanhar();
 };
 
@@ -673,34 +775,54 @@ function opcoes(sel, todos, contagem, rotulo = s => s) {
   sel.value = atual;
   if (sel.selectedIndex < 0) sel.value = "";
 }
+const ETAPAS_LEADS = [
+  ["", "Todos"],
+  ["novo", "Novos"],
+  ["quentes", "Quentes"],
+  ["contatado", "Contatados"],
+  ["sem interesse", "Sem interesse"],
+  ["vendido", "Vendidos"],
+];
+function montarEtapasLeads(r) {
+  const st = r.status || {};
+  const quentes = (st.respondeu || 0) + (st.interessado || 0) + (st.negociando || 0);
+  const contagens = {"": r.total || 0, novo: st.novo || 0, quentes, contatado: st.contatado || 0,
+    "sem interesse": st["sem interesse"] || 0, vendido: st.vendido || 0};
+  $("etapasLeads").replaceChildren(...ETAPAS_LEADS.map(([valor, rotulo]) => {
+    const b = el("button", {type:"button", className:"etapa-btn", onclick: () => {
+      filtroStatus = valor;
+      marcarEtapas();
+      carregarLeads();
+    }}, rotulo, el("span", {textContent: String(contagens[valor] || 0)}));
+    b.dataset.st = valor;
+    b.setAttribute("aria-pressed", filtroStatus === valor);
+    return b;
+  }));
+}
+function marcarEtapas() {
+  $("etapasLeads").querySelectorAll(".etapa-btn").forEach(b => b.setAttribute("aria-pressed", b.dataset.st === filtroStatus));
+}
 async function carregarResumo() {
   const r = await (await fetch("/api/resumo")).json();
-  const num = n => String(n || 0);
-  $("kTotal").textContent = num(r.total); $("kHoje").textContent = num(r.hoje);
-  $("kNeg").textContent = num(r.status.negociando);
-  const g = r.ganho || {mes: 0, qtd_sites: 0, ativas: 0};
-  $("kVend").textContent = reais(g.mes);
-  $("kVendSub").textContent = `${g.qtd_sites} ${g.qtd_sites === 1 ? "site" : "sites"} · ${reais(g.ativas)}/mês em mensalidades` +
-    (g.sem_valor ? ` · ${g.sem_valor} sem valor` : "");
   document.querySelectorAll(".conta-hoje").forEach(e => { e.textContent = r.hoje; e.hidden = !r.hoje; });
+  montarEtapasLeads(r);
   opcoes($("fSeg"), "Segmento", r.segmento, cap);
   opcoes($("fCidade"), "Cidade", r.cidade || {});  // servidor antigo ainda não manda cidade
-  opcoes($("fStatus"), "Status", Object.fromEntries(Object.keys(STATUS).map(s => [s, r.status[s] || 0])), s => STATUS[s]);
   const vs = Object.entries(r.versoes || {}).sort((a, b) => b[1].enviadas - a[1].enviadas);
   $("versoes").replaceChildren(!vs.length ? el("p", {className:"vazio-conv", textContent:"Ainda não há mensagens registradas. Elas passam a contar a partir de agora."}) :
     el("table", {className:"tab-versoes"},
       el("thead", {}, el("tr", {}, ...["Mensagem", "Enviadas", "Responderam", "Taxa"].map(t => el("th", {textContent:t})))),
       el("tbody", {}, ...vs.map(([v, n]) => el("tr", {}, el("td", {textContent:v}), el("td", {textContent:n.enviadas}),
         el("td", {textContent:n.respostas}), el("td", {textContent:Math.round(100 * n.respostas / n.enviadas) + "%"}))))));
-  marcarKpis();
 }
 
-// lista
+// lista (tela Leads) — a tela Hoje fica em /static/hoje.js
 function filtros() {
   const q = new URLSearchParams();
-  if (tela === "hoje") q.set("hoje", "1");
-  else if ($("fNota").checked) q.set("nota_alta", "1");
-  [["status","fStatus"],["segmento","fSeg"],["cidade","fCidade"],["tipo","fTipo"],["texto","fTexto"]]
+  if ($("fNota").checked) q.set("nota_alta", "1");
+  if ($("fZap").checked) q.set("com_whatsapp", "1");
+  if (filtroStatus) q.set("status", filtroStatus);
+  [["segmento","fSeg"],["cidade","fCidade"],["tipo","fTipo"],["texto","fTexto"]]
     .forEach(([k, id]) => { const v = $(id).value.trim(); if (v) q.set(k, v); });
   return q;
 }
@@ -726,8 +848,23 @@ async function salvar(id, dados) {
   }
   return false;
 }
-const linkZap = (l, texto) => `https://wa.me/${l.whatsapp}` + (texto.trim() ? "?text=" + encodeURIComponent(texto) : "");
-const textoFixo = l => $("msg").value.replaceAll("{nome}", l.nome).replaceAll("{segmento}", l.segmento || "");
+function renderizarModelo(texto, l) {
+  const nota = l.nota != null ? String(l.nota).replace(".", ",") : "";
+  const vals = {
+    empresa: l.nome || "", nome: l.nome || "", segmento: (l.segmento || "").toLowerCase(),
+    cidade: l.cidade || "", nota, avaliacoes: l.avaliacoes != null ? String(l.avaliacoes) : "",
+  };
+  return String(texto || "").replace(/\{([^{}]*)\}/g, (m, k) => (k in vals ? vals[k] : m));
+}
+function abrirWhatsApp(l, texto) {
+  const t = encodeURIComponent((texto || "").trim());
+  if (abrirEmZap === "web") window.open(`https://web.whatsapp.com/send?phone=${l.whatsapp}&text=${t}`, "leadflowWhatsApp");
+  else location.href = `whatsapp://send?phone=${l.whatsapp}&text=${t}`;
+}
+const linkZap = (l, texto) => abrirEmZap === "web"
+  ? `https://web.whatsapp.com/send?phone=${l.whatsapp}` + (texto.trim() ? "&text=" + encodeURIComponent(texto) : "")
+  : `whatsapp://send?phone=${l.whatsapp}` + (texto.trim() ? "&text=" + encodeURIComponent(texto) : "");
+const textoFixo = l => renderizarModelo($("msg").value, l);
 
 // celulares que já receberam uma abordagem: outra empresa com o mesmo número não deve receber a primeira mensagem de novo
 let abordados = new Set();
@@ -758,23 +895,42 @@ const avisoDesfeito = (nome, d) => aviso(`Envio para ${nome} desfeito.` +
 
 // abrir o WhatsApp não é enviar: o LeadFlow pergunta "Você enviou?" e só registra com o "Sim"
 let envio = null, confirmando = false;
-function pedirConfirmacao(l, texto, versao) {
-  envio = {l, versao, chave: crypto.randomUUID(), deFila: !!fila};  // a mesma chave em cada nova tentativa: nunca grava duas vezes
+function pedirConfirmacao(l, texto, versao, modeloId = null, {trocarModelo = false} = {}) {
+  envio = {l, versao, modelo_id: modeloId, chave: crypto.randomUUID(), deFila: !!fila};  // a mesma chave em cada nova tentativa: nunca grava duas vezes
   if ($("detalhe").open) { confirmando = true; $("detalhe").close(); }
-  $("confSub").textContent = `Para ${l.nome}. Só conta como enviada depois que você confirmar aqui.`;
+  $("confSub").textContent = `Para ${l.nome}${versao ? " · " + versao : ""}. Só conta como enviada depois que você confirmar aqui.`;
+  const modelos = (trocarModelo && l.status !== "novo" && window.modelosRetornoAtivos?.()) || [];
+  $("confModeloBox").hidden = !modelos.length;
+  if (modelos.length) {
+    $("confModelo").replaceChildren(...modelos.map(m => el("option", {value: String(m.id), textContent: m.nome})));
+    if (modeloId) $("confModelo").value = String(modeloId);
+  }
   $("confTexto").value = texto; $("confErro").textContent = "";
   $("confirmar").returnValue = "";
   $("confirmar").showModal();
   $("confSim").focus();
 }
+$("confModelo").onchange = () => {
+  if (!envio || !window.mensagemParaLead) return;
+  const msg = window.mensagemParaLead(envio.l, Number($("confModelo").value));
+  envio.versao = msg.versao;
+  envio.modelo_id = msg.modelo_id;
+  $("confTexto").value = msg.texto;
+  $("confSub").textContent = `Para ${envio.l.nome} · ${msg.versao}. Só conta como enviada depois que você confirmar aqui.`;
+};
+$("confReabrir").onclick = () => {
+  if (envio?.l?.whatsapp) abrirWhatsApp(envio.l, $("confTexto").value);
+};
 $("confSim").onclick = async () => {
   const e = envio, texto = $("confTexto").value.trim();
   if (!e) return;
   if (!texto) { $("confErro").textContent = "Escreva o texto que você enviou."; return; }
   $("confSim").disabled = true;
   try {
+    const corpo = {chave: e.chave, texto, versao: e.versao};
+    if (e.modelo_id != null) corpo.modelo_id = e.modelo_id;
     const r = await fetch(`/api/leads/${encodeURIComponent(e.l.place_id)}/enviado`, {method:"POST",
-      headers:{"Content-Type":"application/json"}, body: JSON.stringify({chave: e.chave, texto, versao: e.versao})});
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify(corpo)});
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { $("confErro").textContent = d.erro || `Não foi possível registrar (erro ${r.status}). Tente de novo.`; return; }
     envio = null;
@@ -796,12 +952,15 @@ $("confirmar").addEventListener("close", () => {  // "Não enviei", Esc ou fecha
   if (e.deFila) abrirDetalhe(e.l);  // na fila, volta para o mesmo lead
 });
 
-// WhatsApp abre a conversa com a mensagem fixa; sem celular, só o assistente de IA aparece
+// WhatsApp respeita Desktop/Web configurado e usa modelo de Retorno para follow-ups
 function botaoZap(l) {
-  return l.whatsapp && el("a", {className:"btn zap", href:linkZap(l, textoFixo(l)), target:"_blank", rel:"noopener",
-    onclick: ev => {
-      if (jaAbordado(l) && !confirm(AVISO_REPETIDO)) return ev.preventDefault();
-      pedirConfirmacao(l, textoFixo(l), "Mensagem fixa");
+  return l.whatsapp && el("button", {type:"button", className:"btn zap",
+    title: l.status === "novo" ? "Abrir WhatsApp com primeira abordagem" : "Abrir WhatsApp com mensagem de follow-up",
+    onclick: () => {
+      if (jaAbordado(l) && !confirm(AVISO_REPETIDO)) return;
+      const msg = window.mensagemParaLead ? window.mensagemParaLead(l) : {texto: textoFixo(l), versao: "Mensagem fixa", modelo_id: null};
+      abrirWhatsApp(l, msg.texto);
+      pedirConfirmacao(l, msg.texto, msg.versao, msg.modelo_id, {trocarModelo: l.status !== "novo"});
     }}, ico("zap"), "WhatsApp");
 }
 const botaoIA = (l, rotulo = "IA") => el("button", {className:"btn ia", title:"Assistente de IA", onclick: () => abrirIA(l)}, ico("ia"), rotulo);
@@ -814,14 +973,20 @@ function seletorStatus(l) {
     st.dataset.v = l.status = st.value;
     // Vendido pede o valor (marcarVendido vem de /static/vendas.js); cancelou ou não gravou: volta
     const ok = st.value === "vendido" ? await marcarVendido(l) : await salvar(l.place_id, {status: st.value});
-    if (!ok) st.value = st.dataset.v = l.status = antes;
-    carregarResumo();
+    if (!ok) { st.value = st.dataset.v = l.status = antes; return; }
+    if (st.value === "sem interesse" && (!l.proximo_contato || l.proximo_contato <= HOJE)) {
+      const passo = window.diasCadenciaLead ? window.diasCadenciaLead({toques: Math.max(0, (l.toques || 1) - 1)}) : 3;
+      l.proximo_contato = somarDias(HOJE, passo);
+      if (detLead === l && $("detProx")) $("detProx").value = l.proximo_contato;
+      aviso(`Follow-up marcado para ${dataBr(l.proximo_contato)} (+${passo}d).`);
+    }
+    atualizar();
   };
   return st;
 }
 function avatar(l) { return el("span", {className:"avatar", ariaHidden:"true", textContent:iniciais(l.nome)}); }
 function linha(l) {
-  const ativo = !["vendido", "sem interesse"].includes(l.status), d = l.proximo_contato;
+  const ativo = l.status !== "vendido", d = l.proximo_contato;
   const atraso = !ativo || !d ? "" : d < HOJE ? " atrasado" : d === HOJE ? " hoje" : "";
   return el("tr", {},
     el("td", {className:"t-emp"}, el("div", {className:"emp"}, avatar(l), el("div", {},
@@ -837,8 +1002,12 @@ function linha(l) {
       el("button", {className:"btn icone", ariaLabel:"Detalhes de " + l.nome, title:"Detalhes", onclick: () => abrirDetalhe(l)}, ico("mais")))));
 }
 // já abordado = status diferente de Novo, ou o mesmo celular já recebeu mensagem por outra empresa da lista
-const esconderAbordados = () => tela !== "hoje" && $("fAbordados").checked;  // em Para hoje os retornos são sempre de abordados
+const esconderAbordados = () => $("fAbordados").checked && (!filtroStatus || filtroStatus === "novo");
 const foiAbordado = l => l.status !== "novo" || abordados.has(l.whatsapp);
+const linhasPorSegmento = ls => Object.entries(Object.groupBy(ls, l => l.segmento)).flatMap(([seg, grupo]) => [
+  ...($("fSeg").value ? [] : [el("tr", {className:"grupo"}, el("th", {colSpan:6, scope:"colgroup"}, cap(seg),
+    el("span", {textContent:`${grupo.length} ${grupo.length === 1 ? "lead" : "leads"}`})))]),
+  ...grupo.map(linha)]);
 let pedidoLista = 0;  // trocar filtro ou tela rápido: só a resposta do último pedido preenche a lista
 async function carregarLeads() {
   const pedido = ++pedidoLista;
@@ -846,21 +1015,22 @@ async function carregarLeads() {
   if (pedido !== pedidoLista) return;
   const leads = esconderAbordados() ? todos.filter(l => !foiAbordado(l)) : todos;
   const escondidos = todos.length - leads.length;
-  $("total").textContent = `${leads.length} lead(s)` + (escondidos ? `, ${escondidos} já abordado(s) escondido(s)` : "")
+  $("total").textContent = `${leads.length} lead(s)`
+    + (escondidos ? `, ${escondidos} já abordado(s) escondido(s)` : "")
     + (todos.length >= 2000 ? ", mostrando os 2000 primeiros" : "");
   if (!leads.length) {
     $("lista").replaceChildren(el("tr", {className:"vazio-tr"}, el("td", {colSpan:6, className:"vazio",
-      textContent: tela === "hoje" ? "Nenhum retorno para hoje." :
-        escondidos ? "Todos os leads com esses filtros já foram abordados. Desmarque \"Esconder já abordados\" para vê-los." :
+      textContent: escondidos ? "Todos os leads com esses filtros já foram abordados. Desmarque \"Esconder já abordados\" para vê-los." :
         "Nenhum lead com esses filtros. Clique em Nova busca ou limpe os filtros."})));
     return;
   }
-  const grupos = Object.groupBy(leads, l => l.segmento);
-  $("lista").replaceChildren(...Object.entries(grupos).flatMap(([seg, ls]) => [
-    ...($("fSeg").value ? [] : [el("tr", {className:"grupo"}, el("th", {colSpan:6, scope:"colgroup"}, cap(seg), el("span", {textContent:`${ls.length} leads`})))]),
-    ...ls.map(linha)]));
+  $("lista").replaceChildren(...linhasPorSegmento(leads));
 }
-function atualizar() { carregarResumo(); carregarLeads(); carregarAbordados(); }
+function atualizar() {
+  carregarResumo();
+  if (tela === "hoje") window.carregarHoje?.();
+  else if (tela === "leads") { carregarLeads(); carregarAbordados(); }
+}
 
 // detalhes do lead
 let detLead = null, obsOriginal = "";
@@ -871,8 +1041,8 @@ function abrirDetalhe(l) {
   prox.onchange = async () => {
     const antes = l.proximo_contato;
     l.proximo_contato = prox.value;
-    if (!await salvar(l.place_id, {proximo_contato: prox.value})) prox.value = l.proximo_contato = antes;
-    carregarResumo();
+    if (!await salvar(l.place_id, {proximo_contato: prox.value})) { prox.value = l.proximo_contato = antes; return; }
+    atualizar();
   };
   const st = seletorStatus(l); st.id = "detStatus";
   const links = [];
@@ -883,8 +1053,12 @@ function abrirDetalhe(l) {
     title:"Site de demonstração com os dados desta empresa, para tirar print e mandar", textContent:"Exemplo grátis"}));
   links.push(botaoExemplo(l));
   const conversa = el("ul", {className:"conversa", id:"detConversa"});
+  const avisoFila = !fila ? ""
+    : fila.modo === "hoje"
+      ? el("p", {className:"fila-aviso", textContent:`Tarefa ${fila.idx} de ${fila.lista.length} · ${STATUS[l.status]}${l.proximo_contato ? " · " + quando(l.proximo_contato) : ""}`})
+      : el("p", {className:"fila-aviso", textContent:`Fila de novos: lead ${fila.vistos.size}. Mande a mensagem ou pule para o próximo.`});
   $("detCorpo").replaceChildren(
-    fila ? el("p", {className:"fila-aviso", textContent:`Fila: lead ${fila.size}. Mande a mensagem ou pule para o próximo.`}) : "",
+    avisoFila,
     el("div", {className:"emp"}, avatar(l), el("div", {},
       el("h2", {id:"detTitulo", textContent:l.nome}),
       el("span", {className:"sub", textContent:`${cap(l.segmento)} · ${l.cidade}, ${l.uf}`}))),
@@ -894,6 +1068,7 @@ function abrirDetalhe(l) {
       el("dt", {textContent:"Telefone"}), el("dd", {textContent:l.telefone || "Não informado"}),
       el("dt", {textContent:"Nota no Google"}), el("dd", {}, estrelas(l)),
       el("dt", {textContent:"Último contato"}), el("dd", {textContent: dataBr(l.ultimo_contato) || "Nenhum"}),
+      el("dt", {textContent:"Toques enviados"}), el("dd", {textContent: l.toques ? `${l.toques} ${l.toques === 1 ? "mensagem" : "mensagens"}` : "Nenhum"}),
       el("dt", {textContent:"Endereço"}), el("dd", {textContent:l.endereco || "—"})),
     links.length ? el("div", {className:"links"}, ...links) : "",
     el("label", {htmlFor:"detStatus", textContent:"Status"}), st,
@@ -902,7 +1077,12 @@ function abrirDetalhe(l) {
     el("label", {htmlFor:"detObs", textContent:"Observação"}), obs,
     el("label", {htmlFor:"detConversa", textContent:"Conversa"}), conversa,
     el("div", {className:"botoes"}, botaoZap(l), botaoIA(l, "Assistente IA"),
-      fila && el("button", {className:"btn", style:"margin-left:auto", textContent:"Pular",
+      fila?.modo === "hoje" && (() => {
+        const passo = window.diasCadenciaLead ? window.diasCadenciaLead(l) : 3;
+        return el("button", {type:"button", className:"btn", textContent:`Adiar +${passo}d`,
+          onclick: async () => { if (await window.adiarLead(l, passo)) { avancar = true; $("detalhe").close(); } }});
+      })(),
+      fila && el("button", {type:"button", className:"btn", style:"margin-left:auto", textContent:"Pular",
         onclick: () => { avancar = true; $("detalhe").close(); }})));
   obsOriginal = obs.value;
   $("detalhe").showModal();
@@ -960,18 +1140,32 @@ $("detalhe").addEventListener("close", async () => {
   atualizar();
 });
 
-// modo fila: abre o lead novo de maior prioridade com WhatsApp; mandar ou pular leva ao próximo
+// modo fila: pode percorrer as tarefas de Hoje ("hoje") ou leads novos com WhatsApp ("novos")
 let fila = null, avancar = false;
 async function proximoDaFila() {
+  if (!fila) return;
+  if (fila.modo === "hoje") {
+    if (fila.idx >= fila.lista.length) {
+      fila = null;
+      aviso("Você passou por todas as tarefas de hoje!");
+      atualizar();
+      return;
+    }
+    const l = fila.lista[fila.idx++];
+    abrirDetalhe(l);
+    return;
+  }
   const [leads] = await Promise.all([
     fetch("/api/leads?status=novo" + ($("fNota").checked ? "&nota_alta=1" : "")).then(r => r.json()), carregarAbordados()]);
-  const l = leads.filter(x => x.whatsapp && !fila.has(x.place_id) && !abordados.has(x.whatsapp))
+  const l = leads.filter(x => x.whatsapp && !fila.vistos.has(x.place_id) && !abordados.has(x.whatsapp))
     .sort((a, b) => b.prioridade - a.prioridade)[0];
-  if (!l) { fila = null; alert("Fila vazia: nenhum lead novo com WhatsApp."); return; }
-  fila.add(l.place_id);
+  if (!l) { fila = null; aviso("Fila vazia: nenhum lead novo com WhatsApp."); return; }
+  fila.vistos.add(l.place_id);
   abrirDetalhe(l);
 }
-$("fila").onclick = () => { fila = new Set(); proximoDaFila(); };
+function iniciarFilaNovos() { fila = {modo:"novos", vistos:new Set()}; proximoDaFila(); }
+window.comecarFilaLista = lista => { fila = {modo:"hoje", lista, idx:0}; proximoDaFila(); };
+$("fila").onclick = iniciarFilaNovos;
 
 // assistente de IA
 let leadIA = null, iaVersao = "";
@@ -994,28 +1188,30 @@ function abrirIA(l) {
   cancelarIA();
   leadIA = l; iaVersao = "";
   $("iaTitulo").textContent = l.nome;
-  $("iaSub").textContent = `${cap(l.segmento)}, ${l.cidade} - ${l.uf}. ${TIPOS[l.tipo] || ""}`;
+  $("iaSub").textContent = `${cap(l.segmento)}, ${l.cidade} - ${l.uf}. ${TIPOS[l.tipo] || ""}` + (l.toques ? ` · ${l.toques} ${l.toques === 1 ? "toque" : "toques"}` : "");
   $("iaAnalise").hidden = l.tipo !== "site_ruim";
+  const ehNovo = l.status === "novo";
+  $("iaMsg").classList.toggle("primario", ehNovo);
+  $("iaFollowup").classList.toggle("primario", !ehNovo);
+  $("iaFollowup").textContent = l.status === "sem interesse" ? "Escrever reabordagem" : "Escrever follow-up";
   $("iaCliente").value = ""; $("iaTexto").value = ""; $("iaStatus").className = ""; $("iaVersoes").replaceChildren();
   $("iaStatus").textContent = $("vendedor").value.trim() ? "" : "Dica: preencha \"Seu perfil para a IA\" em Configurações para a mensagem se apresentar com seu nome.";
   $("iaZap").hidden = !l.whatsapp;
   const site = localStorage.getItem("siteExemplo:" + l.place_id);  // null = não tem
   $("iaTemSite").checked = site !== null; $("iaSite").value = site || ""; $("iaSite").hidden = site === null;
-  atualizarZapIA();
   $("ia").showModal();
-  if (l.status === "novo") pedirIA("mensagem");  // lead novo: já traz a primeira abordagem pronta
+  if (ehNovo) pedirIA("mensagem");  // lead novo: já traz a primeira abordagem pronta
 }
 const NOMES_VERSOES = ["Natural e consultiva", "Curta e direta", "Informal e personalizada"];
 function mostrarVersoes(versoes = []) {
   const botoes = versoes.length > 1 ? versoes.map((v, i) => el("button", {textContent: NOMES_VERSOES[i] || `Versão ${i + 1}`})) : [];
   botoes.forEach((b, i) => {
     b.setAttribute("aria-pressed", i === 0);
-    b.onclick = () => { $("iaTexto").value = versoes[i]; if (iaVersao !== "Resposta") iaVersao = NOMES_VERSOES[i] || ""; atualizarZapIA(); botoes.forEach((x, j) => x.setAttribute("aria-pressed", j === i)); };
+    b.onclick = () => { $("iaTexto").value = versoes[i]; if (!["Resposta", "Follow-up"].includes(iaVersao)) iaVersao = NOMES_VERSOES[i] || ""; botoes.forEach((x, j) => x.setAttribute("aria-pressed", j === i)); };
   });
   $("iaVersoes").replaceChildren(...botoes);
 }
-function atualizarZapIA() { if (leadIA?.whatsapp) $("iaZap").href = linkZap(leadIA, $("iaTexto").value); }
-$("iaTexto").oninput = atualizarZapIA;
+function atualizarZapIA() {}
 function guardarSite() {
   const tem = $("iaTemSite").checked, chaveLocal = "siteExemplo:" + leadIA.place_id;
   $("iaSite").hidden = !tem;
@@ -1023,13 +1219,14 @@ function guardarSite() {
 }
 $("iaTemSite").onchange = $("iaSite").oninput = guardarSite;
 // a resposta colada do cliente já chegou: grava agora; o seu texto só conta depois do "Sim, enviei"
-$("iaZap").onclick = ev => {
+$("iaZap").onclick = () => {
   const l = leadIA, texto = $("iaTexto").value, versao = iaVersao || "Escrita à mão";
-  if (jaAbordado(l) && !confirm(AVISO_REPETIDO)) return ev.preventDefault();
+  if (jaAbordado(l) && !confirm(AVISO_REPETIDO)) return;
   const cliente = mensagensIA().filter(m => m.autor === "cliente");
-  if (cliente.length) salvar(l.place_id, {mensagens: cliente});
+  if (cliente.length && iaVersao === "Resposta") salvar(l.place_id, {mensagens: cliente});
+  abrirWhatsApp(l, texto);
   $("ia").close();
-  pedirConfirmacao(l, texto, versao);
+  pedirConfirmacao(l, texto, versao, null, {trocarModelo: false});
 };
 $("iaFechar").onclick = () => $("ia").close();
 // copiar não é enviar: só a mensagem colada do cliente vai para a conversa; o seu texto não entra no histórico nem nas métricas
@@ -1055,7 +1252,7 @@ async function pedirIA(acao) {
     const d = await r.json();
     if (!vale() || (d.place_id && d.place_id !== lead.place_id)) return;
     if (!r.ok) throw new Error(d.erro);
-    iaVersao = acao === "resposta" ? "Resposta" : acao === "analise" ? "Análise" : NOMES_VERSOES[0];
+    iaVersao = acao === "resposta" ? "Resposta" : acao === "followup" ? "Follow-up" : acao === "analise" ? "Análise" : NOMES_VERSOES[0];
     $("iaTexto").value = d.texto; $("iaStatus").textContent = ""; mostrarVersoes(d.versoes); atualizarZapIA();
   } catch (e) {
     if (!vale()) return;  // cancelado de propósito: não é erro
@@ -1067,14 +1264,15 @@ async function pedirIA(acao) {
 
 let atraso;
 $("fTexto").addEventListener("input", () => { clearTimeout(atraso); atraso = setTimeout(carregarLeads, 300); });
-["fSeg","fCidade","fTipo","fStatus"].forEach(id => $(id).addEventListener("change", () => { marcarKpis(); carregarLeads(); }));
+["fSeg","fCidade","fTipo"].forEach(id => $(id).addEventListener("change", () => carregarLeads()));
 $("fNota").onchange = () => { localStorage.setItem("notaAlta", $("fNota").checked ? "1" : "0"); carregarLeads(); };
+$("fZap").onchange = () => { localStorage.setItem("soWhatsapp", $("fZap").checked ? "1" : "0"); carregarLeads(); };
 $("fAbordados").onchange = () => { localStorage.setItem("esconderAbordados", $("fAbordados").checked ? "1" : "0"); carregarLeads(); };
 $("exportar").onclick = () => location.href = "/api/export.csv?" + filtros();
 
-$("subtitulo").textContent = SUBTITULOS.leads;
-carregarCidades(); atualizar(); acompanhar();
+carregarCidades(); carregarResumo(); acompanhar();
 </script>
+<script src="/static/hoje.js"></script>
 <script src="/static/prospeccao.js"></script>
 <script src="/static/vendas.js"></script>
 </body>

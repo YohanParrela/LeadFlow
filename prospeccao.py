@@ -13,7 +13,7 @@ from typing import Callable
 import vendas
 
 
-VERSAO_BANCO = 4
+VERSAO_BANCO = 5
 DIAS_FOLLOWUP = 3
 VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
@@ -38,6 +38,11 @@ CONFIG_PADRAO = {
     "auto_intervalo_max": 8,
     "auto_limite_diario": 20,
     "pausar_ao_desconectar": True,
+    "cadencia_followup": "3,7,15,30",
+    "auto_followup_ativo": False,
+    "auto_followup_modelo_id": None,
+    "auto_followup_max_toques": 2,
+    "auto_followup_dias": 3,
 }
 
 ESQUEMA_V1 = """
@@ -151,6 +156,32 @@ CREATE INDEX idx_fila_campanha_estado ON fila(campanha_id, estado, ordem);
 """
 
 
+ESQUEMA_V5 = """
+CREATE TABLE fila_v5 (
+  id INTEGER PRIMARY KEY,
+  campanha_id INTEGER REFERENCES campanhas(id),
+  place_id TEXT NOT NULL REFERENCES leads(place_id),
+  destinatario TEXT NOT NULL,
+  ordem INTEGER NOT NULL,
+  estado TEXT NOT NULL DEFAULT 'pendente'
+        CHECK (estado IN ('pendente','aberto','enviado','pulado','bloqueado','incerto')),
+  motivo TEXT NOT NULL DEFAULT '',
+  chave TEXT,
+  aberto_em TEXT, finalizado_em TEXT,
+  automatico INTEGER NOT NULL DEFAULT 0,
+  texto TEXT,
+  tipo TEXT NOT NULL DEFAULT 'abordagem' CHECK (tipo IN ('abordagem','followup')),
+  modelo_id INTEGER REFERENCES modelos(id)
+);
+INSERT INTO fila_v5 (id, campanha_id, place_id, destinatario, ordem, estado, motivo, chave, aberto_em, finalizado_em, automatico, texto)
+SELECT id, campanha_id, place_id, destinatario, ordem, estado, motivo, chave, aberto_em, finalizado_em, automatico, texto FROM fila;
+DROP TABLE fila;
+ALTER TABLE fila_v5 RENAME TO fila;
+CREATE UNIQUE INDEX idx_fila_campanha_dest ON fila(campanha_id, destinatario) WHERE campanha_id IS NOT NULL;
+CREATE INDEX idx_fila_campanha_estado ON fila(campanha_id, estado, ordem);
+"""
+
+
 def _aplicar_esquema(con, esquema):
     # executescript confirmaria a transação antes de executar o esquema.
     for instrucao in esquema.strip().rstrip(";").split(";"):
@@ -189,6 +220,12 @@ def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> 
             if con.execute("PRAGMA user_version").fetchone()[0] < 4:
                 _aplicar_esquema(con, vendas.ESQUEMA)
                 con.execute("PRAGMA user_version=4")
+    if versao < 5 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 5:
+                _aplicar_esquema(con, ESQUEMA_V5)
+                con.execute("PRAGMA user_version=5")
 
 
 def _migrar_v1(con, normalizar):
@@ -236,6 +273,38 @@ def janelas_config(texto: str) -> list[tuple[str, str]]:
     raise ValueError("Informe as janelas do chip como 09:00-12:00,14:00-17:00, com início antes do fim.")
 
 
+def cadencia_config(texto: str) -> list[int]:
+    if isinstance(texto, str):
+        limpo = texto.replace(" ", "")
+        if re.fullmatch(r"\d+(?:,\d+){0,9}", limpo):
+            passos = [int(p) for p in limpo.split(",")]
+            if all(1 <= p <= 365 for p in passos):
+                return passos
+    raise ValueError("Informe a cadência como dias separados por vírgula entre 1 e 365 (ex.: 3,7,15,30).")
+
+
+def dias_proximo_followup(con: sqlite3.Connection, toques_enviados: int) -> int:
+    try:
+        passos = cadencia_config(ler_config(con)["cadencia_followup"])
+    except ValueError:
+        return DIAS_FOLLOWUP
+    indice = min(max(toques_enviados - 1, 0), len(passos) - 1)
+    return passos[indice]
+
+
+def contar_toques(con: sqlite3.Connection, place_id: str) -> int:
+    return con.execute(
+        "SELECT COUNT(*) FROM mensagens WHERE place_id=? AND autor='eu' AND situacao='enviada'",
+        (place_id,),
+    ).fetchone()[0]
+
+
+def mapa_toques(con: sqlite3.Connection) -> dict[str, int]:
+    return {r[0]: r[1] for r in con.execute(
+        "SELECT place_id, COUNT(*) FROM mensagens WHERE autor='eu' AND situacao='enviada' GROUP BY place_id"
+    )}
+
+
 def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
     alteracoes = {chave: dados[chave] for chave in CONFIG_PADRAO if chave in dados}
     for chave, valor in alteracoes.items():
@@ -249,9 +318,20 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
             janelas_config(valor)
         elif chave == "auto_dias":
             dias_config(valor)
-        elif chave == "pausar_ao_desconectar":
+        elif chave == "cadencia_followup":
+            alteracoes[chave] = ",".join(str(p) for p in cadencia_config(valor))
+        elif chave == "auto_followup_max_toques":
+            if type(valor) is not int or not 2 <= valor <= 10:
+                raise ValueError("O máximo de mensagens por lead deve ser um inteiro entre 2 e 10.")
+        elif chave == "auto_followup_dias":
+            if type(valor) is not int or not 1 <= valor <= 90:
+                raise ValueError("O intervalo mínimo do follow-up automático deve ser entre 1 e 90 dias.")
+        elif chave == "auto_followup_modelo_id":
+            if valor is not None and (type(valor) is not int or not 1 <= valor < 2**63):
+                raise ValueError("Escolha uma mensagem de retorno ativa.")
+        elif chave in ("pausar_ao_desconectar", "auto_followup_ativo"):
             if type(valor) is not bool:
-                raise ValueError("Informe se o disparo deve pausar quando o chip desconectar.")
+                raise ValueError("Informe verdadeiro ou falso para essa opção.")
         elif chave == "abrir_em":
             if valor not in ("desktop", "web"):
                 raise ValueError("Escolha abrir o WhatsApp no Desktop ou na Web.")
@@ -259,14 +339,26 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
             raise ValueError("Horário, dias de trabalho e perfil devem ser textos.")
     with con:
         con.execute("BEGIN IMMEDIATE")
-        if "auto_intervalo_min" in alteracoes or "auto_intervalo_max" in alteracoes:
-            config = ler_config(con) | alteracoes
-            if config["auto_intervalo_min"] > config["auto_intervalo_max"]:
-                raise ValueError("O intervalo mínimo do chip deve ser menor ou igual ao máximo.")
+        config = ler_config(con) | alteracoes
+        if config["auto_intervalo_min"] > config["auto_intervalo_max"]:
+            raise ValueError("O intervalo mínimo do chip deve ser menor ou igual ao máximo.")
+        mod_id = alteracoes.get("auto_followup_modelo_id")
+        if mod_id is not None and not con.execute(
+            "SELECT 1 FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0", (mod_id,)
+        ).fetchone():
+            raise ValueError("Escolha uma mensagem de retorno ativa da Biblioteca.")
+        if config["auto_followup_ativo"]:
+            alvo = config["auto_followup_modelo_id"]
+            if alvo is None or not con.execute(
+                "SELECT 1 FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0", (alvo,)
+            ).fetchone():
+                raise ValueError("Escolha uma mensagem de retorno ativa antes de ligar o follow-up automático.")
         con.executemany(
             "INSERT INTO config (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
             ((chave, json.dumps(valor, ensure_ascii=False)) for chave, valor in alteracoes.items()),
         )
+        if alteracoes.get("auto_followup_ativo") is True:
+            con.execute("DELETE FROM config WHERE chave='auto_followup_pausa'")
         return ler_config(con)
 
 
@@ -372,8 +464,9 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
         instante = agora()
         quando = instante.isoformat(" ", "seconds")
         hoje = instante.date().isoformat()
+        toques = contar_toques(con, place_id) + 1
         if not retorno or retorno <= hoje:
-            retorno = (instante.date() + timedelta(days=DIAS_FOLLOWUP)).isoformat()
+            retorno = (instante.date() + timedelta(days=dias_proximo_followup(con, toques))).isoformat()
         origem = "prospeccao" if campanha_id is not None else "assistente"
         if canal == "evolution":
             origem = "automatico"
@@ -515,6 +608,23 @@ def sites_para_revisar(con: sqlite3.Connection, campanha_id: int) -> list[dict]:
         WHERE f.campanha_id=? AND f.estado='pendente' AND {AGUARDA_REVISAO}
         ORDER BY f.ordem DESC, f.id
     """, (campanha_id,))]
+
+
+def todos_sites_para_revisar(con: sqlite3.Connection, normalizar: Callable) -> list[dict]:
+    """Todos os leads com site próprio ainda sem decisão (em campanha ou fora), ordenados por prioridade."""
+    em_campanha = {r[0] for r in con.execute("""
+        SELECT f.place_id FROM fila f JOIN campanhas c ON c.id=f.campanha_id
+        WHERE c.estado IN ('ativa', 'pausada') AND f.estado='pendente'
+    """)}
+    linhas = [dict(r) for r in con.execute("""
+        SELECT place_id, nome, cidade, segmento, telefone, tipo, nota, avaliacoes, site_atual, problemas
+        FROM leads WHERE tipo='site_ruim' AND site_decisao='' AND status<>'vendido'
+    """)]
+    for r in linhas:
+        r["prioridade"] = prioridade(r, bool(normalizar(r["telefone"])))
+        r["em_campanha"] = r["place_id"] in em_campanha
+    linhas.sort(key=lambda r: (0 if r["em_campanha"] else 1, -r["prioridade"], r["nome"] or ""))
+    return linhas
 
 
 def decidir_site(con: sqlite3.Connection, place_id: str, decisao: str) -> bool:
@@ -859,7 +969,9 @@ def _limite_fila(con, campanha_id, limite_diario, *, hoje=None):
     data = hoje if hoje is not None else agora().date()
     confirmados = abordagens_hoje(con, campanha_id, hoje=data)
     abertos_campanha, abertos_global = con.execute("""
-        SELECT COUNT(CASE WHEN campanha_id=? THEN 1 END), COUNT(*) FROM fila WHERE estado IN ('aberto','incerto')
+        SELECT COUNT(CASE WHEN campanha_id=? THEN 1 END),
+               COUNT(CASE WHEN tipo='abordagem' THEN 1 END)
+        FROM fila WHERE estado IN ('aberto','incerto')
     """, (campanha_id,)).fetchone()
     usados = confirmados + abertos_campanha
     usados_global = abordagens_hoje(con, hoje=data) + abertos_global
@@ -878,9 +990,11 @@ def _motivo_item(con, item):
 
 def _buscar_item(con, item_id):
     item = con.execute("""
-        SELECT f.*, l.destinatario AS destinatario_atual, c.modelo_id, c.limite_diario,
-               c.estado AS estado_campanha, c.modo
-        FROM fila f JOIN campanhas c ON c.id=f.campanha_id LEFT JOIN leads l ON l.place_id=f.place_id
+        SELECT f.*, l.destinatario AS destinatario_atual,
+               c.modelo_id AS campanha_modelo_id,
+               c.limite_diario, c.estado AS estado_campanha,
+               COALESCE(c.modo, 'automatico') AS modo
+        FROM fila f LEFT JOIN campanhas c ON c.id=f.campanha_id LEFT JOIN leads l ON l.place_id=f.place_id
         WHERE f.id=?
     """, (item_id,)).fetchone()
     if item is None:
@@ -943,7 +1057,7 @@ def proximo_item(con, campanha_id, normalizar: Callable) -> dict:
         """, (item["destinatario"], item["place_id"])).fetchone())
         if lead["destinatario"] != item["destinatario"]:
             lead["telefone"] = lead["destinatario"] = item["destinatario"]
-        lead = ficha_lead(lead, normalizar)
+        lead = ficha_lead(lead, normalizar) | {"toques": contar_toques(con, item["place_id"])}
         texto, faltando = renderizar(escolher_versao(campanha["texto"], random.Random(item["id"])), lead)
         restantes = con.execute("""
             SELECT COUNT(*) FROM fila WHERE campanha_id=? AND estado IN ('pendente', 'aberto')
@@ -1009,16 +1123,18 @@ def _confirmar_envio_fila(con, item, texto, *, canal="whatsapp_manual", id_exter
     chave = item["chave"]
     if item["estado"] != "enviado" and con.execute("SELECT 1 FROM mensagens WHERE chave=?", (chave,)).fetchone():
         raise ConflitoProspeccao("chave", "A chave de confirmação já foi usada em outro envio.")
-    resultado = confirmar_envio(con, item["place_id"], texto, chave, item["campanha_id"], item["modelo_id"],
+    modelo_id = item["modelo_id"] if item["modelo_id"] is not None else item["campanha_modelo_id"]
+    resultado = confirmar_envio(con, item["place_id"], texto, chave, item["campanha_id"], modelo_id,
                                 destinatario_original=item["destinatario"], canal=canal, id_externo=id_externo,
                                 reserva_em=item["aberto_em"] if item["automatico"] else None)
     if item["estado"] != "enviado":
         quando = agora().isoformat(" ", "seconds")
         con.execute("UPDATE fila SET estado='enviado', motivo='', finalizado_em=? WHERE id=?", (quando, item["id"]))
-        con.execute("""
-            UPDATE fila SET estado='bloqueado', motivo='ja_abordado', finalizado_em=?
-            WHERE destinatario=? AND campanha_id<>? AND estado='pendente'
-        """, (quando, item["destinatario"], item["campanha_id"]))
+        if item["campanha_id"] is not None:
+            con.execute("""
+                UPDATE fila SET estado='bloqueado', motivo='ja_abordado', finalizado_em=?
+                WHERE destinatario=? AND campanha_id<>? AND estado='pendente'
+            """, (quando, item["destinatario"], item["campanha_id"]))
     return resultado
 
 

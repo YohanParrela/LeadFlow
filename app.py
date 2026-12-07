@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -44,6 +44,7 @@ PLATAFORMAS_GRATIS = ("wixsite.com", "sites.google.com", "negocio.site", "blogsp
 NAVEGADOR = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                            "Chrome/130.0 Safari/537.36", "Accept-Language": "pt-BR,pt;q=0.9"}
 STATUS = ("novo", "contatado", "respondeu", "interessado", "negociando", "vendido", "sem interesse")
+STATUS_QUENTES = ("negociando", "interessado", "respondeu")
 DIAS_FOLLOWUP = prospeccao.DIAS_FOLLOWUP
 IA_URL = "https://api.river.ai/v1/chat/completions"
 IA_MODELO = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
@@ -174,10 +175,10 @@ def montar_prompt(l, acao, extra="", vendedor="", historico=(), site_exemplo=Non
         ficha += f"\nProblemas encontrados no site: {l['problemas']}"
     if l["observacao"]:
         ficha += f"\nAnotações do vendedor: {l['observacao']}"
-    if historico and acao == "resposta":
+    if historico and acao in ("resposta", "followup"):
         ficha += "\n\nConversa até agora, da mais antiga para a mais recente:\n" + "\n".join(
             f"{'Profissional' if m['autor'] == 'eu' else 'Cliente'}: {m['texto']}" for m in historico)
-    if site_exemplo is not None and acao in ("mensagem", "resposta"):
+    if site_exemplo is not None and acao in ("mensagem", "resposta", "followup"):
         ficha += "\nSite exemplo: o profissional JÁ MONTOU um exemplo de página para essa empresa. " + (
             f"Link: {site_exemplo} (se enviar o link, copie exatamente como está)." if site_exemplo else
             "Não há link: ofereça mandar o print.")
@@ -204,6 +205,27 @@ Não cite preço nem prazo nesta primeira mensagem, mesmo que estejam no perfil:
                   "podem estar fazendo a empresa perder clientes, cada um com como um site novo resolveria. Linguagem "
                   "simples, um ponto por linha começando com hífen.\n\n"
                   f"Texto do site:\n{extra}")
+    elif acao == "followup":
+        ld = dict(l)
+        status_lead = ld.get("status") or "contatado"
+        toques = sum(1 for m in (historico or []) if m.get("autor") == "eu")
+        ultimo = ld.get("ultimo_contato") or "desconhecido"
+        if status_lead == "sem interesse":
+            pedido = f"""Essa empresa foi marcada como "sem interesse" anteriormente (mensagens já enviadas: {toques}; \
+último contato: {ultimo}).
+Escreva uma mensagem de reabordagem/follow-up MUITO curta (até 350 caracteres), leve, educada e sem pressão:
+- Não discuta, não insista e não repita o textão da primeira abordagem.
+- Pergunte com naturalidade se algo mudou ou traga um ângulo simples de valor (ex.: mostrar um rascunho pronto rápido, sem compromisso).
+- Deixe super fácil responder "sim" ou "não".
+- Se houver instrução extra do vendedor, considere: {extra or "nenhuma"}.""" + VERSOES
+        else:
+            pedido = f"""Essa empresa já recebeu {toques or 1} mensagem(ns) anterior(es) (último contato: {ultimo}; \
+status atual: {status_lead}) e precisa de um follow-up porque ainda não respondeu ou a conversa parou.
+Escreva um follow-up curto e natural (até 350 caracteres):
+- A conversa já começou: não se apresente do zero nem repita a primeira mensagem inteira.
+- Nunca cobre nem dê bronca por não ter respondido ("vi que visualizou", "só confirmando se recebeu").
+- Retome com leveza, traga 1 benefício prático ou o exemplo grátis e termine com 1 pergunta simples de responder.
+- Se houver observação extra do vendedor, considere: {extra or "nenhuma"}.""" + VERSOES
     else:
         pedido = f"""O cliente respondeu no WhatsApp:
 "{extra}"
@@ -462,32 +484,136 @@ def filtrar_leads(con, q, *, limite=2000):
     sql, args = "SELECT * FROM leads WHERE 1=1", []
     for campo in ("status", "uf", "cidade", "segmento", "tipo"):
         if q.get(campo):
-            sql += f" AND {campo}=?"  # campo vem da tupla fixa acima, não do usuário
-            args.append(q[campo])
+            if campo == "status" and q[campo] == "quentes":
+                sql += " AND status IN ('respondeu','interessado','negociando')"
+            else:
+                sql += f" AND {campo}=?"  # campo vem da tupla fixa acima, não do usuário
+                args.append(q[campo])
     if q.get("texto"):
         sql += " AND (nome LIKE ? OR endereco LIKE ? OR observacao LIKE ?)"
         args += [f"%{q['texto']}%"] * 3
     if q.get("nota_alta"):
         sql += " AND nota > 4.5"
+    if q.get("com_whatsapp"):
+        sql += " AND destinatario<>''"
     if q.get("hoje"):
         sql += " AND " + PARA_HOJE
         args.append(date.today().isoformat())
-    leads = [prospeccao.ficha_lead(r, whatsapp) for r in con.execute(sql, args)]
+    toques = prospeccao.mapa_toques(con)
+    leads = [prospeccao.ficha_lead(r, whatsapp) | {"toques": toques.get(r["place_id"], 0)}
+             for r in con.execute(sql, args)]
     leads.sort(key=lambda l: (l["segmento"] or "", -l["prioridade"], l["nome"] or ""))
     return leads[:limite]
 
 
-PARA_HOJE = "proximo_contato<>'' AND proximo_contato<=? AND status NOT IN ('vendido','sem interesse')"
+PARA_HOJE = "proximo_contato<>'' AND proximo_contato<=? AND status<>'vendido'"
+
+
+def painel_hoje(con):
+    """Central de ação do dia: leads quentes, retornos de hoje/atrasados, sem interesse e pendências do sistema."""
+    hoje = date.today()
+    hoje_iso = hoje.isoformat()
+    amanha_iso = (hoje + timedelta(days=1)).isoformat()
+    ordem_quente = {s: i for i, s in enumerate(STATUS_QUENTES)}
+    toques = prospeccao.mapa_toques(con)
+    com_toques = lambda r: prospeccao.ficha_lead(r, whatsapp) | {"toques": toques.get(r["place_id"], 0)}
+
+    quentes = [com_toques(r) for r in con.execute(
+        "SELECT * FROM leads WHERE status IN ('respondeu','interessado','negociando')")]
+    quentes.sort(key=lambda l: (
+        0 if l["proximo_contato"] and l["proximo_contato"] <= hoje_iso else 1,
+        ordem_quente.get(l["status"], 9),
+        l["proximo_contato"] or "9999-99-99",
+        -l["prioridade"],
+    ))
+
+    retornos = [com_toques(r) for r in con.execute(
+        "SELECT * FROM leads WHERE " + PARA_HOJE
+        + " AND status NOT IN ('respondeu','interessado','negociando','sem interesse')", (hoje_iso,))]
+    retornos.sort(key=lambda l: (l["proximo_contato"], -l["prioridade"], l["nome"] or ""))
+
+    sem_interesse = [com_toques(r) for r in con.execute(
+        "SELECT * FROM leads WHERE " + PARA_HOJE + " AND status='sem interesse'", (hoje_iso,))]
+    sem_interesse.sort(key=lambda l: (l["proximo_contato"], -l["prioridade"], l["nome"] or ""))
+
+    cfg = prospeccao.ler_config(con)
+    cadencia = prospeccao.cadencia_config(cfg["cadencia_followup"])
+    auto = automacao.estado_automacao(con, prospeccao.agora())
+    sites_revisar_total = con.execute(
+        "SELECT COUNT(*) FROM leads WHERE tipo='site_ruim' AND site_decisao='' AND status<>'vendido'"
+    ).fetchone()[0]
+    campanhas_auto = con.execute("""
+        SELECT id, nome, estado, pausa_motivo FROM campanhas
+        WHERE modo='automatico' AND estado IN ('ativa', 'pausada') ORDER BY id
+    """).fetchall()
+    ativas_auto = [c for c in campanhas_auto if c["estado"] == "ativa"]
+    pausadas_problema = [{"id": c["id"], "nome": c["nome"], "motivo": c["pausa_motivo"]}
+                         for c in campanhas_auto if c["estado"] == "pausada" and c["pausa_motivo"] not in ("", "manual")]
+    followup_pausa = automacao.ler_estado(con, "auto_followup_pausa", "")
+    sites_revisar = [{"campanha_id": r["id"], "campanha": r["nome"], "qtd": r["qtd"]} for r in con.execute(f"""
+        SELECT c.id, c.nome, COUNT(*) AS qtd
+        FROM fila f JOIN leads l ON l.place_id=f.place_id JOIN campanhas c ON c.id=f.campanha_id
+        WHERE c.estado IN ('ativa', 'pausada') AND f.estado='pendente' AND {prospeccao.AGUARDA_REVISAO}
+        GROUP BY c.id ORDER BY c.id
+    """)]
+    pendentes_auto = con.execute("""
+        SELECT COUNT(*) FROM fila f JOIN campanhas c ON c.id=f.campanha_id
+        WHERE c.modo='automatico' AND c.estado='ativa' AND f.estado='pendente'
+    """).fetchone()[0]
+    novos_com_zap = con.execute("""
+        SELECT COUNT(*) FROM leads
+        WHERE status='novo' AND destinatario<>''
+          AND destinatario NOT IN (SELECT destinatario FROM leads WHERE status<>'novo' AND destinatario<>'')
+    """).fetchone()[0]
+    amanha = con.execute("SELECT COUNT(*) FROM leads WHERE proximo_contato=? AND status<>'vendido'",
+                         (amanha_iso,)).fetchone()[0]
+    ganho = vendas.resumo(con, hoje)
+    return {
+        "data": hoje_iso,
+        "cadencia": cadencia,
+        "quentes": quentes,
+        "retornos": retornos,
+        "sem_interesse": sem_interesse,
+        "pendencias": {
+            "chip_desconectado": bool((ativas_auto or cfg.get("auto_followup_ativo")) and auto["conexao"] != "open"),
+            "campanhas_pausadas": pausadas_problema,
+            "auto_followup_pausa": followup_pausa if not cfg.get("auto_followup_ativo") else "",
+            "incertos": len(auto["incertos"]),
+            "sites_revisar": sites_revisar,
+            "vendas_sem_valor": len(ganho["sem_valor"]),
+        },
+        "resumo": {
+            "novos_com_zap": novos_com_zap,
+            "sites_revisar_total": sites_revisar_total,
+            "amanha": amanha,
+            "ganho_mes": ganho["mes"]["total"],
+            "qtd_sites_mes": ganho["mes"]["qtd_sites"],
+            "mensalidades_ativas": ganho["ativas"]["valor"],
+            "disparo": {
+                "campanhas_ativas": len(ativas_auto),
+                "auto_followup_ativo": bool(cfg.get("auto_followup_ativo")),
+                "enviados_hoje": auto["hoje"],
+                "limite_hoje": auto["limite"],
+                "pendentes": pendentes_auto,
+                "conexao": auto["conexao"],
+                "dentro_da_janela": auto["dentro_da_janela"],
+            },
+        },
+    }
 
 
 def resumo(con):
     contar = lambda campo: {r[0]: r[1] for r in con.execute(
         f"SELECT {campo}, COUNT(*) FROM leads GROUP BY {campo} ORDER BY COUNT(*) DESC, {campo}")}
     porstatus = contar("status")
-    hoje = con.execute("SELECT COUNT(*) FROM leads WHERE " + PARA_HOJE, (date.today().isoformat(),)).fetchone()[0]
+    hoje_iso = date.today().isoformat()
+    hoje = con.execute("SELECT COUNT(*) FROM leads WHERE " + PARA_HOJE, (hoje_iso,)).fetchone()[0]
+    hoje_sem_interesse = con.execute(
+        "SELECT COUNT(*) FROM leads WHERE " + PARA_HOJE + " AND status='sem interesse'", (hoje_iso,)).fetchone()[0]
     ganho = vendas.resumo(con, date.today())
     return {"total": sum(porstatus.values()), "status": porstatus, "tipo": contar("tipo"), "segmento": contar("segmento"),
-            "cidade": contar("cidade"), "hoje": hoje, "versoes": resultado_versoes(con),
+            "cidade": contar("cidade"), "hoje": hoje, "hoje_sem_interesse": hoje_sem_interesse,
+            "versoes": resultado_versoes(con),
             "ganho": {"mes": ganho["mes"]["total"], "qtd_sites": ganho["mes"]["qtd_sites"], "ativas": ganho["ativas"]["valor"],
                       "sem_valor": len(ganho["sem_valor"])}}
 
@@ -527,7 +653,7 @@ def atualizar_lead(con, place_id, d) -> bool:
     with con:
         if not con.in_transaction:
             con.execute("BEGIN IMMEDIATE")
-        lead = con.execute("SELECT status, destinatario FROM leads WHERE place_id=?", (place_id,)).fetchone()
+        lead = con.execute("SELECT status, destinatario, proximo_contato FROM leads WHERE place_id=?", (place_id,)).fetchone()
         if lead is None:
             return False
         status = d.get("status")
@@ -540,6 +666,12 @@ def atualizar_lead(con, place_id, d) -> bool:
             con.execute("UPDATE leads SET status=? WHERE place_id=?", (status, place_id))
             prospeccao.registrar_evento(con, "status", place_id, lead["destinatario"] or None,
                                         detalhe={"de": lead["status"], "para": status})
+            if status == "sem interesse" and "proximo_contato" not in d:
+                hoje = date.today().isoformat()
+                if not lead["proximo_contato"] or lead["proximo_contato"] <= hoje:
+                    dias = prospeccao.dias_proximo_followup(con, max(1, prospeccao.contar_toques(con, place_id)))
+                    retorno = (date.today() + timedelta(days=dias)).isoformat()
+                    con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (retorno, place_id))
         if "observacao" in d:
             con.execute("UPDATE leads SET observacao=? WHERE place_id=?", (str(d["observacao"])[:2000], place_id))
         if "proximo_contato" in d and re.fullmatch(r"(\d{4}-\d\d-\d\d)?", str(d["proximo_contato"])):
@@ -625,7 +757,7 @@ footer{{padding:24px 6vw;background:#f3f4f6;color:#6b7280;font-size:14px}}
 
 
 ESTATICOS = {"prospeccao.js": "text/javascript; charset=utf-8", "prospeccao.css": "text/css; charset=utf-8",
-             "vendas.js": "text/javascript; charset=utf-8"}
+             "vendas.js": "text/javascript; charset=utf-8", "hoje.js": "text/javascript; charset=utf-8"}
 LIMITE_JSON = 1_048_576
 
 
@@ -805,6 +937,14 @@ class Handler(BaseHTTPRequestHandler):
             with closing(conectar()) as con:
                 dados = resumo(con)
             return self.responder(200, dados)
+        if url.path == "/api/hoje":
+            with closing(conectar()) as con:
+                dados = painel_hoje(con)
+            return self.responder(200, dados)
+        if url.path == "/api/sites/revisar":
+            with closing(conectar()) as con:
+                dados = prospeccao.todos_sites_para_revisar(con, whatsapp)
+            return self.responder(200, dados)
         m = re.fullmatch(r"/api/leads/([^/]+)/mensagens", url.path)
         if m:
             with closing(conectar()) as con:
@@ -922,16 +1062,24 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             d = self.ler_json()
             chave_envio, texto, versao = d.get("chave"), d.get("texto"), d.get("versao", "")
+            modelo_id = d.get("modelo_id")
             if not isinstance(chave_envio, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", chave_envio):
                 return self.erro(400, "chave", "A chave de confirmação é inválida.")
             if not isinstance(texto, str) or not texto.strip():
                 return self.erro(400, "texto_invalido", "Informe o texto enviado.")
             if not isinstance(versao, str):
                 return self.erro(400, "versao_invalida", "A versão da mensagem deve ser um texto.")
+            if modelo_id is not None and (type(modelo_id) is not int or not 1 <= modelo_id < 2**63):
+                return self.erro(400, "modelo_invalido", "Identificador do modelo inválido.")
             place_id = urllib.parse.unquote(m.group(1))
             try:
                 with closing(conectar()) as con:
-                    resultado = prospeccao.confirmar_envio(con, place_id, texto, chave_envio, versao=versao)
+                    if modelo_id is not None and not con.execute(
+                        "SELECT 1 FROM modelos WHERE id=?", (modelo_id,)
+                    ).fetchone():
+                        modelo_id = None
+                    resultado = prospeccao.confirmar_envio(con, place_id, texto, chave_envio,
+                                                           modelo_id=modelo_id, versao=versao)
             except prospeccao.EnvioInvalido as e:
                 if str(e) == "lead_inexistente":
                     return self.erro(404, "lead_inexistente", "Lead não encontrado.")
@@ -969,7 +1117,7 @@ class Handler(BaseHTTPRequestHandler):
             if not chave("RIVER_API_KEY"):
                 return self.erro(400, "ia_sem_chave", "Configure a variável RIVER_API_KEY (veja o README).")
             acao = d.get("acao")
-            if acao not in ("mensagem", "analise", "resposta", "exemplo"):
+            if acao not in ("mensagem", "analise", "resposta", "followup", "exemplo"):
                 return self.erro(400, "acao_invalida", "Ação inválida.")
             place_id = str(d.get("place_id"))
             with closing(conectar()) as con:
@@ -1088,7 +1236,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class HandlerAuto(Handler):
-    ROTAS = {"/api/auto/reservar", "/api/auto/confirmar", "/api/auto/falhou", "/api/auto/conexao"}
+    ROTAS = {"/api/auto/reservar", "/api/auto/confirmar", "/api/auto/falhou", "/api/auto/conexao", "/api/auto/resposta"}
 
     def tratar(self, _rota):
         self._tratar_rota(self.post_auto)
@@ -1131,6 +1279,11 @@ class HandlerAuto(Handler):
         if caminho == "/api/auto/conexao":
             conexao = automacao.registrar_conexao(con, dados.get("estado"), prospeccao.agora())
             return conexao | {"avisar": bool(conexao["pausou"])}
+        if caminho == "/api/auto/resposta":
+            return automacao.registrar_resposta(
+                con, dados.get("telefone"), dados.get("texto"), dados.get("id_externo"),
+                normalizar=whatsapp, instante=prospeccao.agora(),
+            )
         item_id, chave_envio = dados.get("item_id"), dados.get("chave")
         if type(item_id) is not int or not 1 <= item_id < 2**63:
             raise ValueError("Informe um identificador válido do item.")

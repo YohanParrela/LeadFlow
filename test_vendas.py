@@ -41,7 +41,7 @@ class TesteValidar(unittest.TestCase):
 class TesteMigracaoV4(BancoTemporario):
     def test_cria_tabela_vendas(self):
         with closing(app.conectar()) as con:
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertGreaterEqual(con.execute("PRAGMA user_version").fetchone()[0], 4)
             colunas = [c[1] for c in con.execute("PRAGMA table_info(vendas)")]
             self.assertEqual(colunas, ["id", "place_id", "valor_site", "mensalidade", "vendido_em", "mensalidade_fim"])
 

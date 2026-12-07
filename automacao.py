@@ -2,12 +2,154 @@
 
 import json
 import random
+import re
 import secrets
+import unicodedata
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 
 import prospeccao
 from prospeccao import ConflitoProspeccao
+
+_DESCADASTRO_EXATO = {"sair", "pare", "parar", "stop", "descadastrar", "cancelar"}
+_DESCADASTRO_RE = re.compile(
+    r"\b(?:"
+    r"nao quero mais(?:\s+receber)?|"
+    r"nao mande mais|nao envie mais|nao me mande|nao me envie|"
+    r"nao entre mais em contato|nao entrar mais em contato|"
+    r"pare de (?:mandar|enviar|chamar|escrever)|parar de receber|"
+    r"(?:me )?tir(?:e|a) da lista|tir(?:e|a) meu numero|"
+    r"remov(?:a|e) meu numero|descadastr(?:ar|e|o)|"
+    r"vou bloquear|bloquear esse numero|isso e spam"
+    r")\b"
+)
+
+
+def _sem_acentos(texto: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", texto.lower())
+    return "".join(c for c in nfkd if not unicodedata.combining(c))
+
+
+def eh_descadastro(texto: str) -> bool:
+    limpo = re.sub(r"[^\w\s]", " ", _sem_acentos(texto or "")).strip()
+    limpo = re.sub(r"\s+", " ", limpo)
+    if not limpo:
+        return False
+    return limpo in _DESCADASTRO_EXATO or bool(_DESCADASTRO_RE.search(limpo))
+
+
+def _candidatos_telefone(telefone: str, normalizar) -> list[str]:
+    bruto = telefone.split("@", 1)[0].split(":", 1)[0]
+    digitos = re.sub(r"\D", "", bruto)
+    saida = []
+    norm = normalizar(bruto)
+    if norm:
+        saida.append(norm)
+    # WhatsApp no Brasil às vezes entrega JID sem o 9º dígito (55 + DDD + 8 dígitos).
+    if digitos.startswith("55") and len(digitos) == 12 and digitos[4] in "6789":
+        com_nove = digitos[:4] + "9" + digitos[4:]
+        if com_nove not in saida:
+            saida.append(com_nove)
+    elif len(digitos) == 10 and digitos[2] in "6789":
+        com_nove = "55" + digitos[:2] + "9" + digitos[2:]
+        if com_nove not in saida:
+            saida.append(com_nove)
+    return saida
+
+
+def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = None, *,
+                       normalizar, instante: datetime) -> dict:
+    """Registra uma resposta recebida no WhatsApp, promove o lead para Respondeu e trata descadastros."""
+    if not isinstance(telefone, str) or not telefone.strip():
+        raise ValueError("Informe o telefone de quem respondeu.")
+    if not isinstance(texto, str) or not texto.strip():
+        raise ValueError("Informe o texto da mensagem recebida.")
+    if id_externo is not None and (not isinstance(id_externo, str) or not id_externo.strip()):
+        raise ValueError("Informe um identificador válido da mensagem.")
+    texto = texto.strip()[:4000]
+    id_externo = id_externo.strip() if id_externo else None
+    candidatos = _candidatos_telefone(telefone, normalizar)
+    if not candidatos:
+        return {"ok": True, "encontrado": False, "repetida": False}
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        if id_externo and con.execute("SELECT 1 FROM mensagens WHERE id_externo=?", (id_externo,)).fetchone():
+            return {"ok": True, "encontrado": True, "repetida": True}
+        placeholders = ",".join("?" * len(candidatos))
+        lead = con.execute(f"""
+            SELECT place_id, status, destinatario, proximo_contato FROM leads
+            WHERE destinatario IN ({placeholders})
+            ORDER BY CASE status WHEN 'novo' THEN 1 ELSE 0 END, ultimo_contato DESC, rowid DESC
+            LIMIT 1
+        """, candidatos).fetchone()
+        if lead is None:
+            return {"ok": True, "encontrado": False, "repetida": False}
+        place_id = lead["place_id"]
+        destinatario = lead["destinatario"]
+        status_atual = lead["status"]
+        quando = instante.isoformat(" ", "seconds")
+        hoje = instante.date().isoformat()
+        camp = con.execute("""
+            SELECT campanha_id FROM mensagens
+            WHERE (place_id=? OR place_id IN (SELECT place_id FROM leads WHERE destinatario=?))
+              AND autor='eu' AND situacao='enviada' AND campanha_id IS NOT NULL
+            ORDER BY id DESC LIMIT 1
+        """, (place_id, destinatario)).fetchone()
+        campanha_id = camp[0] if camp else None
+        con.execute("""
+            INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, canal, tipo,
+                                   campanha_id, id_externo)
+            VALUES (?, ?, 'cliente', ?, '', 'evolution', 'recebida', 'evolution', 'texto', ?, ?)
+        """, (place_id, quando, texto, campanha_id, id_externo))
+        detalhe = {"id_externo": id_externo} if id_externo else {}
+        prospeccao.registrar_evento(con, "respondeu", place_id, destinatario, campanha_id, detalhe)
+
+        descadastro = eh_descadastro(texto)
+        novo_status = status_atual
+        pausou = []
+        if descadastro:
+            con.execute("""
+                INSERT INTO destinatarios (telefone, contato, contato_em, contato_origem, contato_evidencia)
+                VALUES (?, 'negada', ?, 'whatsapp_resposta', ?)
+                ON CONFLICT(telefone) DO UPDATE SET
+                    contato='negada', contato_em=excluded.contato_em,
+                    contato_origem=excluded.contato_origem, contato_evidencia=excluded.contato_evidencia
+            """, (destinatario, quando, texto[:300]))
+            con.execute("""
+                UPDATE fila SET estado='bloqueado', motivo='descadastrado', finalizado_em=?
+                WHERE destinatario=? AND estado='pendente'
+            """, (quando, destinatario))
+            prospeccao.registrar_evento(con, "descadastro", place_id, destinatario, campanha_id,
+                                        {"evidencia": texto[:300]})
+            if status_atual != "vendido":
+                novo_status = "sem interesse"
+                con.execute("UPDATE leads SET status=?, proximo_contato='' WHERE place_id=?", (novo_status, place_id))
+                if novo_status != status_atual:
+                    prospeccao.registrar_evento(con, "status", place_id, destinatario,
+                                                detalhe={"de": status_atual, "para": novo_status, "origem": "descadastro"})
+            inicio, fim = _limites_do_dia(instante)
+            qtd_hoje = con.execute("""
+                SELECT COUNT(DISTINCT destinatario) FROM eventos
+                WHERE tipo='descadastro' AND quando>=? AND quando<?
+            """, (inicio, fim)).fetchone()[0]
+            if qtd_hoje >= 3:
+                pausou = pausar_automaticas(con, "descadastros")
+        else:
+            if status_atual in ("novo", "contatado", "sem interesse"):
+                novo_status = "respondeu"
+                con.execute("UPDATE leads SET status=? WHERE place_id=?", (novo_status, place_id))
+                prospeccao.registrar_evento(con, "status", place_id, destinatario,
+                                            detalhe={"de": status_atual, "para": novo_status, "origem": "resposta"})
+            if status_atual != "vendido" and (not lead["proximo_contato"] or lead["proximo_contato"] > hoje):
+                con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (hoje, place_id))
+            con.execute("""
+                UPDATE fila SET estado='bloqueado', motivo='status', finalizado_em=?
+                WHERE destinatario=? AND estado='pendente'
+            """, (quando, destinatario))
+        return {
+            "ok": True, "encontrado": True, "repetida": False,
+            "place_id": place_id, "status": novo_status, "descadastro": descadastro, "pausou": pausou,
+        }
 
 
 def ler_estado(con, chave: str, padrao=None):
@@ -87,6 +229,62 @@ def _reserva_campanha(con, campanha, instante, config, rng):
     return None
 
 
+def _reservar_followup(con, instante, config, rng):
+    """Reserva um follow-up automático para leads 'contatado' sem resposta, quando ativado em Configurações."""
+    if not config.get("auto_followup_ativo"):
+        return None
+    modelo_id = config.get("auto_followup_modelo_id")
+    if not modelo_id:
+        return None
+    modelo = con.execute(
+        "SELECT id, texto FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0", (modelo_id,)
+    ).fetchone()
+    if modelo is None:
+        return None
+    hoje = instante.date()
+    hoje_iso = hoje.isoformat()
+    corte_ultimo = (hoje - timedelta(days=config["auto_followup_dias"])).isoformat()
+    max_toques = config["auto_followup_max_toques"]
+    candidatos = con.execute("""
+        SELECT l.place_id, l.nome, l.segmento, l.cidade, l.nota, l.avaliacoes, l.destinatario,
+               COUNT(m.id) AS toques
+        FROM leads l
+        LEFT JOIN destinatarios d ON d.telefone=l.destinatario
+        JOIN mensagens m ON m.place_id=l.place_id AND m.autor='eu' AND m.situacao='enviada'
+        WHERE l.status='contatado'
+          AND l.destinatario<>''
+          AND COALESCE(d.contato, 'desconhecida')<>'negada'
+          AND l.proximo_contato<>'' AND l.proximo_contato<=?
+          AND l.ultimo_contato<>'' AND l.ultimo_contato<=?
+          AND NOT EXISTS (
+              SELECT 1 FROM mensagens mc
+              WHERE (mc.place_id=l.place_id OR mc.place_id IN (SELECT place_id FROM leads WHERE destinatario=l.destinatario))
+                AND mc.autor='cliente' AND mc.situacao='recebida'
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM fila f
+              WHERE f.destinatario=l.destinatario AND f.estado IN ('aberto', 'incerto')
+          )
+        GROUP BY l.place_id
+        HAVING COUNT(m.id) >= 1 AND COUNT(m.id) < ?
+        ORDER BY l.proximo_contato, l.ultimo_contato, l.place_id
+    """, (hoje_iso, corte_ultimo, max_toques)).fetchall()
+    for lead in candidatos:
+        texto, faltando = prospeccao.renderizar(prospeccao.escolher_versao(modelo["texto"], rng), lead)
+        if faltando or not texto.strip():
+            continue
+        chave = secrets.token_urlsafe(16)
+        item_id = con.execute("""
+            INSERT INTO fila (campanha_id, place_id, destinatario, ordem, estado, chave, aberto_em,
+                              automatico, texto, tipo, modelo_id)
+            VALUES (NULL, ?, ?, 0, 'aberto', ?, ?, 1, ?, 'followup', ?)
+        """, (lead["place_id"], lead["destinatario"], chave, instante.isoformat(" "), texto, modelo["id"])).lastrowid
+        gravar_estado(con, "proximo_envio_em", sortear_proximo_envio(config, instante, rng).isoformat(" "))
+        return {"item": {"id": item_id, "chave": chave}, "telefone": lead["destinatario"],
+                "texto": texto, "campanha_id": None, "tipo": "followup"}
+    return None
+
+
 def _conectando_ha_muito(con, instante):
     desde = ler_estado(con, "conexao_em")
     return desde is not None and instante - datetime.fromisoformat(desde) >= timedelta(minutes=5)
@@ -117,9 +315,10 @@ def reservar(con, instante: datetime, rng: random.Random) -> dict:
                     AND f.estado IN ('aberto', 'incerto', 'enviado') AND f.aberto_em>=? AND f.aberto_em<?
             ), c.id
         """, _limites_do_dia(instante)).fetchall()
-        if not campanhas:
-            return {"nada": True, "motivo": "sem_campanha"}
         config = prospeccao.ler_config(con)
+        followup_ativo = bool(config.get("auto_followup_ativo") and config.get("auto_followup_modelo_id"))
+        if not campanhas and not followup_ativo:
+            return {"nada": True, "motivo": "sem_campanha"}
         if not dentro_da_janela(config, instante):
             return {"nada": True, "motivo": "fora_da_janela"}
         proximo = ler_estado(con, "proximo_envio_em")
@@ -136,7 +335,11 @@ def reservar(con, instante: datetime, rng: random.Random) -> dict:
                 reserva = _reserva_campanha(con, campanha, instante, config, rng)
                 if reserva is not None:
                     return reserva
-        if not alguma_com_saldo:
+        if followup_ativo:
+            reserva_fu = _reservar_followup(con, instante, config, rng)
+            if reserva_fu is not None:
+                return reserva_fu
+        if campanhas and not alguma_com_saldo:
             return {"nada": True, "motivo": "limite"}
         aguardando = con.execute(f"""
             SELECT 1 FROM fila f JOIN leads l ON l.place_id=f.place_id JOIN campanhas c ON c.id=f.campanha_id
@@ -192,6 +395,9 @@ def pausar_automaticas(con, motivo: str) -> list[int]:
             UPDATE campanhas SET estado='pausada', pausa_motivo=?, atualizada_em=?
             WHERE modo='automatico' AND estado='ativa'
         """, (motivo, prospeccao.agora().isoformat(" ", "seconds")))
+        if motivo in ("erros", "descadastros") and prospeccao.ler_config(con).get("auto_followup_ativo"):
+            gravar_estado(con, "auto_followup_ativo", False)
+            gravar_estado(con, "auto_followup_pausa", motivo)
     return ids
 
 
@@ -237,8 +443,9 @@ def estado_automacao(con, instante: datetime) -> dict:
         marcar_incertos(con, instante)
         config = prospeccao.ler_config(con)
         incertos = con.execute("""
-            SELECT f.id AS item_id, l.nome AS empresa, f.destinatario AS telefone, f.texto, f.aberto_em, c.nome AS campanha
-            FROM fila f JOIN leads l ON l.place_id=f.place_id JOIN campanhas c ON c.id=f.campanha_id
+            SELECT f.id AS item_id, l.nome AS empresa, f.destinatario AS telefone, f.texto, f.aberto_em,
+                   COALESCE(c.nome, 'Follow-up automático') AS campanha
+            FROM fila f JOIN leads l ON l.place_id=f.place_id LEFT JOIN campanhas c ON c.id=f.campanha_id
             WHERE f.automatico=1 AND f.estado='incerto' ORDER BY f.aberto_em, f.id
         """)
         return {
@@ -268,7 +475,11 @@ def falhou(con, item_id: int, chave: str, motivo: str, detalhe: str = "") -> dic
             if motivo == "sem_whatsapp":
                 prospeccao._bloquear_item(con, item_id, motivo, instante)
             else:
-                _voltar_para_fila(con, item_id)
+                if item["tipo"] == "followup":
+                    con.execute("UPDATE fila SET estado='pulado', motivo='erro_envio', finalizado_em=? WHERE id=?",
+                                (instante.isoformat(" ", "seconds"), item_id))
+                else:
+                    _voltar_para_fila(con, item_id)
                 falhas = ler_estado(con, "falhas_seguidas", 0) + 1
                 gravar_estado(con, "falhas_seguidas", falhas)
                 if falhas >= 3:
@@ -290,5 +501,9 @@ def resolver_incerto(con, item_id: int, saiu: bool) -> dict:
             raise ConflitoProspeccao("item_finalizado", "Esse item não está com envio incerto.")
         if saiu:
             return _confirmar(con, item, item["texto"])
-        _voltar_para_fila(con, item_id)
+        if item["tipo"] == "followup":
+            con.execute("UPDATE fila SET estado='pulado', motivo='nao_enviado', finalizado_em=? WHERE id=?",
+                        (prospeccao.agora().isoformat(" ", "seconds"), item_id))
+        else:
+            _voltar_para_fila(con, item_id)
         return {"ok": True}

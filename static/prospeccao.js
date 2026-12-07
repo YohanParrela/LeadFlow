@@ -62,30 +62,42 @@ function comIcones(raiz) {
 }
 
 // ---------- estrutura das telas e diálogos (texto fixo; dados entram sempre por textContent) ----------
+const ABAS_PROSP = ativa => `
+  <div class="abas-sub" role="tablist" aria-label="Seções de prospecção">
+    <button type="button" role="tab" aria-selected="${ativa === "prospeccao"}" data-ir="prospeccao">Campanhas</button>
+    <button type="button" role="tab" aria-selected="${ativa === "biblioteca"}" data-ir="biblioteca">Biblioteca de mensagens</button>
+  </div>`;
+
 $("telaProsp").innerHTML = `
   <header>
     <div class="titulo">
       <h1>Prospecção</h1>
       <p class="lead-sub">Primeira mensagem para leads novos. Nas campanhas manuais você envia pelo seu WhatsApp e confirma aqui; nas automáticas o chip conectado envia sozinho, no horário configurado.</p>
     </div>
-    <div class="acoes-topo"><button class="btn primario" id="pNova" data-ico="alvo">Nova campanha</button></div>
+    <div class="acoes-topo">
+      <button class="btn" id="pRevisar" type="button" hidden>Revisar sites</button>
+      <button class="btn primario" id="pNova" data-ico="alvo">Nova campanha</button>
+    </div>
   </header>
+  ${ABAS_PROSP("prospeccao")}
   <section class="chip" id="pChip" aria-label="Chip do envio automático" hidden></section>
   <div class="grade" id="pLista"></div>`;
 
 $("telaBiblio").innerHTML = `
   <header>
     <div class="titulo">
-      <h1>Biblioteca</h1>
+      <h1>Prospecção</h1>
       <p class="lead-sub">Mensagens prontas para as campanhas e os retornos. Os áudios entram aqui na próxima etapa.</p>
     </div>
     <div class="acoes-topo"><button class="btn primario" id="bNova" data-ico="livro">Nova mensagem</button></div>
   </header>
+  ${ABAS_PROSP("biblioteca")}
   <div class="ferramentas">
     <select id="bEtapa" aria-label="Etapa"><option value="">Todas as etapas</option></select>
     <select id="bVer" aria-label="Mostrar"><option value="0">Ativas</option><option value="1">Arquivadas</option></select>
   </div>
   <div class="grade" id="bLista"></div>`;
+document.querySelectorAll("[data-ir]").forEach(b => b.onclick = () => irPara(b.dataset.ir));
 
 document.body.insertAdjacentHTML("beforeend", `
 <dialog id="mDlg" aria-labelledby="mTitulo"><form class="corpo" id="mForm" novalidate>
@@ -285,6 +297,7 @@ function cartaoModelo(m) {
 async function arquivarModelo(m, arquivar) {
   try { await api(`/api/modelos/${m.id}`, {arquivado:arquivar}); }
   catch (e) { aviso(e.message, {erro:true}); return; }
+  window.recarregarModelosRetorno?.();
   carregarBiblioteca();
   aviso(arquivar ? `"${m.nome}" foi arquivada.` : `"${m.nome}" voltou para as ativas.`,
         {acao:{rotulo:"Desfazer", fn: () => arquivarModelo(m, !arquivar)}});
@@ -338,7 +351,9 @@ $("mForm").onsubmit = async ev => {
   const depois = aoSalvarModelo;
   $("mDlg").close();
   aviso("Mensagem salva.");
+  window.recarregarModelosRetorno?.();
   if (tela === "biblioteca") carregarBiblioteca();
+  if (tela === "config") carregarModelosFollowupAuto();
   depois?.(id, dados.etapa);
 };
 $("bNova").onclick = () => editarModelo();
@@ -350,6 +365,14 @@ let campEditada = null, previaPedido = 0, atrasoPrevia, modelosAbordagem = [], e
 const resumoFiltros = f => [f.segmento && cap(f.segmento), f.cidade, f.uf, f.tipo && TIPOS[f.tipo], f.nota_alta && "nota acima de 4,5"]
   .filter(Boolean).join(" · ") || "Todos os leads novos";
 
+async function atualizarBotaoRevisarSites() {
+  try {
+    const lista = await api("/api/sites/revisar");
+    $("pRevisar").hidden = !lista.length;
+    if (lista.length) $("pRevisar").textContent = `Revisar sites (${lista.length})`;
+  } catch { /* mantém escondido */ }
+}
+
 async function carregarCampanhas() {
   let campanhas;
   try {
@@ -359,16 +382,17 @@ async function carregarCampanhas() {
     $("pLista").replaceChildren(el("p", {className:"vazio-p erro", textContent:e.message}));
     return;
   }
+  atualizarBotaoRevisarSites();
   if (!campanhas.length) {
     $("pLista").replaceChildren(el("div", {className:"vazio-p"}, ico("alvo"),
       el("p", {textContent:"Nenhuma campanha ainda. Uma campanha junta os leads novos de um segmento e cidade com a sua mensagem de abordagem, para você enviar um por vez, só no teclado."}),
       el("button", {className:"btn primario", type:"button", textContent:"Criar a primeira campanha", onclick: () => abrirCampanha()})));
-    carregarChip(false);
+    carregarChip(!!cfgProsp.auto_followup_ativo);
     return;
   }
   $("pLista").replaceChildren(...campanhas.map(cartaoCampanha));
   // encerrada também: um envio "Não sei se saiu" dela precisa continuar visível para ser resolvido
-  carregarChip(campanhas.some(c => c.modo === "automatico"));
+  carregarChip(campanhas.some(c => c.modo === "automatico") || !!cfgProsp.auto_followup_ativo);
 }
 
 // ---------- cartão do chip (envio automático) ----------
@@ -532,18 +556,16 @@ async function verEnviados(c) {
 
 // leads com site próprio esperam o Yohan olhar o site; só "Mandar" libera o disparo automático para eles.
 // A decisão fica na linha com "Desfazer" (o aviso flutuante fica atrás da janela e não recebe clique).
-async function revisarSites(c) {
-  let lista;
-  try { lista = await api(`/api/campanhas/${c.id}/revisar`); }
-  catch (e) { aviso(e.message, {erro:true}); return; }
-  $("sTitulo").textContent = `Revisar sites: ${c.nome}`;
+function mostrarModalSites(titulo, lista) {
+  $("sTitulo").textContent = titulo;
   $("sLista").replaceChildren(...lista.map(s => {
     const acoes = el("div", {className:"acoes"});
     const decidir = async decisao => {
       try { await api(`/api/leads/${encodeURIComponent(s.place_id)}/site`, {decisao}); }
       catch (e) { aviso(e.message, {erro:true}); return; }
       mostrar(decisao);
-      carregarCampanhas();
+      if (tela === "prospeccao") carregarCampanhas();
+      else if (tela === "hoje") window.carregarHoje?.();
     };
     const mostrar = decisao => acoes.replaceChildren(...(decisao ? [
       el("span", {className:"decidido", textContent:decisao === "mandar" ? "Vai receber" : "Não vai receber"}),
@@ -555,8 +577,8 @@ async function revisarSites(c) {
     mostrar("");
     return el("li", {},
       el("div", {},
-        el("b", {textContent:s.nome}),
-        el("span", {className:"sub", textContent:[s.cidade, s.nota != null && `★${String(s.nota).replace(".", ",")} (${s.avaliacoes || 0})`].filter(Boolean).join(" · ")}),
+        el("b", {}, s.nome, s.em_campanha && el("span", {className:"selo etapa", style:"margin-left:8px", textContent:"Na fila"})),
+        el("span", {className:"sub", textContent:[s.segmento && cap(s.segmento), s.cidade, s.nota != null && `★${String(s.nota).replace(".", ",")} (${s.avaliacoes || 0})`].filter(Boolean).join(" · ")}),
         el("a", {className:"site", href:s.site_atual, target:"_blank", rel:"noopener noreferrer", textContent:s.site_atual.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") + " ↗"}),
         s.problemas && el("span", {className:"sub", textContent:`Problemas: ${s.problemas}`})),
       acoes);
@@ -564,6 +586,21 @@ async function revisarSites(c) {
   if (!lista.length) $("sLista").append(el("li", {className:"sub", textContent:"Nenhum site esperando revisão."}));
   if (!$("sDlg").open) $("sDlg").showModal();
 }
+
+async function revisarSites(c) {
+  let lista;
+  try { lista = await api(`/api/campanhas/${c.id}/revisar`); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  mostrarModalSites(`Revisar sites: ${c.nome}`, lista);
+}
+
+window.revisarTodosSites = async function revisarTodosSites() {
+  let lista;
+  try { lista = await api("/api/sites/revisar"); }
+  catch (e) { aviso(e.message, {erro:true}); return; }
+  mostrarModalSites(`Revisar sites (${lista.length})`, lista);
+};
+$("pRevisar").onclick = () => window.revisarTodosSites();
 
 async function atualizarFila(c) {
   try {
@@ -1001,6 +1038,9 @@ cartaoCfg.innerHTML = `
       <select id="cfgDias"><option value="1-5">Segunda a sexta</option><option value="1-6">Segunda a sábado</option><option value="1-7">Todos os dias</option></select></div>
     <div><label for="cfgIni">Horário comercial</label>
       <div class="horas"><input id="cfgIni" type="time" aria-label="Início do horário comercial"> às <input id="cfgFim" type="time" aria-label="Fim do horário comercial"></div></div>
+    <div style="grid-column:1/-1"><label for="cfgCadencia">Cadência progressiva de follow-up (dias entre toques, separados por vírgula)</label>
+      <input id="cfgCadencia" placeholder="3,7,15,30">
+      <span class="sub">Ex.: <b>3,7,15,30</b> marca o 1º retorno em 3 dias, o 2º em 7, o 3º em 15 e os seguintes em 30.</span></div>
   </div>
   <p class="sub">Fora do horário, a Prospecção rápida avisa, mas não impede o envio.</p>`;
 $("telaConfig").querySelector(".cartao").before(cartaoCfg);
@@ -1019,8 +1059,31 @@ cartaoAuto.innerHTML = `
       <div class="horas"><input id="aMin" type="number" min="1" max="120" aria-label="Intervalo mínimo em minutos"> a <input id="aMax" type="number" min="1" max="120" aria-label="Intervalo máximo em minutos"></div></div>
   </div>
   <label class="marcar"><input type="checkbox" id="aPausar"> Pausar as campanhas automáticas se o chip desconectar</label>
-  <p class="sub">Comece com poucas mensagens por dia e aumente aos poucos: o chip pode ser bloqueado. Envio via <b>Evolution API</b>.</p>`;
+  <hr style="border:0;border-top:1px solid var(--linha);margin:18px 0 14px">
+  <h3 style="margin:0 0 4px;font-size:15.5px;font-weight:700">Follow-up automático (opcional)</h3>
+  <p class="sub" style="margin:0 0 10px">Só envia para leads em <b>Contatado</b> que ainda não responderam e respeita o limite diário do chip. Ative o fluxo <code>respostas.json</code> no n8n para parar sozinho assim que o cliente responder.</p>
+  <label class="marcar"><input type="checkbox" id="aFuAtivo"> Ligar follow-up automático pelo chip</label>
+  <div class="cfg-grade" style="margin-top:6px">
+    <div style="grid-column:1/-1"><label for="aFuModelo">Mensagem de retorno (da Biblioteca)</label>
+      <select id="aFuModelo"><option value="">Crie uma mensagem da etapa Retorno na Biblioteca</option></select></div>
+    <div><label for="aFuMax">Máximo de mensagens por lead (total)</label><input id="aFuMax" type="number" min="2" max="10">
+      <span class="sub">Ex.: 2 = 1ª abordagem + 1 follow-up automático.</span></div>
+    <div><label for="aFuDias">Esperar no mínimo (dias)</label><input id="aFuDias" type="number" min="1" max="90"></div>
+  </div>
+  <p class="sub" style="margin-top:14px">Comece com poucas mensagens por dia e aumente aos poucos: o chip pode ser bloqueado. Envio via <b>Evolution API</b>.</p>`;
 cartaoCfg.after(cartaoAuto);
+
+async function carregarModelosFollowupAuto() {
+  try {
+    const lista = await api("/api/modelos?etapa=retorno");
+    const sel = $("aFuModelo");
+    sel.replaceChildren(
+      el("option", {value:"", textContent: lista.length ? "Escolha um modelo de retorno…" : "Nenhum modelo de retorno ativo (crie na Biblioteca)"}),
+      ...lista.map(m => el("option", {value:String(m.id), textContent:m.nome})),
+    );
+    sel.value = cfgProsp.auto_followup_modelo_id != null ? String(cfgProsp.auto_followup_modelo_id) : "";
+  } catch { /* mantém opções atuais */ }
+}
 
 function mostrarCfgAuto() {
   if (![...$("aDias").options].some(o => o.value === cfgProsp.auto_dias))
@@ -1028,16 +1091,42 @@ function mostrarCfgAuto() {
   $("aDias").value = cfgProsp.auto_dias; $("aLimite").value = cfgProsp.auto_limite_diario;
   $("aJanelas").value = cfgProsp.auto_janelas; $("aMin").value = cfgProsp.auto_intervalo_min; $("aMax").value = cfgProsp.auto_intervalo_max;
   $("aPausar").checked = !!cfgProsp.pausar_ao_desconectar;
+  $("aFuAtivo").checked = !!cfgProsp.auto_followup_ativo;
+  $("aFuMax").value = cfgProsp.auto_followup_max_toques ?? 2;
+  $("aFuDias").value = cfgProsp.auto_followup_dias ?? 3;
+  $("aFuModelo").value = cfgProsp.auto_followup_modelo_id != null ? String(cfgProsp.auto_followup_modelo_id) : "";
 }
 $("aDias").onchange = () => guardarCfg({auto_dias:$("aDias").value});
 $("aLimite").onchange = () => guardarCfg({auto_limite_diario:Number($("aLimite").value)});
 $("aJanelas").onchange = () => guardarCfg({auto_janelas:$("aJanelas").value.replace(/\s+/g, "")});
 $("aMin").onchange = $("aMax").onchange = () => guardarCfg({auto_intervalo_min:Number($("aMin").value), auto_intervalo_max:Number($("aMax").value)});
 $("aPausar").onchange = () => guardarCfg({pausar_ao_desconectar:$("aPausar").checked});
+$("aFuAtivo").onchange = () => {
+  const modelo = $("aFuModelo").value ? Number($("aFuModelo").value) : null;
+  if ($("aFuAtivo").checked && !modelo) {
+    aviso("Escolha (ou crie na Biblioteca) uma mensagem de Retorno antes de ligar o follow-up automático.", {erro:true});
+    $("aFuAtivo").checked = false;
+    return;
+  }
+  guardarCfg({auto_followup_ativo:$("aFuAtivo").checked, auto_followup_modelo_id:modelo});
+};
+$("aFuModelo").onchange = () => {
+  const modelo = $("aFuModelo").value ? Number($("aFuModelo").value) : null;
+  const dados = {auto_followup_modelo_id:modelo};
+  if (modelo === null && cfgProsp.auto_followup_ativo) dados.auto_followup_ativo = false;
+  guardarCfg(dados);
+};
+$("aFuMax").onchange = () => guardarCfg({auto_followup_max_toques:Number($("aFuMax").value)});
+$("aFuDias").onchange = () => guardarCfg({auto_followup_dias:Number($("aFuDias").value)});
 
 function mostrarCfg() {
   $("cfgLimite").value = cfgProsp.limite_global;
   $("cfgAbrir").value = cfgProsp.abrir_em;
+  window.setAbrirEmZap?.(cfgProsp.abrir_em);
+  if (cfgProsp.cadencia_followup) {
+    $("cfgCadencia").value = cfgProsp.cadencia_followup;
+    window.atualizarCadenciaLocal?.(cfgProsp.cadencia_followup);
+  }
   if (![...$("cfgDias").options].some(o => o.value === cfgProsp.dias_uteis))
     $("cfgDias").append(el("option", {value:cfgProsp.dias_uteis, textContent:cfgProsp.dias_uteis}));
   $("cfgDias").value = cfgProsp.dias_uteis;
@@ -1045,9 +1134,16 @@ function mostrarCfg() {
   if ("auto_dias" in cfgProsp) mostrarCfgAuto();
 }
 async function guardarCfg(dados) {
-  if (await salvarConfig(dados)) { Object.assign(cfgProsp, dados); aviso("Configuração salva."); }
+  if (await salvarConfig(dados)) {
+    Object.assign(cfgProsp, dados);
+    if ("abrir_em" in dados) window.setAbrirEmZap?.(dados.abrir_em);
+    if ("cadencia_followup" in dados) window.atualizarCadenciaLocal?.(dados.cadencia_followup);
+    mostrarCfg();
+    aviso("Configuração salva.");
+  }
   else mostrarCfg();  // não gravou: volta ao valor salvo
 }
+$("cfgCadencia").onchange = () => guardarCfg({cadencia_followup:$("cfgCadencia").value.replace(/\s+/g, "")});
 $("cfgLimite").onchange = () => {
   const n = Number($("cfgLimite").value);
   if (!Number.isInteger(n) || n < 1 || n > 500) { aviso("O limite por dia vai de 1 a 500.", {erro:true}); mostrarCfg(); return; }
@@ -1069,5 +1165,7 @@ window.aoAbrirTela = v => {
   if (v === "prospeccao") carregarCampanhas();
   else if (v === "biblioteca") carregarBiblioteca();
   else if (v === "vendas") window.aoAbrirVendas?.();  // /static/vendas.js
-  else if (v === "config") api("/api/config").then(c => { cfgProsp = c; mostrarCfg(); }).catch(() => {});
+  else if (v === "config") {
+    api("/api/config").then(c => { cfgProsp = c; mostrarCfg(); return carregarModelosFollowupAuto(); }).catch(() => {});
+  }
 };

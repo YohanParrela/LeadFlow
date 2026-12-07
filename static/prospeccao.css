@@ -1,6 +1,11 @@
 /* LeadFlow: telas de Prospecção, Prospecção rápida e Biblioteca. Usa as variáveis de :root do index.html. */
 
-.ferramentas { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:24px; }
+.abas-sub { display:inline-flex; gap:4px; padding:4px; margin-top:20px; background:var(--lateral); border-radius:11px; border:1px solid var(--campo); }
+.abas-sub button { border:0; background:none; padding:7px 16px; border-radius:8px; font-size:14px; font-weight:600; color:var(--suave); cursor:pointer; transition:all .15s; }
+.abas-sub button:hover { color:var(--tinta); }
+.abas-sub button[aria-selected=true] { background:var(--papel); color:var(--tinta); box-shadow:0 1px 2px rgba(15,23,42,.08); }
+
+.ferramentas { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:18px; }
 .ferramentas select { width:auto; }
 .grade { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr)); gap:16px; margin-top:20px; align-items:start; }
 
