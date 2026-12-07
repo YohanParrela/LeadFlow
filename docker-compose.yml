@@ -57,6 +57,8 @@ services:
     ports: ["127.0.0.1:5679:5678"]  # 5679 no PC: a 5678 pode já estar em uso por outro n8n
     environment:
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?defina no .env}
+      N8N_EDITOR_BASE_URL: http://127.0.0.1:5679
+      WEBHOOK_URL: http://127.0.0.1:5679/
       GENERIC_TIMEZONE: America/Sao_Paulo
       TZ: America/Sao_Paulo
       N8N_SECURE_COOKIE: "false"
