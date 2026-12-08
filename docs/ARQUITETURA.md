@@ -6,7 +6,7 @@ Este documento descreve a organização de pastas, o grafo acíclico de dependê
 
 ## 1. Visão Geral do Sistema
 
-O LeadFlow roda localmente no PC do usuário via `python app.py`, usando **apenas biblioteca padrão do Python**, **SQLite local (`leads.db`)** e **SPA HTML/CSS/JS puro** sem etapa de build. Quando `LEADFLOW_TOKEN` (>= 32 caracteres) está definido no ambiente, o mesmo processo sobe uma segunda porta HTTP (`127.0.0.1:8001`) dedicada exclusivamente aos workflows do n8n.
+O LeadFlow roda localmente no PC do usuário via `python app.py`, usando **apenas biblioteca padrão do Python**, **SQLite local (`dados/leads.db`)** e **SPA HTML/CSS/JS puro** sem etapa de build. Quando `LEADFLOW_TOKEN` (>= 32 caracteres) está definido no ambiente, o mesmo processo sobe uma segunda porta HTTP (`127.0.0.1:8001`) dedicada exclusivamente aos workflows do n8n.
 
 ```mermaid
 flowchart LR
@@ -40,6 +40,7 @@ LeadFlow/
 ├── index.html                    # Shell HTML da SPA + diálogos + ordem de <script>
 ├── docker-compose.yml            # Stack opcional: Postgres, Redis, Evolution API e n8n
 ├── .env.example                  # Modelo de variáveis do Docker / automação
+├── dados/                        # LOCAL, fora do Git: leads.db, audios/, backups/ (config.DADOS)
 ├── AGENTS.md                     # Fonte única de verdade para agentes de IA
 ├── CLAUDE.md                     # Ponteiro fino -> AGENTS.md
 ├── .github/copilot-instructions.md  # Ponteiro fino -> AGENTS.md
@@ -53,9 +54,9 @@ LeadFlow/
 │   ├── FRONTEND.md
 │   └── TESTES_E_CONVENCOES.md
 ├── leadflow/                     # Pacote principal do backend (stdlib only)
-│   ├── config.py                 # Constantes globais, status, domínios e chave()
+│   ├── config.py                 # Constantes globais, caminhos (PASTA, DADOS, DB), status, domínios e chave()
 │   ├── relogio.py                # Hook único de relógio: agora()
-│   ├── db.py                     # Conexão WAL, ESQUEMA_BASE, backups, uso_mes()
+│   ├── db.py                     # Conexão WAL, ESQUEMA_BASE, backups, uso_mes(), mover_dados_da_raiz()
 │   ├── migracoes.py              # VERSAO_BANCO = 7, ESQUEMA_V1..V7, migrar()
 │   ├── vendas.py                 # Schema, validação e resumo de vendas (centavos)
 │   ├── servidor.py               # main(): backup, porta 8000 e porta 8001

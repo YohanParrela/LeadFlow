@@ -1,8 +1,13 @@
-# Dados dos leads (pessoais, ficam só no PC)
+# Dados pessoais (ficam só no PC): banco, áudios e backups em dados/
+dados/
+.env
+
+# Layout antigo (antes de dados/), mantido por segurança
 leads.db
 leads.db.*
-.env
 audios/
+backups/
+
 *.db-journal
 *.db-wal
 *.db-shm
@@ -12,6 +17,3 @@ __pycache__/
 
 .claude/
 .superpowers/
-
-# Cópias diárias do banco
-backups/

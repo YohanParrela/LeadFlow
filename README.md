@@ -17,7 +17,7 @@ Outras ajudas:
 - **Vendas:** ao marcar um lead como Vendido, o app pergunta o valor do site e a mensalidade (se tiver). O cartão **Ganho este mês** e a tela **Vendas** mostram quanto entrou no mês, o total e as mensalidades ativas. A mensalidade conta todo mês, a partir do mês seguinte à venda, até você clicar em **Encerrar mensalidade**.
 - **Exemplo grátis:** nos detalhes do lead, abre um site de demonstração com o nome, a nota, o telefone e o mapa da empresa. Tire um print e mande. Com a IA ligada, "Textos do exemplo com IA" escreve a frase de destaque e os cartões para aquele segmento.
 
-Tudo roda no seu computador. Os dados ficam no arquivo `leads.db`, na pasta do projeto.
+Tudo roda no seu computador. Os dados ficam na pasta `dados/` do projeto (banco `leads.db`, áudios e backups).
 
 ## Como deixar funcionando
 
@@ -166,7 +166,7 @@ O sistema mostra que usa a Evolution API (condição da licença dela) em Config
 
 Em **Prospecção → Biblioteca de mensagens e áudios** ou ao criar/editar uma campanha, clique em
 **Anexar áudio** e selecione o áudio na campanha. Use OGG, OPUS, MP3, M4A ou WAV de até 10 MB.
-O LeadFlow salva o arquivo na pasta `audios/` ao lado de `app.py`.
+O LeadFlow salva o arquivo na pasta `dados/audios/`.
 
 Assim que o lead responder à primeira mensagem da campanha (exceto descadastro ou recusa explícita
 como “Não, obrigado” ou “Prefiro texto”), o áudio entra na fila e é enviado como mensagem de voz nativa
@@ -175,7 +175,7 @@ Quando a Evolution retorna o ID da mensagem de voz, o histórico registra o envi
 
 Para testar, reimporte `disparo.json`, ative o fluxo atualizado e use uma campanha com um número
 de teste que você controla. Responda à primeira mensagem e confira a mensagem de voz após o intervalo configurado.
-Se o arquivo sumir ou mudar após o cadastro, restaure o original na pasta `audios/` e clique em **Iniciar**
+Se o arquivo sumir ou mudar após o cadastro, restaure o original na pasta `dados/audios/` e clique em **Iniciar**
 para liberar o envio pendente.
 
 ## Bom saber
@@ -183,7 +183,7 @@ para liberar o envio pendente.
 - Cada busca de "segmento + cidade" traz até 60 empresas e gasta de 1 a 3 consultas. Repetir uma busca já feita não gasta nada. Para buscar de novo, marque **Refazer buscas já feitas**.
 - Antes de falar com uma empresa marcada como "site ruim", abra o site: às vezes ele só bloqueia robôs.
 - Mande as mensagens uma por vez. Disparo em massa pode bloquear seu WhatsApp.
-- Toda vez que o app abre, ele guarda uma cópia do `leads.db` do dia na pasta `backups` e mantém as 7 mais recentes. Nem o banco nem as cópias vão para o GitHub. Para ter uma cópia fora do PC, copie essa pasta para outro lugar.
+- Toda vez que o app abre, ele guarda uma cópia do `leads.db` do dia na pasta `dados/backups` e mantém as 7 mais recentes. Nem o banco nem as cópias vão para o GitHub. Para ter uma cópia fora do PC, copie a pasta `dados/` inteira para outro lugar.
 - Nunca escreva suas chaves dentro dos arquivos do projeto.
 
 ## Arquitetura e desenvolvimento (para humanos e IAs)

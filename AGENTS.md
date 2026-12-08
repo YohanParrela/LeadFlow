@@ -7,7 +7,7 @@
 Ferramenta local (rodando no PC do usuário) para prospectar empresas no Google Maps sem site, só com rede social ou com site ruim, organizar abordagem manual e disparo automático via WhatsApp (Evolution API + n8n), acompanhar follow-ups, gerar textos com IA (API River) e registrar vendas/mensalidades.
 
 - **Backend:** Python 3.10+ (**100% biblioteca padrão**, zero pacotes pip). Entrada única: `python app.py`.
-- **Banco de dados:** SQLite local (`leads.db`, versão `PRAGMA user_version = 8`, WAL, `foreign_keys = ON`).
+- **Banco de dados:** SQLite local (`dados/leads.db`, versão `PRAGMA user_version = 8`, WAL, `foreign_keys = ON`).
 - **Frontend:** SPA em HTML/CSS/JS puros (`index.html`, `static/css/*`, `static/js/*`), **sem build step / bundler / framework**.
 - **Automação opcional:** Docker (`docker-compose.yml`) com Evolution API + n8n (`n8n/disparo.json`, `n8n/respostas.json`) chamando o LeadFlow na porta `8001`.
 
@@ -31,7 +31,7 @@ Ferramenta local (rodando no PC do usuário) para prospectar empresas no Google 
    - Áudio PTT exige validação de cabeçalho + integridade SHA-256/bytes antes de enviar (`preparar-audio` dentro de 2 min da reserva); divergência pausa a campanha com `pausa_motivo='arquivo_audio'`.
 8. **Dinheiro sempre em centavos inteiros:** em `leadflow/vendas.py` e `vendas`, `valor_site > 0` e `mensalidade >= 0` são `int` em centavos. Nunca use `float` para dinheiro.
 9. **Monkeypatch seguro nos testes:** acesse configurações/hooks por referência ao módulo (`config.DB`, `relogio.agora()`, `audios.PASTA_AUDIOS`, `cfg_prosp.ler_config`), nunca por `from leadflow.config import DB`.
-10. **Nunca toque em dados pessoais do usuário:** `leads.db`, `.env`, `audios/` e `backups/` são locais (`.gitignore`). Em testes e smoke tests, use sempre diretórios temporários.
+10. **Nunca toque em dados pessoais do usuário:** a pasta `dados/` (`leads.db`, `audios/`, `backups/`) e o `.env` são locais (`.gitignore`). Caminhos sempre via `config.DADOS` / `config.DB`; `db.mover_dados_da_raiz()` migra o layout antigo (dados na raiz) na inicialização. Em testes e smoke tests, use sempre diretórios temporários.
 
 ---
 

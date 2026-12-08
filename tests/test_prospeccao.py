@@ -31,6 +31,38 @@ class BancoTemporario(unittest.TestCase):
         self.addCleanup(banco.stop)
 
 
+class TesteMoverDadosDaRaiz(unittest.TestCase):
+    def setUp(self):
+        self.raiz = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.dados = self.raiz / "dados"
+        self.enterContext(mock.patch.object(config, "PASTA", self.raiz))
+        self.enterContext(mock.patch.object(config, "DADOS", self.dados))
+        self.enterContext(mock.patch("builtins.print"))
+
+    def test_move_banco_audios_e_backups_para_dados(self):
+        (self.raiz / "leads.db").write_bytes(b"banco")
+        (self.raiz / "audios").mkdir()
+        (self.raiz / "audios" / "a.ogg").write_bytes(b"OggS")
+        (self.raiz / "backups").mkdir()
+        db.mover_dados_da_raiz()
+        self.assertEqual((self.dados / "leads.db").read_bytes(), b"banco")
+        self.assertTrue((self.dados / "audios" / "a.ogg").is_file())
+        self.assertTrue((self.dados / "backups").is_dir())
+        self.assertFalse((self.raiz / "leads.db").exists())
+
+    def test_nao_sobrescreve_quando_dados_ja_existe(self):
+        (self.raiz / "leads.db").write_bytes(b"antigo")
+        self.dados.mkdir()
+        (self.dados / "leads.db").write_bytes(b"novo")
+        db.mover_dados_da_raiz()
+        self.assertEqual((self.raiz / "leads.db").read_bytes(), b"antigo")
+        self.assertEqual((self.dados / "leads.db").read_bytes(), b"novo")
+
+    def test_sem_dados_antigos_nao_cria_pasta(self):
+        db.mover_dados_da_raiz()
+        self.assertFalse(self.dados.exists())
+
+
 class TesteBackup(BancoTemporario):
     def setUp(self):
         super().setUp()

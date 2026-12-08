@@ -34,7 +34,7 @@ Get-ChildItem static\js -Recurse -Filter *.js | ForEach-Object { node --check $_
 
 ## 2. Regra de Ouro para Monkeypatch e Isolamento
 
-Os testes **nunca** podem tocar no `leads.db` real nem na pasta `audios/` real. Eles redirecionam estado usando `unittest.mock.patch` / `patch.object`.
+Os testes **nunca** podem tocar no `dados/leads.db` real nem na pasta `dados/audios/` real. Eles redirecionam estado usando `unittest.mock.patch` / `patch.object`.
 
 Para que `patch.object` funcione em qualquer lugar do código, **sempre acesse hooks configuráveis pelo módulo** — nunca por import direto do valor:
 

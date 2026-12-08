@@ -25,8 +25,24 @@ CREATE TABLE IF NOT EXISTS mensagens (
 _TRAVA_BACKUP_DIARIO = threading.Lock()
 
 
+def mover_dados_da_raiz() -> None:
+    """Leva leads.db, audios/ e backups/ do layout antigo (raiz do projeto) para dados/."""
+    itens = ("leads.db", "leads.db-wal", "leads.db-shm", "audios", "backups")
+    antigos = [config.PASTA / nome for nome in itens if (config.PASTA / nome).exists()]
+    if not antigos:
+        return
+    if any((config.DADOS / p.name).exists() for p in antigos):
+        print("Aviso: há dados na raiz e em dados/. Nada foi movido; confira as duas pastas.")
+        return
+    config.DADOS.mkdir(parents=True, exist_ok=True)
+    for origem in antigos:
+        os.replace(origem, config.DADOS / origem.name)
+    print("Dados locais movidos para a pasta dados/.")
+
+
 def conectar() -> sqlite3.Connection:
     banco_existia = config.DB.exists()
+    config.DB.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(config.DB)
     con.row_factory = sqlite3.Row
     try:

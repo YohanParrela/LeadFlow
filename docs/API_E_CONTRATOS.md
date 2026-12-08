@@ -65,7 +65,7 @@ e devolve a data prevista do follow-up. Ao desfazer uma dessas marcações, o re
 | `POST /api/modelos/<id>` | `{ nome?, etapa?, texto?, arquivado?, dias_retorno?, contexto_retorno? }` | Edita/arquiva modelo. `404 modelo_inexistente`, `409 modelo_duplicado`. |
 | `GET /api/audios` | `?arquivados=1` | Lista áudios ativos ou arquivados. |
 | `GET /api/audios/<id>/arquivo` | — | Stream dos bytes com MIME (`audio/ogg`, `audio/mpeg`, `audio/mp4`, `audio/wav`) e `Cache-Control: no-store`. Valida SHA-256 (`409 arquivo_audio`, `404 audio_inexistente`). |
-| `POST /api/audios` | `Content-Type: application/octet-stream` (`?arquivo=&nome=`) **ou** JSON `{ nome, arquivo }` | Faz upload (magic bytes + limite 10 MB) ou cadastra arquivo já existente em `audios/`. `400 audio_invalido`, `413 grande_demais`. |
+| `POST /api/audios` | `Content-Type: application/octet-stream` (`?arquivo=&nome=`) **ou** JSON `{ nome, arquivo }` | Faz upload (magic bytes + limite 10 MB) ou cadastra arquivo já existente em `dados/audios/`. `400 audio_invalido`, `413 grande_demais`. |
 | `POST /api/audios/<id>` | `{ nome?, arquivado? }` | Renomeia ou arquiva áudio. `404 audio_inexistente`. |
 | `GET /api/campanhas` | — | Lista campanhas com contagens por estado da fila, `aguardando_revisao`, `enviados_hoje`, `pausa_motivo`, áudio e modelo. |
 | `POST /api/campanhas/previa` | `{ filtros }` | `{ entram, ficam_fora: { descadastrado, ja_abordado, sem_celular, repetido, em_outra_campanha, status }, exemplo_lead }`. |

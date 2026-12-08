@@ -5,7 +5,7 @@ from pathlib import Path
 
 from leadflow import config, relogio
 
-PASTA_AUDIOS = config.PASTA / "audios"
+PASTA_AUDIOS = config.DADOS / "audios"
 LIMITE_AUDIO = 10 * 1024 * 1024
 AUDIO_MIMES = {
     "ogg": "audio/ogg",
@@ -80,7 +80,7 @@ def salvar_upload_audio(con, arquivo: str, dados: bytes, nome: str | None = None
     nome_limpo = nome.strip() if isinstance(nome, str) and nome.strip() else Path(arquivo).stem.strip()
     if not nome_limpo:
         raise ValueError("Informe um nome para o arquivo de áudio.")
-    PASTA_AUDIOS.mkdir(exist_ok=True)
+    PASTA_AUDIOS.mkdir(parents=True, exist_ok=True)
     caminho = PASTA_AUDIOS / f"{secrets.token_hex(16)}.{formato}"
     fonte = caminho.open("xb")
     try:

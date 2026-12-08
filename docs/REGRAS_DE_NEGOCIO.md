@@ -146,7 +146,7 @@ Nota: qualquer confirmação nova em `automacao.confirmar()` zera `falhas_seguid
 
 ## 6. Fluxo Completo de Áudio PTT (`audios.py`, `respostas.py`, `disparo.py`)
 
-1. **Cadastro / Upload:** apenas extensões `ogg`, `opus`, `mp3`, `m4a`, `wav`, tamanho `1 byte .. 10 MB`, com validação obrigatória de *magic bytes* (`OggS`, `RIFF/WAVE`, `ftyp`, `ID3` ou frame sync MP3). Grava nome aleatório em `audios/` + `bytes` + `sha256`.
+1. **Cadastro / Upload:** apenas extensões `ogg`, `opus`, `mp3`, `m4a`, `wav`, tamanho `1 byte .. 10 MB`, com validação obrigatória de *magic bytes* (`OggS`, `RIFF/WAVE`, `ftyp`, `ID3` ou frame sync MP3). Grava nome aleatório em `dados/audios/` + `bytes` + `sha256`.
 2. **Primeira abordagem com áudio vinculado:** quando a campanha automática tem `audio_id` ativo, a confirmação da abordagem grava `mensagens.etapa = 'pedido_audio'` e `destinatarios.audio = 'pedido'`.
 3. **Resposta do cliente (`_registrar_resposta_audio`):**
    - Ignora se último envio já foi `tipo='audio'` ou `etapa='pos_audio'`.

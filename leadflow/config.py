@@ -5,7 +5,8 @@ from pathlib import Path
 LIMITE_MENSAL = 900  # requisições ao Google por mês; ajuste conforme sua cota grátis
 PORTA = 8000
 PASTA = Path(__file__).resolve().parent.parent
-DB = PASTA / "leads.db"
+DADOS = PASTA / "dados"  # dados pessoais locais: leads.db, audios/, backups/
+DB = DADOS / "leads.db"
 
 PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
 CAMPOS = ",".join([

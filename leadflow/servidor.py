@@ -6,6 +6,7 @@ from leadflow.http.painel import Handler
 
 
 def main() -> None:
+    db.mover_dados_da_raiz()
     db.conectar().close()
     db.fazer_backup()
     try:

@@ -73,7 +73,7 @@ class TesteArquitetura(unittest.TestCase):
 
     def test_gitignore_protege_dados_locais_e_versiona_docs(self):
         linhas = {l.strip() for l in (RAIZ / ".gitignore").read_text(encoding="utf-8").splitlines()}
-        for protegido in ("leads.db", ".env", "audios/", "backups/"):
+        for protegido in ("dados/", ".env", "leads.db", "audios/", "backups/"):
             self.assertIn(protegido, linhas, f".gitignore deve ignorar {protegido}")
         for versionado in ("CLAUDE.md", "docs/"):
             self.assertNotIn(versionado, linhas, f".gitignore não deve ignorar {versionado}")

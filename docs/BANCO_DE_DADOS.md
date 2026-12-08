@@ -1,6 +1,6 @@
 # Banco de Dados (SQLite v8)
 
-O LeadFlow armazena todo o estado persistente em um único arquivo SQLite local (`leads.db`, na raiz do projeto, ignorado no Git).
+O LeadFlow armazena todo o estado persistente em um único arquivo SQLite local (`dados/leads.db`, ignorado no Git). Áudios ficam em `dados/audios/` e backups em `dados/backups/`. Na inicialização, `db.mover_dados_da_raiz()` move `leads.db` (com `-wal`/`-shm`), `audios/` e `backups/` da raiz antiga para `dados/`, sem sobrescrever nada que já exista lá.
 
 ---
 
@@ -8,12 +8,12 @@ O LeadFlow armazena todo o estado persistente em um único arquivo SQLite local 
 
 Toda conexão criada por `db.conectar()` aplica nesta ordem:
 1. `PRAGMA busy_timeout=5000` (espera até 5s em disputa entre threads HTTP, busca em background e n8n).
-2. Se `leads.db` já existe e `PRAGMA user_version < migracoes.VERSAO_BANCO`, chama `backup_antes_de_migrar(con)` criando `backups/leads.db.antes-v{VERSAO}` via `con.backup()` + `PRAGMA journal_mode=DELETE` (arquivo único sem `-wal`/`-shm`, publicado atomicamente com `os.link`).
+2. Se `leads.db` já existe e `PRAGMA user_version < migracoes.VERSAO_BANCO`, chama `backup_antes_de_migrar(con)` criando `dados/backups/leads.db.antes-v{VERSAO}` via `con.backup()` + `PRAGMA journal_mode=DELETE` (arquivo único sem `-wal`/`-shm`, publicado atomicamente com `os.link`).
 3. Aplica `ESQUEMA_BASE` (`CREATE TABLE IF NOT EXISTS` para `leads`, `buscas`, `uso`, `mensagens`).
 4. Ativa `PRAGMA journal_mode=WAL` e `PRAGMA foreign_keys=ON`.
 5. Executa `migracoes.migrar(con, normalizar=classificacao.whatsapp)`.
 
-Na inicialização (`leadflow/servidor.py`), `db.fazer_backup(manter=7)` cria `backups/leads.db.AAAA-MM-DD` e mantém as sete cópias diárias mais recentes. A cópia inclui os dados confirmados no WAL, é feita em um diretório temporário dentro de `backups/` e recebe o nome definitivo em uma operação atômica depois de fechada e verificada. O backup do dia é reaproveitado quando contém as tabelas base e passa no `PRAGMA quick_check` como arquivo independente. Arquivos vazios ou incompletos são substituídos por uma cópia válida. Em caso de falha na cópia ou publicação, o diretório temporário é removido e a próxima inicialização pode tentar novamente.
+Na inicialização (`leadflow/servidor.py`), `db.fazer_backup(manter=7)` cria `dados/backups/leads.db.AAAA-MM-DD` e mantém as sete cópias diárias mais recentes. A cópia inclui os dados confirmados no WAL, é feita em um diretório temporário dentro de `backups/` e recebe o nome definitivo em uma operação atômica depois de fechada e verificada. O backup do dia é reaproveitado quando contém as tabelas base e passa no `PRAGMA quick_check` como arquivo independente. Arquivos vazios ou incompletos são substituídos por uma cópia válida. Em caso de falha na cópia ou publicação, o diretório temporário é removido e a próxima inicialização pode tentar novamente.
 
 ---
 
@@ -147,7 +147,7 @@ Tabelas auxiliares (sem FK):
 | `idx_mensagens_id_externo` | `UNIQUE ON mensagens(id_externo) WHERE id_externo IS NOT NULL` | Impede duplicar webhook `MESSAGES_UPSERT` da Evolution ou vincular o mesmo ID externo a dois envios. |
 | `idx_fila_campanha_dest` | `UNIQUE ON fila(campanha_id, destinatario, tipo) WHERE campanha_id IS NOT NULL` | Garante no máximo 1 item de `abordagem` e 1 item de `audio` por telefone dentro da mesma campanha, permitindo `campanha_id IS NULL` para múltiplos follow-ups. |
 | `idx_fila_campanha_estado` | `ON fila(campanha_id, estado, ordem)` | Acelera seleção do próximo item pendente ou aberto na fila. |
-| `audios.arquivo` | `UNIQUE` | Um arquivo físico na pasta `audios/` não pode ser cadastrado duas vezes. |
+| `audios.arquivo` | `UNIQUE` | Um arquivo físico na pasta `dados/audios/` não pode ser cadastrado duas vezes. |
 | `vendas.place_id` | `UNIQUE` | Cada lead tem no máximo um registro de venda editável. |
 
 ---
