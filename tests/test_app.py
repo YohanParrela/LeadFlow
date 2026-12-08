@@ -406,8 +406,9 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
                                                 "wamid-x", normalizar=whatsapp, instante=t1)
             self.assertFalse(desc["encontrado"])
 
-            opt = automacao.registrar_resposta(con, "5514999990002", "Por favor, pare de mandar mensagens",
-                                               "wamid-2", normalizar=whatsapp, instante=t1)
+            with mock.patch.object(relogio, "agora", return_value=t1):
+                opt = automacao.registrar_resposta(con, "5514999990002", "Por favor, pare de mandar mensagens",
+                                                   "wamid-2", normalizar=whatsapp, instante=t1)
             self.assertTrue(opt["descadastro"])
             self.assertEqual(con.execute("SELECT status, proximo_contato FROM leads WHERE place_id='b'").fetchone()[:],
                              ("sem interesse", ""))
