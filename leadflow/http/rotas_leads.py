@@ -250,6 +250,9 @@ def post_leads(handler, url) -> bool:
                 if not repositorio.atualizar_lead(con, place_id, d):
                     handler.erro(404, "lead_inexistente", "Lead não encontrado.")
                     return True
+        except repositorio.ProximoContatoInvalido:
+            handler.erro(400, "proximo_contato_invalido", "Informe uma data válida para o próximo contato.")
+            return True
         except vendas.VendaInvalida as e:
             handler.erro_venda(e)
             return True

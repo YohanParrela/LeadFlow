@@ -1,7 +1,7 @@
 import threading
 import unittest
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 
 from leadflow import db, vendas
@@ -78,6 +78,23 @@ class TesteResumo(BancoCampanhas):
         r = vendas.resumo(self.con, hoje)
         self.assertEqual(r["mes"]["mensalidades"], 5000)
         self.assertEqual(r["ativas"], {"valor": 0, "clientes": 0})
+
+    def test_venda_futura_legada_so_entra_no_resumo_na_data_da_venda(self):
+        self.lead("a", 1, status="vendido")
+        with self.con:
+            self.con.execute(
+                "INSERT INTO vendas (place_id, valor_site, mensalidade, vendido_em) VALUES (?, ?, ?, ?)",
+                ("a", 100000, 5000, "2026-12-06"),
+            )
+        antes = vendas.resumo(self.con, D(2026, 12, 5))
+        self.assertEqual(antes["total"], 0)
+        self.assertEqual(antes["mes"], {"total": 0, "sites": 0, "mensalidades": 0, "qtd_sites": 0})
+        self.assertEqual(antes["ativas"], {"valor": 0, "clientes": 0})
+        self.assertEqual([v["place_id"] for v in antes["vendas"]], ["a"])
+        na_data = vendas.resumo(self.con, D(2026, 12, 6))
+        self.assertEqual(na_data["total"], 100000)
+        self.assertEqual(na_data["mes"], {"total": 100000, "sites": 100000, "mensalidades": 0, "qtd_sites": 1})
+        self.assertEqual(na_data["ativas"], {"valor": 5000, "clientes": 1})
 
     def test_gravar_novo_usa_hoje_e_edicao_e_parcial(self):
         self.lead("a", 1, status="vendido")
@@ -184,9 +201,58 @@ class TesteVendasHTTP(BancoTemporario):
             con.execute("UPDATE leads SET status='vendido'")
         status, corpo = self.pedir_json("POST", "/api/vendas/a", {"mensalidade": 100})
         self.assertEqual((status, corpo["codigo"]), (400, "venda_sem_valor"))
-        status, _ = self.pedir_json("POST", "/api/vendas/a", {"valor_site": 50000, "vendido_em": "2026-11-20"})
+        ontem = (date.today() - timedelta(days=1)).isoformat()
+        status, _ = self.pedir_json("POST", "/api/vendas/a", {"valor_site": 50000, "vendido_em": ontem})
         self.assertEqual(status, 200)
         self.assertEqual(self.pedir_json("GET", "/api/vendas")[1]["sem_valor"], [])
+
+    def test_venda_futura_nao_marca_lead_como_vendido(self):
+        amanha = (date.today() + timedelta(days=1)).isoformat()
+        status, corpo = self.pedir_json("POST", "/api/leads/a", {
+            "status": "vendido", "venda": {"valor_site": 120000, "vendido_em": amanha},
+        })
+        self.assertEqual((status, corpo.get("codigo")), (400, "venda_invalida"))
+        with closing(db.conectar()) as con:
+            self.assertEqual(con.execute("SELECT status FROM leads WHERE place_id='a'").fetchone()[0], "negociando")
+            self.assertFalse(vendas.existe(con, "a"))
+
+    def test_edicao_da_venda_recusa_data_futura(self):
+        hoje = date.today()
+        status, _ = self.pedir_json("POST", "/api/leads/a", {
+            "status": "vendido", "venda": {"valor_site": 120000, "vendido_em": hoje.isoformat()},
+        })
+        self.assertEqual(status, 200)
+        status, corpo = self.pedir_json("POST", "/api/vendas/a", {
+            "valor_site": 125000, "vendido_em": (hoje + timedelta(days=1)).isoformat(),
+        })
+        self.assertEqual((status, corpo.get("codigo")), (400, "venda_invalida"))
+        registro = self.pedir_json("GET", "/api/vendas")[1]["vendas"][0]
+        self.assertEqual((registro["valor_site"], registro["vendido_em"]), (120000, hoje.isoformat()))
+
+    def test_proximo_contato_invalido_nao_altera_lead(self):
+        rota = "/api/leads/a"
+        data_valida = "2028-02-29"
+        status, _ = self.pedir_json("POST", rota, {"proximo_contato": data_valida})
+        self.assertEqual(status, 200)
+        for invalido in ("2027-02-29", "2026-04-31", "2026-13-01", "20280229", 20280229, None):
+            with self.subTest(proximo_contato=invalido):
+                status, corpo = self.pedir_json("POST", rota, {
+                    "proximo_contato": invalido, "status": "interessado", "observacao": "não grava",
+                })
+                self.assertEqual((status, corpo.get("codigo")), (400, "proximo_contato_invalido"))
+        with closing(db.conectar()) as con:
+            linha = con.execute("SELECT status, observacao, proximo_contato FROM leads WHERE place_id='a'").fetchone()
+            self.assertEqual(tuple(linha), ("negociando", "", data_valida))
+
+    def test_proximo_contato_vazio_cancela_retorno(self):
+        rota = "/api/leads/a"
+        status, _ = self.pedir_json("POST", rota, {"proximo_contato": "2028-02-29"})
+        self.assertEqual(status, 200)
+        status, _ = self.pedir_json("POST", rota, {"status": "sem interesse", "proximo_contato": ""})
+        self.assertEqual(status, 200)
+        with closing(db.conectar()) as con:
+            linha = con.execute("SELECT status, proximo_contato FROM leads WHERE place_id='a'").fetchone()
+            self.assertEqual(tuple(linha), ("sem interesse", ""))
 
     def test_vendas_js_servido(self):
         self.assertIn("js/vendas.js", ESTATICOS)

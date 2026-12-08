@@ -164,9 +164,10 @@ function seletorStatus(l) {
     // Vendido pede o valor (marcarVendido vem de /static/js/vendas.js); cancelou ou não gravou: volta
     const ok = st.value === "vendido" ? await marcarVendido(l) : await salvar(l.place_id, {status: st.value});
     if (!ok) { st.value = st.dataset.v = l.status = antes; return; }
-    if (st.value === "sem interesse" && (!l.proximo_contato || l.proximo_contato <= HOJE)) {
+    const hoje = dataHoje();
+    if (st.value === "sem interesse" && (!l.proximo_contato || l.proximo_contato <= hoje)) {
       const passo = window.diasCadenciaLead ? window.diasCadenciaLead({toques: Math.max(0, (l.toques || 1) - 1)}) : 3;
-      l.proximo_contato = somarDias(HOJE, passo);
+      l.proximo_contato = somarDias(hoje, passo);
       if (detLead === l && $("detProx")) $("detProx").value = l.proximo_contato;
       aviso(`Follow-up marcado para ${dataBr(l.proximo_contato)} (+${passo}d).`);
     }
@@ -177,7 +178,8 @@ function seletorStatus(l) {
 
 function linha(l) {
   const ativo = l.status !== "vendido", d = l.proximo_contato;
-  const atraso = !ativo || !d ? "" : d < HOJE ? " atrasado" : d === HOJE ? " hoje" : "";
+  const hoje = dataHoje();
+  const atraso = !ativo || !d ? "" : d < hoje ? " atrasado" : d === hoje ? " hoje" : "";
   return el("tr", {},
     el("td", {className:"t-emp"}, el("div", {className:"emp"}, avatar(l), el("div", {},
       el("button", {className:"nome", textContent:l.nome, title:l.nome, onclick: () => abrirDetalhe(l)}),

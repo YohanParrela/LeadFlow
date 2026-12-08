@@ -12,7 +12,10 @@ from leadflow import config
 
 
 def no_dominio(url: str, dominios: tuple[str, ...]) -> bool:
-    host = urllib.parse.urlparse(url if "//" in url else "//" + url).netloc.lower()
+    try:
+        host = urllib.parse.urlparse(url if "//" in url else "//" + url).hostname or ""
+    except ValueError:
+        return False
     return any(host == d or host.endswith("." + d) for d in dominios)
 
 
@@ -66,7 +69,7 @@ def checar_site(url: str, timeout: int = 10) -> list[str]:
         e.close()
         # 401/403/429/503 costumam ser bloqueio anti-robô, não site quebrado
         return [] if e.code in (401, 403, 429, 503) else [f"fora do ar (erro {e.code})"]
-    except (OSError, http.client.HTTPException):
+    except (ValueError, OSError, http.client.HTTPException):
         return ["fora do ar"]
 
 
@@ -74,7 +77,7 @@ def texto_do_site(url: str) -> str:
     """Texto visível do site (para a IA analisar)."""
     try:
         html_texto = baixar(url)[1]
-    except (OSError, http.client.HTTPException):
+    except (ValueError, OSError, http.client.HTTPException):
         return "(o site não abriu: está fora do ar ou muito lento)"
     html_texto = re.sub(r"<(script|style|noscript)\b.*?</\1>", " ", html_texto, flags=re.S | re.I)
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html_texto)).strip()[:4000]

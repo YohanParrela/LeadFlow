@@ -2,6 +2,8 @@
 import os
 import sqlite3
 import tempfile
+import threading
+from collections.abc import Iterator
 from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
@@ -20,6 +22,7 @@ CREATE TABLE IF NOT EXISTS uso (mes TEXT PRIMARY KEY, requisicoes INTEGER);
 CREATE TABLE IF NOT EXISTS mensagens (
     id INTEGER PRIMARY KEY, place_id TEXT, quando TEXT, autor TEXT, texto TEXT, versao TEXT DEFAULT '');
 """
+_TRAVA_BACKUP_DIARIO = threading.Lock()
 
 
 def conectar() -> sqlite3.Connection:
@@ -48,9 +51,7 @@ def backup_antes_de_migrar(con: sqlite3.Connection) -> None:
     pasta.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=pasta) as temporaria:
         arquivo = Path(temporaria) / destino.name
-        with closing(sqlite3.connect(arquivo)) as copia:
-            con.backup(copia)
-            copia.execute("PRAGMA journal_mode=DELETE")  # cópia num arquivo só, sem -wal/-shm
+        _copiar_banco(con, arquivo)
         # Publica a cópia completa sem substituir a de outra conexão.
         try:
             os.link(arquivo, destino)
@@ -58,22 +59,68 @@ def backup_antes_de_migrar(con: sqlite3.Connection) -> None:
             pass
 
 
+def _copiar_banco(origem: sqlite3.Connection, arquivo: Path) -> None:
+    with closing(sqlite3.connect(arquivo)) as copia:
+        origem.backup(copia)
+        modo = copia.execute("PRAGMA journal_mode=DELETE").fetchone()[0]
+        if modo != "delete":
+            raise sqlite3.OperationalError("O backup precisa caber em um único arquivo SQLite.")
+
+
+def _arquivos_auxiliares(arquivo: Path) -> Iterator[Path]:
+    for sufixo in ("-wal", "-shm", "-journal"):
+        yield arquivo.with_name(arquivo.name + sufixo)
+
+
+def _backup_diario_valido(arquivo: Path) -> bool:
+    if not arquivo.is_file() or any(auxiliar.exists() for auxiliar in _arquivos_auxiliares(arquivo)):
+        return False
+    uri = arquivo.absolute().as_uri() + "?mode=ro&immutable=1"
+    try:
+        with closing(sqlite3.connect(uri, uri=True)) as copia:
+            tabelas_base = copia.execute("""
+                SELECT COUNT(*) FROM sqlite_master
+                WHERE type='table' AND name IN ('leads', 'buscas', 'uso', 'mensagens')
+            """).fetchone()[0]
+            return tabelas_base == 4 and copia.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+    except sqlite3.OperationalError:
+        if arquivo.exists():
+            raise
+        return False
+    except sqlite3.DatabaseError:
+        return False
+
+
+def _salvar_backup_diario(destino: Path) -> None:
+    with tempfile.TemporaryDirectory(dir=destino.parent) as temporaria:
+        arquivo = Path(temporaria) / destino.name
+        with closing(conectar()) as origem:
+            _copiar_banco(origem, arquivo)
+        if not _backup_diario_valido(arquivo):
+            raise sqlite3.DatabaseError("A cópia diária do banco falhou na verificação.")
+        if not _backup_diario_valido(destino):
+            for auxiliar in _arquivos_auxiliares(destino):
+                auxiliar.unlink(missing_ok=True)
+            try:
+                os.replace(arquivo, destino)
+            except PermissionError:
+                if not _backup_diario_valido(destino):
+                    raise
+
+
 def fazer_backup(manter: int = 7) -> None:
     """Uma cópia por dia do banco em backups/, guardando as últimas `manter`."""
     if not config.DB.exists():
         return
-    pasta = config.DB.parent / "backups"
-    pasta.mkdir(exist_ok=True)
-    destino = pasta / f"leads.db.{date.today().isoformat()}"
-    if not destino.exists():
-        origem, copia = conectar(), sqlite3.connect(destino)
-        origem.backup(copia)  # API do SQLite: cópia consistente mesmo com o banco aberto
-        copia.execute("PRAGMA journal_mode=DELETE")  # cópia num arquivo só, sem -wal/-shm
-        copia.close()
-        origem.close()
-    for velho in sorted(pasta.glob("leads.db.????-??-??"))[:-manter]:  # nomes com AAAA-MM-DD ordenam por data
-        for arquivo in (velho, velho.with_name(velho.name + "-wal"), velho.with_name(velho.name + "-shm")):
-            arquivo.unlink(missing_ok=True)
+    with _TRAVA_BACKUP_DIARIO:
+        pasta = config.DB.parent / "backups"
+        pasta.mkdir(exist_ok=True)
+        destino = pasta / f"leads.db.{date.today().isoformat()}"
+        if not _backup_diario_valido(destino):
+            _salvar_backup_diario(destino)
+        for velho in sorted(pasta.glob("leads.db.????-??-??"))[:-manter]:  # AAAA-MM-DD ordena por data
+            for arquivo in (velho, *_arquivos_auxiliares(velho)):
+                arquivo.unlink(missing_ok=True)
 
 
 def mes_atual() -> str:

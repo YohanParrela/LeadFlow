@@ -68,7 +68,7 @@ async function carregarModelosFollowupAuto() {
       temRetornoPorDia
         ? `Sequência antiga: ${diasUnicos.map(d => `${d}d ✓`).join(" · ")} — `
         : "Nenhum retorno por dia configurado ainda — ",
-      el("button", {type:"button", className:"link", textContent:"Configurar na Biblioteca", onclick: () => irPara("biblioteca")}),
+      el("button", {type:"button", className:"link", textContent:"Editar modelos na Biblioteca", onclick: () => irPara("biblioteca")}),
     );
     const sel = $("aFuModelo");
     sel.replaceChildren(

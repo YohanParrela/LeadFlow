@@ -90,7 +90,7 @@ function resumoToques(l) {
   if (l.dias_desde_inicio != null && l.dias_desde_inicio > 0) {
     partes.push(`dia ${l.dias_desde_inicio} desde o 1º contato`);
   } else if (l.ultimo_contato) {
-    const dif = Math.round((new Date(HOJE + "T00:00") - new Date(l.ultimo_contato + "T00:00")) / 864e5);
+    const dif = Math.round((new Date(dataHoje() + "T00:00") - new Date(l.ultimo_contato + "T00:00")) / 864e5);
     if (dif === 0) partes.push("último hoje");
     else if (dif === 1) partes.push("último ontem");
     else if (dif > 1) partes.push(`último há ${dif}d`);
@@ -100,14 +100,15 @@ function resumoToques(l) {
 
 window.tarefasDoDia = function tarefasDoDia(d = dadosHoje) {
   if (!d) return [];
-  const quentesHoje = d.quentes.filter(l => l.proximo_contato && l.proximo_contato <= HOJE);
+  const hoje = dataHoje();
+  const quentesHoje = d.quentes.filter(l => l.proximo_contato && l.proximo_contato <= hoje);
   const quentesSemData = d.quentes.filter(l => !l.proximo_contato);
   return [...quentesHoje, ...quentesSemData, ...d.retornos, ...(esconderSemInteresseHoje ? [] : d.sem_interesse)];
 };
 
 window.adiarLead = async function adiarLead(l, dias = null) {
   const passo = dias ?? diasCadenciaLead(l);
-  const antes = l.proximo_contato || "", nova = somarDias(HOJE, passo);
+  const antes = l.proximo_contato || "", nova = somarDias(dataHoje(), passo);
   if (!await salvar(l.place_id, {proximo_contato: nova})) return false;
   l.proximo_contato = nova;
   aviso(`${l.nome} adiado +${passo}d (para ${dataBr(nova)}).`, {
@@ -131,7 +132,8 @@ async function limparRetorno(l) {
 
 function cartaoTarefa(l, tipo) {
   const d = l.proximo_contato;
-  const atrasado = !!d && d < HOJE, ehHoje = d === HOJE;
+  const hoje = dataHoje();
+  const atrasado = !!d && d < hoje, ehHoje = d === hoje;
   const clsQuando = atrasado ? " atrasado" : ehHoje ? " hoje" : "";
   const txtQuando = !d ? "Sem data" : atrasado ? `Atrasado · ${quando(d)}` : ehHoje ? "Para hoje" : quando(d);
   const clsCard = "tarefa" + (tipo === "fria" ? " fria" : atrasado ? " atrasada" : tipo === "quente" ? " quente" : "");
@@ -209,11 +211,12 @@ function montarPendencias(p) {
 function renderizarHoje(d) {
   dadosHoje = d;
   if (Array.isArray(d.cadencia) && d.cadencia.length) cadenciaAtual = d.cadencia;
-  const quentesHoje = d.quentes.filter(l => l.proximo_contato && l.proximo_contato <= HOJE);
+  const hoje = dataHoje();
+  const quentesHoje = d.quentes.filter(l => l.proximo_contato && l.proximo_contato <= hoje);
   const totalFazer = quentesHoje.length + d.retornos.length + d.sem_interesse.length;
   const filaLista = tarefasDoDia(d);
 
-  $("hojeSub").textContent = `${dataExtenso(d.data || HOJE)} · ` +
+  $("hojeSub").textContent = `${dataExtenso(d.data || hoje)} · ` +
     (totalFazer ? `${totalFazer} ${totalFazer === 1 ? "tarefa para fazer agora" : "tarefas para fazer agora"}`
       : "Tudo em dia por hoje!");
   $("btnFazerDia").replaceChildren(ico("seta"), filaLista.length ? `Fazer um por um (${filaLista.length})` : "Próximo lead novo");

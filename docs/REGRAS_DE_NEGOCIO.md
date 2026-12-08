@@ -4,15 +4,20 @@ Este é o documento mais importante para evitar regressões graves (duplicidade 
 
 ---
 
-## 1. Classificação de Leads e Prioridade (`leadflow/leads/classificacao.py`, `prospeccao/fila.py`)
+## 1. Busca, Classificação de Leads e Prioridade
+
+### Busca no Google Places (`leadflow/leads/busca.py`)
+
+- A busca envia `minRating` arredondado para baixo em passos de 0,5. O filtro local só aceita notas estritamente acima do mínimo informado e contagens de avaliações iguais ou superiores ao mínimo. [Google Places API](https://developers.google.com/maps/documentation/places/web-service/text-search#minrating)
+- Cada página recebida com sucesso entra no contador mensal antes da classificação e da gravação dos leads. O contador permanece registrado se uma dessas etapas falhar.
 
 ### Classificação de presença online
 - Apenas empresas com `businessStatus == "OPERATIONAL"` (ou ausente) são importadas.
 - Sem `websiteUri` → `sem_site`.
-- Domínio em `config.REDES_SOCIAIS` (Instagram, Facebook, WhatsApp, Linktree, TikTok, etc.) → `so_rede_social`.
+- Domínio em `config.REDES_SOCIAIS` (Instagram, Facebook, WhatsApp, Linktree, TikTok, etc.) → `so_rede_social`, inclusive com porta explícita.
 - Outro domínio → `checar_site()` baixa o HTML (até 300 KB, fallback SSL sem verificação se `SSLError`):
   - HTTP `401`, `403`, `429`, `503` são tratados como bloqueio anti-robô (retorna lista vazia = empresa descartada para não gerar falso positivo).
-  - Outros erros HTTP ou falha de rede → `fora do ar`.
+  - Outros erros HTTP, falha de rede ou endereço inválido → `fora do ar`.
   - HTML analisado por `analisar_html()`: sem HTTPS (`http://`), sem `<meta name="viewport">`, copyright com ano `<= ano_atual - 3`, ou hospedado em `config.PLATAFORMAS_GRATIS` (Wix, Blogspot, Netlify, Vercel, etc.).
   - Se houver 1+ problemas → `site_ruim`; se 0 problemas → empresa ignorada na busca.
 
@@ -193,6 +198,7 @@ A automação usa um dos dois modos abaixo para os envios que seguem a cadência
 
 - **Unidade monetária:** sempre `int` em centavos (`valor_site >= 1`, `mensalidade >= 0`).
 - **Criação vs Edição:** primeira gravação exige `valor_site`; atualizações subsequentes são parciais.
+- **Data da venda:** aceite `vendido_em` até o dia atual. Vendas futuras de versões anteriores seguem visíveis e entram nos totais, nas receitas do mês e nas mensalidades ativas a partir da data registrada.
 - **Contagem de mensalidades (`meses_de_mensalidade`):**
   - Começa a contar no **mês seguinte** a `vendido_em` (no mês da venda entra só `valor_site`).
   - O mês de `mensalidade_fim` **ainda conta** no total e no mês corrente.

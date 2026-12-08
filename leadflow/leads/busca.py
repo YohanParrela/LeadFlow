@@ -1,5 +1,6 @@
 """Busca de empresas no Google Places API (New) e consulta de municípios no IBGE."""
 import json
+import math
 import re
 import threading
 import urllib.error
@@ -20,8 +21,8 @@ def chamar_google(chave_api: str, texto: str, page_token: str | None = None, *, 
     if page_token:
         corpo["pageToken"] = page_token
     if min_rating is not None and min_rating > 0:
-        # Google Places API (New) arredonda minRating em passos de 0.5 (ex.: 4.5 traz >= 4.5)
-        corpo["minRating"] = min(5.0, float(min_rating))
+        # O Google arredonda para cima. Envie o degrau inferior e aplique o mínimo exato localmente.
+        corpo["minRating"] = math.floor(min(5.0, min_rating) * 2) / 2
     req = urllib.request.Request(
         config.PLACES_URL,
         data=json.dumps(corpo).encode(),
@@ -72,6 +73,11 @@ def executar_busca(segmentos: list[str], uf: str, lista_cidades: list[str], refa
                         resp = chamar_google(chave_google, f"{seg} em {cidade} - {uf}", token, min_rating=nota_min)
                     else:
                         resp = chamar_google(chave_google, f"{seg} em {cidade} - {uf}", token)
+                    with con:
+                        con.execute(
+                            "INSERT INTO uso VALUES (?,1) ON CONFLICT(mes) DO UPDATE SET requisicoes=requisicoes+1",
+                            (db.mes_atual(),),
+                        )
                     leads = classificacao.extrair_leads(resp)
                     if (nota_min is not None and nota_min > 0) or (avaliacoes_min and avaliacoes_min > 0):
                         filtro_cfg = {"min_nota": nota_min or 0, "min_avaliacoes": avaliacoes_min or 0}
@@ -80,10 +86,6 @@ def executar_busca(segmentos: list[str], uf: str, lista_cidades: list[str], refa
                         leads = filtrados
                     novos = 0
                     with con:
-                        con.execute(
-                            "INSERT INTO uso VALUES (?,1) ON CONFLICT(mes) DO UPDATE SET requisicoes=requisicoes+1",
-                            (db.mes_atual(),),
-                        )
                         for l in leads:
                             destinatario = classificacao.whatsapp(l["telefone"]) or ""
                             cur = con.execute(

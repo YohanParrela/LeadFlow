@@ -36,13 +36,16 @@ $("vForm").onsubmit = e => {
   e.preventDefault();
   const site = paraCentavos($("vSite").value);
   const mensal = $("vMensal").value.trim() ? paraCentavos($("vMensal").value) : 0;
+  const comData = !$("vDataBloco").hidden, data = $("vData");
+  data.max = dataHoje();
   const erro = !site ? "Digite o valor do site, por exemplo 1.200 ou 1200,50."
     : mensal === null ? "Mensalidade inválida. Deixe vazio se não tiver."
-    : !$("vDataBloco").hidden && !$("vData").value ? "Escolha a data da venda." : "";
+    : comData && !data.value ? "Escolha a data da venda."
+    : comData && data.validity.rangeOverflow ? "A data da venda não pode ser futura." : "";
   $("vErro").textContent = erro;
   if (erro) return;
   respostaVenda = {valor_site: site, mensalidade: mensal};
-  if (!$("vDataBloco").hidden) respostaVenda.vendido_em = $("vData").value;
+  if (comData) respostaVenda.vendido_em = data.value;
   $("venda").close();
 };
 
@@ -52,8 +55,9 @@ function pedirVenda(lead, venda = null, {comData = false} = {}) {
   $("vSite").value = venda ? paraCampo(venda.valor_site) : "";
   $("vMensal").value = venda ? paraCampo(venda.mensalidade) : "";
   $("vDataBloco").hidden = !comData;
-  $("vData").value = venda?.vendido_em || HOJE;
-  $("vData").max = HOJE;
+  const hoje = dataHoje();
+  $("vData").value = venda?.vendido_em || hoje;
+  $("vData").max = hoje;
   $("vErro").textContent = "";
   $("venda").showModal();
   $("vSite").focus();
@@ -183,5 +187,5 @@ function linhaTabela(v) {
       el("button", {className: "btn", type: "button", textContent: "Editar",
         onclick: async () => { if (await editarVenda(v, v)) aoAbrirVendas(); }}),
       v.mensalidade > 0 && !v.mensalidade_fim && el("button", {className: "btn", type: "button", textContent: "Encerrar mensalidade",
-        onclick: () => mensalidadeFim(v, HOJE)}))));
+        onclick: () => mensalidadeFim(v, dataHoje())}))));
 }

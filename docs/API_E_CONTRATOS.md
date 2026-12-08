@@ -39,12 +39,12 @@ Limites de payload (`leadflow/http/base.py`):
 | `GET /api/resumo` | — | Totais por `status`, `tipo`, `segmento`, `cidade`, `hoje`, `hoje_sem_interesse`, `versoes` e bloco `ganho`. |
 | `GET /api/hoje` | — | Central do dia: `quentes`, `retornos`, `sem_interesse`, `pendencias`, `resumo` (inclui estado do disparo e follow-up automático). |
 | `GET /api/leads/<place_id>/mensagens` | — | Últimas 50 mensagens em ordem cronológica (exclui `situacao='desfeita'`). |
-| `GET /api/vendas` | — | `{ mes, total, ativas, vendas, sem_valor }` (valores em centavos). |
+| `GET /api/vendas` | — | `{ mes, total, ativas, vendas, sem_valor }` (valores em centavos). Vendas futuras já registradas aparecem na lista e entram nos cálculos a partir de `vendido_em`. |
 | `POST /api/buscar` | `{ segmentos: [str], uf, cidade ("*" ou nome), refazer?, nota_min?, avaliacoes_min? }` | Inicia thread daemon `executar_busca`. Erros: `400 google_sem_chave`, `uf_invalida`, `busca_invalida`; `409 busca_em_andamento`. |
-| `POST /api/leads/<place_id>` | `{ status?, venda?, observacao?, proximo_contato?, mensagens? }` | Atualiza lead. Mudar para `vendido` exige `venda` ou venda prévia (`400 venda_sem_valor` / `venda_invalida`). `404 lead_inexistente`. |
+| `POST /api/leads/<place_id>` | `{ status?, venda?, observacao?, proximo_contato?, mensagens? }` | Atualiza lead. Mudar para `vendido` exige `venda` ou venda prévia (`400 venda_sem_valor` / `venda_invalida`). `proximo_contato` aceita uma data válida `AAAA-MM-DD` ou `""` para cancelar o retorno (`400 proximo_contato_invalido`). `404 lead_inexistente`. |
 | `POST /api/leads/<place_id>/enviado` | `{ chave (8..64 chars [A-Za-z0-9_-]), texto, versao?, modelo_id? }` | Confirma envio manual fora da fila de campanha (idempotente por `chave`). Retorna `{ ok, proximo_contato, aviso? }`. `400 chave/texto_invalido/versao_invalida/modelo_invalido`, `404 lead_inexistente`, `409 sem_celular`. |
 | `POST /api/leads/<place_id>/site` | `{ decisao: "" \| "mandar" \| "nao_mandar" }` | Grava revisão do site (`site_decisao`). `400 decisao_invalida`, `404 lead_inexistente`. |
-| `POST /api/vendas/<place_id>` | `{ valor_site?, mensalidade?, vendido_em?, mensalidade_fim? }` | Cria (exige `valor_site > 0`) ou edita parcialmente venda do lead. `400 venda_sem_valor/venda_invalida`, `404 lead_inexistente`. |
+| `POST /api/vendas/<place_id>` | `{ valor_site?, mensalidade?, vendido_em?, mensalidade_fim? }` | Cria (exige `valor_site > 0`) ou edita parcialmente venda do lead. `vendido_em` aceita uma data `AAAA-MM-DD` até hoje, inclusive. `400 venda_sem_valor/venda_invalida`, `404 lead_inexistente`. |
 | `POST /api/ia` | `{ acao: "mensagem"\|"analise"\|"resposta"\|"followup"\|"exemplo", place_id, texto?, vendedor?, site_exemplo? }` | Chama API River (`IA_URL`). Retorna `{ exemplo }` (para `exemplo`, já salvo em `leads.exemplo`), `{ texto }` (para `analise`) ou `{ texto, versoes }`. Erros: `400 ia_sem_chave/acao_invalida/sem_site/sem_resposta`, `404 lead_inexistente`, `502 ia_recusou/ia_sem_resposta/ia_formato`. |
 
 A listagem de leads inclui `descadastrado`, consultado pelo número do contato.

@@ -62,12 +62,15 @@ def gravar(con, place_id: str, d: dict, hoje: date) -> None:
     """Cria ou atualiza a venda do lead, dentro da transação de quem chama."""
     ja_existe = existe(con, place_id)
     campos = validar(d, parcial=ja_existe)
+    hoje_iso = hoje.isoformat()
+    if campos.get("vendido_em", hoje_iso) > hoje_iso:
+        raise VendaInvalida("venda_invalida")
     if ja_existe:
         if campos:
             sets = ", ".join(f"{k}=?" for k in campos)  # chaves vêm de REGRAS, não do usuário
             con.execute(f"UPDATE vendas SET {sets} WHERE place_id=?", (*campos.values(), place_id))
         return
-    campos.setdefault("vendido_em", hoje.isoformat())
+    campos.setdefault("vendido_em", hoje_iso)
     colunas = ", ".join(campos)
     con.execute(
         f"INSERT INTO vendas (place_id, {colunas}) VALUES (?{', ?' * len(campos)})",
@@ -97,6 +100,8 @@ def resumo(con, hoje: date) -> dict:
         v = dict(r)
         lista.append(v)
         vendido = date.fromisoformat(v["vendido_em"])
+        if vendido > hoje:
+            continue
         fim = date.fromisoformat(v["mensalidade_fim"]) if v["mensalidade_fim"] else None
         total += v["valor_site"] + v["mensalidade"] * meses_de_mensalidade(vendido, fim, hoje)
         if _mes(vendido) == mes_hoje:

@@ -73,3 +73,9 @@ Definida em um único lugar (`core.js`). Aceita tanto:
   - Estado `pronto`: `Enter` abre WhatsApp, `P` abre motivos de pular, `D` alterna detalhes do lead, `Ctrl+Enter` foca editor de texto, `?` exibe ajuda de atalhos.
   - Estado `aguardando`: `Enter` confirma envio ("Sim, enviei"), `Esc` desiste (volta para `pendente`).
   - Estado `pular`: `1`..`4` seleciona o motivo (`numero_errado`, `fora_do_perfil`, `depois`, `ja_falei`).
+
+## Follow-ups por situação
+
+Na tela **Prospecção**, abra **Biblioteca de mensagens e áudios**. Os quatro modelos ficam no
+topo da Biblioteca, em **Follow-ups por situação · 3 dias**. Nos detalhes de um lead com WhatsApp,
+os botões de prévia e proposta registram um envio feito manualmente.

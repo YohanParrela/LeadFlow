@@ -76,7 +76,7 @@ async function api(url, corpo) {
 let tela = "hoje";  // hoje | leads | config | prospeccao | biblioteca | vendas
 const TELAS = {hoje:"telaHoje", leads:"telaLeads", config:"telaConfig", prospeccao:"telaProsp", biblioteca:"telaBiblio", vendas:"telaVendas"};
 let filtroStatus = "";  // "" | "novo" | "quentes" | "contatado" | "sem interesse" | "vendido"
-const HOJE = new Date().toLocaleDateString("sv");  // AAAA-MM-DD no fuso local
+const dataHoje = () => new Date().toLocaleDateString("sv");  // AAAA-MM-DD no fuso local
 const dataBr = s => s ? s.split("-").reverse().join("/") : "";
 const somarDias = (iso, dias) => { const d = new Date(iso + "T00:00"); d.setDate(d.getDate() + dias); return d.toLocaleDateString("sv"); };
 const dataExtenso = iso => {
@@ -89,7 +89,7 @@ const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
 const DIAS = ["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"], MESES = "jan fev mar abr mai jun jul ago set out nov dez".split(" ");
 function quando(s) {
   if (!s) return "—";
-  const d = new Date(s + "T00:00"), dif = Math.round((d - new Date(HOJE + "T00:00")) / 864e5);
+  const d = new Date(s + "T00:00"), dif = Math.round((d - new Date(dataHoje() + "T00:00")) / 864e5);
   if (dif === 0) return "Hoje";
   if (dif === 1) return "Amanhã";
   if (dif === -1) return "Ontem";

@@ -26,7 +26,7 @@ async function garantirFixa() {
 
 function renderizarSequenciaRetornos(retornosAtivos) {
   $("bContextos").replaceChildren(
-    el("span", {textContent:"Follow-ups após 3 dias"}),
+    el("span", {textContent:"Follow-ups por situação · 3 dias"}),
     ...Object.entries(CONTEXTOS_RETORNO).map(([contexto, rotulo]) => {
       const m = retornosAtivos.find(modelo => modelo.contexto_retorno === contexto);
       return el("button", {

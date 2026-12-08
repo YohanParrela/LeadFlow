@@ -13,7 +13,7 @@ Toda conexão criada por `db.conectar()` aplica nesta ordem:
 4. Ativa `PRAGMA journal_mode=WAL` e `PRAGMA foreign_keys=ON`.
 5. Executa `migracoes.migrar(con, normalizar=classificacao.whatsapp)`.
 
-No startup (`leadflow/servidor.py`), `db.fazer_backup(manter=7)` gera uma cópia diária `backups/leads.db.AAAA-MM-DD` (também com `journal_mode=DELETE`) e mantém as 7 mais recentes.
+Na inicialização (`leadflow/servidor.py`), `db.fazer_backup(manter=7)` cria `backups/leads.db.AAAA-MM-DD` e mantém as sete cópias diárias mais recentes. A cópia inclui os dados confirmados no WAL, é feita em um diretório temporário dentro de `backups/` e recebe o nome definitivo em uma operação atômica depois de fechada e verificada. O backup do dia é reaproveitado quando contém as tabelas base e passa no `PRAGMA quick_check` como arquivo independente. Arquivos vazios ou incompletos são substituídos por uma cópia válida. Em caso de falha na cópia ou publicação, o diretório temporário é removido e a próxima inicialização pode tentar novamente.
 
 ---
 

@@ -34,6 +34,7 @@ $("telaBiblio").innerHTML = `
     </div>
   </header>
   ${ABAS_PROSP("biblioteca")}
+  <div class="seq-ret" id="bContextos" role="group" aria-label="Modelos de follow-up por situação"></div>
   <section class="audios-sec" id="bAudiosSec" aria-label="Áudios das campanhas">
     <div class="audios-topo">
       <div>
@@ -45,7 +46,6 @@ $("telaBiblio").innerHTML = `
     <p class="sub" id="bAudioEstado" role="status"></p>
     <div class="grade-audios" id="bAudiosLista"></div>
   </section>
-  <div class="seq-ret" id="bContextos" aria-label="Sequência de retornos por dia"></div>
   <div class="seq-ret" id="bSequencia" aria-label="Sequência de retornos por dia"></div>
   <div class="ferramentas">
     <select id="bEtapa" aria-label="Etapa"><option value="">Todas as etapas</option></select>

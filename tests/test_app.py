@@ -37,6 +37,7 @@ class Testes(unittest.TestCase):
         self.assertEqual(classificar("https://linktr.ee/x"), "so_rede_social")
         self.assertEqual(classificar("https://padaria.business.site/"), "so_rede_social")
         self.assertEqual(classificar("instagram.com/x"), "so_rede_social")
+        self.assertEqual(classificar("https://www.instagram.com:443/padaria"), "so_rede_social")
         self.assertEqual(classificar("https://www.padariadoze.com.br"), "tem_site")
         self.assertEqual(classificar("https://notinstagram.com.br"), "tem_site")
 
@@ -65,6 +66,16 @@ class Testes(unittest.TestCase):
         self.assertEqual([(l["place_id"], l["tipo"]) for l in ruins],
                          [("a", "sem_site"), ("b", "so_rede_social"), ("c", "site_ruim")])
         self.assertEqual(ruins[2]["problemas"], "fora do ar")
+
+    def test_extrair_leads_continua_apos_url_malformada(self):
+        resposta = {"places": [
+            {"id": "url_invalida", "websiteUri": "https://[site-invalido"},
+            {"id": "sem_site"},
+        ]}
+        with mock.patch.object(classificacao.urllib.request, "urlopen", side_effect=ValueError("URL inválida")):
+            leads = extrair_leads(resposta)
+        self.assertEqual([(l["place_id"], l["tipo"]) for l in leads],
+                         [("url_invalida", "site_ruim"), ("sem_site", "sem_site")])
 
     def test_analisar_html(self):
         bom = '<html><head><meta name="viewport" content="width=device-width"></head><footer>© 2026</footer></html>'
@@ -116,6 +127,7 @@ class TesteBusca(unittest.TestCase):
     def test_busca_nao_bloqueia_gravacao(self):
         def checar_falso(_url):
             with closing(sqlite3.connect(config.DB, timeout=0.2)) as con, con:
+                self.assertEqual(db.uso_mes(con), 1)
                 con.execute("UPDATE leads SET observacao='x' WHERE place_id='existente'")
             return ["sem HTTPS"]
 
@@ -136,6 +148,45 @@ class TesteBusca(unittest.TestCase):
                                  "5514999990000")
                 self.assertEqual(con.execute("SELECT telefone FROM destinatarios").fetchone()[0], "5514999990000")
                 self.assertEqual(db.uso_mes(con), 1)
+
+    def test_busca_arredonda_nota_so_na_requisicao(self):
+        resposta = {"places": [
+            {"id": "abaixo", "rating": 4.5}, {"id": "igual", "rating": 4.6}, {"id": "acima", "rating": 4.7},
+        ]}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "DB", Path(d) / "t.db"), \
+                mock.patch.object(config, "chave", return_value="teste"), \
+                mock.patch.object(busca.urllib.request, "urlopen", mock.mock_open(read_data=json.dumps(resposta))) as abrir:
+            busca.executar_busca(["dentista"], "SP", ["Campinas"], nota_min=4.6)
+            corpo = json.loads(abrir.call_args.args[0].data)
+            self.assertEqual(corpo["minRating"], 4.5)
+            with closing(db.conectar()) as con:
+                self.assertEqual([r[0] for r in con.execute("SELECT place_id FROM leads")], ["acima"])
+
+    def test_busca_preserva_uso_quando_classificacao_falha(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "DB", Path(d) / "t.db"), \
+                mock.patch.object(config, "chave", return_value="teste"), \
+                mock.patch.object(busca, "chamar_google", return_value={}), \
+                mock.patch.object(classificacao, "extrair_leads", side_effect=ValueError("Falha de classificação")):
+            busca.executar_busca(["dentista"], "SP", ["Campinas"])
+            self.assertIn("Falha de classificação", busca.progresso["mensagem"])
+            with closing(db.conectar()) as con:
+                self.assertEqual(db.uso_mes(con), 1)
+
+    def test_busca_preserva_uso_quando_gravacao_falha(self):
+        resposta = {"places": [{"id": "primeiro"}, {"id": "rejeitado"}]}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "DB", Path(d) / "t.db"), \
+                mock.patch.object(config, "chave", return_value="teste"), \
+                mock.patch.object(busca, "chamar_google", return_value=resposta):
+            with closing(db.conectar()) as con, con:
+                con.execute("""
+                    CREATE TRIGGER rejeitar_lead BEFORE INSERT ON leads WHEN NEW.place_id = 'rejeitado'
+                    BEGIN SELECT RAISE(ABORT, 'Falha de gravação'); END
+                """)
+            busca.executar_busca(["dentista"], "SP", ["Campinas"])
+            self.assertIn("Falha de gravação", busca.progresso["mensagem"])
+            with closing(db.conectar()) as con:
+                self.assertEqual(db.uso_mes(con), 1)
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM leads").fetchone()[0], 0)
 
     def test_busca_nao_repete_e_respeita_limite(self):
         chamadas = []
@@ -204,7 +255,8 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             repositorio.atualizar_lead(con, "a", {"proximo_contato": date.today().isoformat()})
             self.assertEqual(repositorio.resumo(con)["hoje"], 1)
             self.assertEqual(len(repositorio.filtrar_leads(con, {"hoje": "1"})), 1)
-            repositorio.atualizar_lead(con, "a", {"proximo_contato": "amanhã"})
+            with self.assertRaises(repositorio.ProximoContatoInvalido):
+                repositorio.atualizar_lead(con, "a", {"proximo_contato": "amanhã"})
             repositorio.atualizar_lead(con, "a", {"status": "vendido", "venda": {"valor_site": 100000}})
             self.assertEqual(repositorio.resumo(con)["hoje"], 0)
             con.close()

@@ -1,11 +1,25 @@
 """Consultas e atualização de leads, histórico de mensagens, resumo e taxa de resposta por versão."""
-import re
 from datetime import date, datetime, timedelta
 
 from leadflow import config, vendas
 from leadflow.leads import classificacao
 from leadflow.prospeccao import config as cfg_prosp
 from leadflow.prospeccao import fila
+
+
+class ProximoContatoInvalido(ValueError):
+    """O próximo contato exige uma data no formato AAAA-MM-DD ou uma string vazia."""
+
+
+def _validar_proximo_contato(valor):
+    if valor == "":
+        return
+    try:
+        data = date.fromisoformat(valor)
+    except (TypeError, ValueError):
+        raise ProximoContatoInvalido from None
+    if data.isoformat() != valor:
+        raise ProximoContatoInvalido
 
 
 def prioridade(lead) -> int:
@@ -142,6 +156,8 @@ def atualizar_lead(con, place_id: str, d: dict) -> bool:
         ).fetchone()
         if lead is None:
             return False
+        if "proximo_contato" in d:
+            _validar_proximo_contato(d["proximo_contato"])
         status = d.get("status")
         if status in config.STATUS and status != lead["status"]:
             if status == "vendido":
@@ -162,7 +178,7 @@ def atualizar_lead(con, place_id: str, d: dict) -> bool:
                     con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (retorno, place_id))
         if "observacao" in d:
             con.execute("UPDATE leads SET observacao=? WHERE place_id=?", (str(d["observacao"])[:2000], place_id))
-        if "proximo_contato" in d and re.fullmatch(r"(\d{4}-\d\d-\d\d)?", str(d["proximo_contato"])):
+        if "proximo_contato" in d:
             con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (d["proximo_contato"], place_id))
         mensagens = d.get("mensagens")
         if isinstance(mensagens, list):

@@ -8,7 +8,7 @@ import unittest
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import datetime
+from datetime import date, datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -29,6 +29,105 @@ class BancoTemporario(unittest.TestCase):
         banco = mock.patch.object(config, "DB", self.pasta / "t.db")
         banco.start()
         self.addCleanup(banco.stop)
+
+
+class TesteBackup(BancoTemporario):
+    def setUp(self):
+        super().setUp()
+        hoje = mock.patch.object(db, "date")
+        hoje.start().today.return_value = date(2026, 12, 7)
+        self.addCleanup(hoje.stop)
+        self.backups = self.pasta / "backups"
+        self.destino = self.backups / "leads.db.2026-12-07"
+        with closing(db.conectar()) as con, con:
+            con.execute("INSERT INTO leads (place_id) VALUES ('a')")
+
+    def test_backup_diario_recupera_arquivo_incompleto(self):
+        self.backups.mkdir()
+        arquivo_sem_tabelas = self.pasta / "sem-tabelas.db"
+        with closing(sqlite3.connect(arquivo_sem_tabelas)) as incompleto:
+            incompleto.execute(f"PRAGMA user_version={migracoes.VERSAO_BANCO}")
+        sem_tabelas = arquivo_sem_tabelas.read_bytes()
+        for conteudo in (b"", b"SQLite format 3\x00", sem_tabelas):
+            with self.subTest(bytes=len(conteudo)):
+                self.destino.write_bytes(conteudo)
+                if not conteudo:
+                    for sufixo in ("-wal", "-shm", "-journal"):
+                        self.destino.with_name(self.destino.name + sufixo).write_bytes(b"resto")
+                db.fazer_backup()
+                self.assertFalse(self.destino.read_bytes() == conteudo, "backup inválido reaproveitado")
+                with closing(sqlite3.connect(self.destino)) as copia:
+                    self.assertEqual(
+                        copia.execute("SELECT place_id FROM leads").fetchall(), [("a",)])
+        self.assertEqual(list(self.backups.iterdir()), [self.destino])
+
+    def test_falha_durante_backup_diario_remove_temporarios_e_permite_tentar_de_novo(self):
+        publicado_durante_copia = []
+        teste = self
+
+        class ConexaoComFalha(sqlite3.Connection):
+            def backup(self, copia):
+                teste.addCleanup(copia.close)
+                copia.execute("CREATE TABLE parcial (id INTEGER)")
+                publicado_durante_copia.append(teste.destino.exists())
+                raise sqlite3.OperationalError("disco cheio")
+
+        with closing(sqlite3.connect(config.DB, factory=ConexaoComFalha)) as origem:
+            with mock.patch.object(db, "conectar", return_value=origem):
+                with self.assertRaisesRegex(sqlite3.OperationalError, "disco cheio"):
+                    db.fazer_backup()
+            self.assertEqual(publicado_durante_copia, [False])
+            self.assertEqual(list(self.backups.iterdir()), [])
+            with self.assertRaises(sqlite3.ProgrammingError):
+                origem.execute("SELECT 1")
+
+        db.fazer_backup()
+        with closing(sqlite3.connect(self.destino)) as copia:
+            self.assertEqual(copia.execute("SELECT place_id FROM leads").fetchall(), [("a",)])
+
+    def test_backup_diario_copia_wal_e_preserva_copia_valida_do_dia(self):
+        with closing(db.conectar()) as origem:
+            with origem:
+                origem.execute("INSERT INTO leads (place_id) VALUES ('b')")
+            self.assertTrue(config.DB.with_suffix(".db-wal").exists())
+            db.fazer_backup()
+            with origem:
+                origem.execute("INSERT INTO leads (place_id) VALUES ('c')")
+            db.fazer_backup()
+        self.assertEqual(list(self.backups.iterdir()), [self.destino])
+        with closing(sqlite3.connect(self.destino)) as copia:
+            self.assertEqual(copia.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+            self.assertEqual(copia.execute("PRAGMA quick_check").fetchall(), [("ok",)])
+            self.assertEqual(
+                copia.execute("SELECT place_id FROM leads ORDER BY place_id").fetchall(), [("a",), ("b",)])
+
+    def test_backup_diario_concorrente_publica_uma_copia(self):
+        self.backups.mkdir()
+        self.destino.write_bytes(b"incompleto")
+        trabalhadores = 8
+        inicio = threading.Barrier(trabalhadores, timeout=5)
+        copias = []
+
+        class ConexaoComRegistro(sqlite3.Connection):
+            def backup(self, copia):
+                super().backup(copia)
+                copias.append(copia)
+
+        def conectar():
+            return sqlite3.connect(config.DB, factory=ConexaoComRegistro)
+
+        def fazer_backup():
+            inicio.wait()
+            db.fazer_backup()
+
+        with mock.patch.object(db, "conectar", side_effect=conectar):
+            with ThreadPoolExecutor(max_workers=trabalhadores) as executor:
+                for futuro in [executor.submit(fazer_backup) for _ in range(trabalhadores)]:
+                    futuro.result(timeout=10)
+        self.assertEqual(len(copias), 1)
+        self.assertEqual(list(self.backups.iterdir()), [self.destino])
+        with closing(sqlite3.connect(self.destino)) as copia:
+            self.assertEqual(copia.execute("SELECT place_id FROM leads").fetchall(), [("a",)])
 
 
 class TesteMigracao(BancoTemporario):
