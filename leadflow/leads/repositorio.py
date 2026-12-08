@@ -13,7 +13,12 @@ def prioridade(lead) -> int:
 
 
 def filtrar_leads(con, q: dict, *, limite: int | None = 2000) -> list[dict]:
-    sql, args = "SELECT * FROM leads WHERE 1=1", []
+    sql = """
+        SELECT leads.*, EXISTS (
+            SELECT 1 FROM destinatarios d WHERE d.telefone=leads.destinatario AND d.contato='negada'
+        ) AS descadastrado FROM leads WHERE 1=1
+    """
+    args = []
     for campo in ("status", "uf", "cidade", "segmento", "tipo"):
         valor = q.get(campo)
         if valor:
@@ -171,14 +176,16 @@ def atualizar_lead(con, place_id: str, d: dict) -> bool:
                 autor = m["autor"]
                 origem, situacao = ("assistente", "nao_confirmada") if autor == "eu" else ("cliente", "recebida")
                 if con.execute(
-                    "SELECT 1 FROM mensagens WHERE place_id=? AND autor=? AND texto=? AND situacao=?",
-                    (place_id, autor, texto, situacao),
+                    "SELECT 1 FROM mensagens WHERE place_id=? AND autor=? AND texto=? AND situacao=? "
+                    "AND (autor='eu' OR id>(SELECT COALESCE(MAX(id), 0) FROM mensagens "
+                    "WHERE place_id=? AND autor='eu' AND situacao='enviada'))",
+                    (place_id, autor, texto, situacao, place_id),
                 ).fetchone():
                     continue
                 con.execute(
-                    "INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao) "
-                    "VALUES (?,?,?,?,?,?,?)",
+                    "INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, destinatario) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
                     (place_id, datetime.now().isoformat(" ", "seconds"), autor, texto,
-                     str(m.get("versao", ""))[:40], origem, situacao),
+                     str(m.get("versao", ""))[:40], origem, situacao, lead["destinatario"] or None),
                 )
     return True

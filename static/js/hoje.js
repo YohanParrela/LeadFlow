@@ -20,7 +20,7 @@ const MSG_RETORNO_FRIO =
 window.recarregarModelosRetorno = async function recarregarModelosRetorno() {
   try {
     const r = await fetch("/api/modelos?etapa=retorno");
-    if (r.ok) modelosRetorno = await r.json();
+    if (r.ok) modelosRetorno = (await r.json()).filter(m => !m.contexto_retorno);
   } catch { /* mantém a lista atual */ }
   return modelosRetorno;
 };

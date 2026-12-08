@@ -59,8 +59,10 @@ class HandlerAuto(BaseHandler):
 
     @staticmethod
     def _executar_disparo(con, caminho: str, dados: dict) -> dict:
-        if caminho == "/api/auto/reservar":
-            reserva = automacao.reservar(con, relogio.agora(), random.Random())
+        if caminho == "/api/auto/reservar" and "item_id" not in dados:
+            reserva = automacao.reservar(
+                con, relogio.agora(), random.Random(), contextual=dados.get("followup_contextual") is True,
+            )
             if reserva.get("motivo") == "conectando":
                 reserva["motivo"] = "desconectado"
             return reserva
@@ -70,13 +72,15 @@ class HandlerAuto(BaseHandler):
         if caminho == "/api/auto/resposta":
             return automacao.registrar_resposta(
                 con, dados.get("telefone"), dados.get("texto"), dados.get("id_externo"),
-                normalizar=classificacao.whatsapp, instante=relogio.agora(),
+                tipo=dados.get("tipo", "texto"), normalizar=classificacao.whatsapp, instante=relogio.agora(),
             )
         item_id, chave_envio = dados.get("item_id"), dados.get("chave")
         if type(item_id) is not int or not 1 <= item_id < 2**63:
             raise ValueError("Informe um identificador válido do item.")
         if not isinstance(chave_envio, str) or not chave_envio.strip():
             raise ValueError("Informe a chave do item reservado.")
+        if caminho == "/api/auto/reservar":
+            return automacao.revalidar_followup(con, item_id, chave_envio, relogio.agora())
         if caminho == "/api/auto/preparar-audio":
             return automacao.preparar_audio(con, item_id, chave_envio)
         if caminho == "/api/auto/confirmar":

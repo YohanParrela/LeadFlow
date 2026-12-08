@@ -102,6 +102,17 @@ class TesteChecarSite(unittest.TestCase):
 
 
 class TesteBusca(unittest.TestCase):
+    def test_erro_ao_abrir_banco_libera_nova_busca(self):
+        anterior = busca.progresso.copy()
+        self.addCleanup(busca.progresso.update, anterior)
+        busca.progresso.update(rodando=True, mensagem="Iniciando...")
+        with mock.patch.object(busca.config, "chave", return_value="teste"), mock.patch.object(
+            db, "conectar", side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            busca.executar_busca(["Padaria"], "SP", ["Bauru"])
+        self.assertFalse(busca.progresso["rodando"])
+        self.assertIn("database is locked", busca.progresso["mensagem"])
+
     def test_busca_nao_bloqueia_gravacao(self):
         def checar_falso(_url):
             with closing(sqlite3.connect(config.DB, timeout=0.2)) as con, con:
@@ -785,6 +796,41 @@ class TesteAutomacaoHTTP(BancoCampanhas):
             with self.subTest(metodo=metodo, rota=rota):
                 status, dados = self.pedir(auto, metodo, rota, **{"X-LeadFlow-Token": self.TOKEN})
                 self.assertEqual((status, dados["codigo"]), (404, "nao_encontrado"))
+
+    def test_descadastro_identificado_no_painel_de_leads(self):
+        telefone = self.lead("a", 1)
+        navegador, auto = self.servidor_navegador(), self.servidor_auto()
+        self.assertEqual(self.auto(auto, "resposta", {"telefone": telefone, "texto": "Pare"})[0], 200)
+        status, leads = self.pedir(navegador, "GET", "/api/leads")
+        self.assertEqual(status, 200)
+        self.assertTrue(leads[0]["descadastrado"])
+
+    def test_followup_contextual_pelas_rotas_http(self):
+        telefone = self.lead("a", 1)
+        navegador, auto = self.servidor_navegador(), self.servidor_auto()
+        self.assertEqual(self.pedir(navegador, "POST", "/api/modelos", {
+            "nome": "Depois da prévia", "etapa": "retorno", "texto": "Chegou a ver o vídeo?",
+            "contexto_retorno": "previa",
+        })[0], 200)
+        self.assertEqual(self.pedir(navegador, "POST", "/api/config", {"auto_followup_ativo": True})[0], 200)
+        self.assertEqual(self.auto(auto, "conexao", {"estado": "open"})[0], 200)
+        marcar = {"chave": "chave-previa", "etapa": "previa_enviada"}
+        for _ in range(2):
+            self.assertEqual(self.pedir(navegador, "POST", "/api/leads/a/enviado", marcar),
+                             (200, {"ok": True, "proximo_contato": "2026-12-10"}))
+        status, historico = self.pedir(navegador, "GET", "/api/leads/a/mensagens")
+        self.assertEqual((status, len(historico), historico[0]["etapa"]), (200, 1, "previa_enviada"))
+        self.agora += timedelta(days=3)
+        self.assertTrue(self.auto(auto, "reservar", {})[1]["nada"])
+        status, reserva = self.auto(auto, "reservar", {"followup_contextual": True})
+        self.assertEqual((status, reserva["telefone"], reserva["contexto_retorno"]), (200, telefone, "previa"))
+        credencial = {"item_id": reserva["item"]["id"], "chave": reserva["item"]["chave"]}
+        dados_confirmacao = credencial | {"texto": reserva["texto"], "id_externo": "mensagem-previa"}
+        self.assertEqual(self.auto(auto, "confirmar", dados_confirmacao)[0], 409)
+        self.assertEqual(self.auto(auto, "reservar", credencial), (200, {"enviar": True}))
+        self.assertEqual(self.auto(auto, "confirmar", dados_confirmacao), (200, {"ok": True}))
+        self.agora += timedelta(days=4)
+        self.assertTrue(self.auto(auto, "reservar", {"followup_contextual": True})[1]["nada"])
 
     def test_auto_fluxo_completo(self):
         telefone = self.lead("a", 1)

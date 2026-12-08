@@ -10,6 +10,7 @@ from leadflow.prospeccao.erros import NomeModeloEmUso
 
 VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
+CONTEXTOS_RETORNO = ("abordagem", "audio", "previa", "proposta")
 CAMPO_MODELO = re.compile(r"\{([^{}]*)\}")
 
 
@@ -20,6 +21,16 @@ def modelos_retorno_agendados(con: sqlite3.Connection) -> list[dict]:
         WHERE etapa='retorno' AND arquivado=0 AND dias_retorno IS NOT NULL
         ORDER BY dias_retorno, id
     """)]
+
+
+def modelos_retorno_contextuais(con: sqlite3.Connection) -> dict[str, list[dict]]:
+    por_contexto = {}
+    for row in con.execute("""
+        SELECT id, nome, texto, contexto_retorno FROM modelos
+        WHERE contexto_retorno IS NOT NULL AND arquivado=0 ORDER BY id
+    """):
+        por_contexto.setdefault(row["contexto_retorno"], []).append(dict(row))
+    return por_contexto
 
 
 def marcos_retorno(con: sqlite3.Connection) -> list[int]:
@@ -140,7 +151,7 @@ def listar_modelos(con: sqlite3.Connection, etapa: str | None = None, arquivados
     if dias_retorno is not None and (type(dias_retorno) is not int or not 1 <= dias_retorno <= 365):
         raise ValueError("Informe o dia do retorno entre 1 e 365.")
     modelos = con.execute("""
-        SELECT mo.id, mo.nome, mo.etapa, mo.texto, mo.arquivado, mo.dias_retorno, COUNT(m.modelo_id) AS usos,
+        SELECT mo.id, mo.nome, mo.etapa, mo.texto, mo.arquivado, mo.dias_retorno, mo.contexto_retorno, COUNT(m.modelo_id) AS usos,
                COUNT(DISTINCT CASE WHEN EXISTS (
                    SELECT 1 FROM eventos e WHERE e.tipo='respondeu'
                    AND e.destinatario=COALESCE(f.destinatario, l.destinatario) AND e.quando>m.quando
@@ -151,7 +162,8 @@ def listar_modelos(con: sqlite3.Connection, etapa: str | None = None, arquivados
         WHERE mo.arquivado=? AND (? IS NULL OR mo.etapa=?) AND (? IS NULL OR mo.dias_retorno=?)
         GROUP BY mo.id ORDER BY mo.dias_retorno IS NULL, mo.dias_retorno, mo.nome, mo.id
     """, (int(arquivados), etapa, etapa, dias_retorno, dias_retorno))
-    return [dict(m) for m in modelos]
+    return [{chave: valor for chave, valor in m.items() if chave != "contexto_retorno" or valor is not None}
+            for m in map(dict, modelos)]
 
 
 def _validar_dias_retorno(etapa: str, dias_retorno):
@@ -181,28 +193,48 @@ def _validar_dados_modelo(con, nome, etapa, texto, arquivado, modelo_id=None, di
     return nome, dias_validos
 
 
+def _validar_contexto_retorno(etapa, contexto, dias):
+    if contexto is None or contexto == "":
+        return None
+    if etapa != "retorno" or contexto not in CONTEXTOS_RETORNO or dias is not None:
+        raise ValueError("Escolha uma situação de follow-up sem marco por dia.")
+    return contexto
+
+
+def _ativar_contexto(con, contexto):
+    if contexto:
+        con.execute("""
+            INSERT OR IGNORE INTO config (chave, valor) VALUES ('followup_contextual_configurado', 'true')
+        """)
+
+
 def criar_modelo(con: sqlite3.Connection, nome: str, etapa: str, texto: str,
-                 dias_retorno: int | None = None) -> int:
+                 dias_retorno: int | None = None, *, contexto_retorno: str | None = None) -> int:
     with con:
         con.execute("BEGIN IMMEDIATE")
         nome, dias_validos = _validar_dados_modelo(con, nome, etapa, texto, 0, dias_retorno=dias_retorno)
+        contexto = _validar_contexto_retorno(etapa, contexto_retorno, dias_validos)
+        _ativar_contexto(con, contexto)
         quando = relogio.agora().isoformat(" ", "seconds")
         return con.execute("""
-            INSERT INTO modelos (nome, etapa, texto, dias_retorno, criado_em, atualizado_em)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (nome, etapa, texto, dias_validos, quando, quando)).lastrowid
+            INSERT INTO modelos (nome, etapa, texto, dias_retorno, contexto_retorno, criado_em, atualizado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (nome, etapa, texto, dias_validos, contexto, quando, quando)).lastrowid
 
 
 def editar_modelo(con: sqlite3.Connection, id: int, dados: dict) -> bool:
     with con:
         con.execute("BEGIN IMMEDIATE")
-        atual = con.execute("SELECT nome, etapa, texto, arquivado, dias_retorno FROM modelos WHERE id=?",
+        atual = con.execute("SELECT nome, etapa, texto, arquivado, dias_retorno, contexto_retorno FROM modelos WHERE id=?",
                             (id,)).fetchone()
         if atual is None:
             return False
-        nome, etapa, texto, arquivado, dias_retorno = (dados.get(campo, atual[campo]) for campo in atual.keys())
+        nome, etapa, texto, arquivado, dias_retorno, contexto = (dados.get(campo, atual[campo]) for campo in atual.keys())
         nome, dias_validos = _validar_dados_modelo(con, nome, etapa, texto, arquivado, id, dias_retorno=dias_retorno)
+        contexto = _validar_contexto_retorno(etapa, contexto, dias_validos)
+        _ativar_contexto(con, contexto)
         con.execute("""
-            UPDATE modelos SET nome=?, etapa=?, texto=?, arquivado=?, dias_retorno=?, atualizado_em=? WHERE id=?
-        """, (nome, etapa, texto, arquivado, dias_validos, relogio.agora().isoformat(" ", "seconds"), id))
+            UPDATE modelos SET nome=?, etapa=?, texto=?, arquivado=?, dias_retorno=?, contexto_retorno=?,
+                               atualizado_em=? WHERE id=?
+        """, (nome, etapa, texto, arquivado, dias_validos, contexto, relogio.agora().isoformat(" ", "seconds"), id))
         return True

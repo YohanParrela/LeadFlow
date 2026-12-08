@@ -81,19 +81,25 @@
             {
               "id": "telefone",
               "name": "telefone",
-              "value": "={{ String($json.body?.data?.key?.remoteJidAlt || $json.body?.data?.key?.remoteJid || '').split('@')[0].split(':')[0].replace(/\\D/g, '') }}",
+              "value": "={{ [$json.body?.data?.key?.remoteJidAlt, $json.body?.data?.key?.remoteJid].map(jid => String(jid || '')).find(jid => /^(?:\\d+)(?::\\d+)?@(?:s\\.whatsapp\\.net|c\\.us)$/.test(jid))?.split('@')[0].split(':')[0] || '' }}",
               "type": "string"
             },
             {
               "id": "texto",
               "name": "texto",
-              "value": "={{ String($json.body?.data?.message?.conversation || $json.body?.data?.message?.extendedTextMessage?.text || $json.body?.data?.message?.imageMessage?.caption || $json.body?.data?.message?.videoMessage?.caption || $json.body?.data?.message?.buttonsResponseMessage?.selectedDisplayText || $json.body?.data?.message?.listResponseMessage?.title || '').trim() }}",
+              "value": "={{ (() => { const m = $json.body?.data?.message || {}; return String(m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || m.videoMessage?.caption || m.documentMessage?.caption || m.buttonsResponseMessage?.selectedDisplayText || m.listResponseMessage?.title || '').trim(); })() }}",
               "type": "string"
             },
             {
               "id": "id_externo",
               "name": "id_externo",
               "value": "={{ String($json.body?.data?.key?.id || '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "tipo",
+              "name": "tipo",
+              "value": "={{ (() => { const m = $json.body?.data?.message || {}; const tipos = { audioMessage: 'audio', imageMessage: 'imagem', videoMessage: 'video', documentMessage: 'documento', stickerMessage: 'figurinha' }; return Object.entries(tipos).find(([chave]) => m[chave])?.[1] || 'texto'; })() }}",
               "type": "string"
             }
           ]
@@ -107,7 +113,7 @@
         480,
         220
       ],
-      "notes": "Pega telefone, texto (incluindo legendas) e id_externo para idempotência.",
+      "notes": "Usa o JID de telefone e registra respostas em texto ou mídia, com o ID externo para idempotência.",
       "notesInFlow": true
     },
     {
@@ -120,8 +126,8 @@
           },
           "conditions": [
             {
-              "id": "tem-texto",
-              "leftValue": "={{ $json.texto.length > 0 && $json.telefone.length >= 10 }}",
+              "id": "tem-resposta",
+              "leftValue": "={{ ($json.texto.length > 0 || $json.tipo !== 'texto') && $json.telefone.length >= 10 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -134,7 +140,7 @@
         },
         "options": {}
       },
-      "name": "Tem texto e telefone?",
+      "name": "Tem resposta e telefone?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
@@ -160,7 +166,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ telefone: $json.telefone, texto: $json.texto, id_externo: $json.id_externo || null }) }}"
+        "jsonBody": "={{ JSON.stringify({ telefone: $json.telefone, texto: $json.texto, tipo: $json.tipo, id_externo: $json.id_externo || null }) }}"
       },
       "name": "Avisar resposta ao LeadFlow",
       "type": "n8n-nodes-base.httpRequest",
@@ -259,25 +265,7 @@
       "main": [
         [
           {
-            "node": "Tem texto e telefone?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Tem texto e telefone?": {
-      "main": [
-        [
-          {
-            "node": "Avisar resposta ao LeadFlow",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Responder ignorada",
+            "node": "Tem resposta e telefone?",
             "type": "main",
             "index": 0
           }
@@ -296,6 +284,24 @@
         [
           {
             "node": "Responder erro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tem resposta e telefone?": {
+      "main": [
+        [
+          {
+            "node": "Avisar resposta ao LeadFlow",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder ignorada",
             "type": "main",
             "index": 0
           }

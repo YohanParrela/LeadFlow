@@ -25,6 +25,17 @@ async function garantirFixa() {
 }
 
 function renderizarSequenciaRetornos(retornosAtivos) {
+  $("bContextos").replaceChildren(
+    el("span", {textContent:"Follow-ups após 3 dias"}),
+    ...Object.entries(CONTEXTOS_RETORNO).map(([contexto, rotulo]) => {
+      const m = retornosAtivos.find(modelo => modelo.contexto_retorno === contexto);
+      return el("button", {
+        type:"button", className:"seq-chip" + (m ? " ativo" : ""),
+        textContent:(m ? "✓ " : "+ ") + rotulo,
+        onclick:() => editarModelo(m, "retorno", null, contexto),
+      });
+    }),
+  );
   const porDia = new Map();
   for (const m of retornosAtivos) {
     if (m.dias_retorno != null && !porDia.has(m.dias_retorno)) porDia.set(m.dias_retorno, m);
@@ -163,6 +174,7 @@ async function carregarBiblioteca() {
 }
 
 function rotuloEtapaModelo(m) {
+  if (m.contexto_retorno) return `Follow-up · ${CONTEXTOS_RETORNO[m.contexto_retorno]}`;
   if (m.etapa === "retorno" && m.dias_retorno != null) return `Retorno · ${m.dias_retorno} ${m.dias_retorno === 1 ? "dia" : "dias"}`;
   return ETAPAS[m.etapa] || m.etapa;
 }
@@ -192,12 +204,17 @@ async function arquivarModelo(m, arquivar) {
 
 function sincronizarDiasModelo() {
   const ehRetorno = $("mEtapa").value === "retorno";
-  $("mDiasBox").hidden = !ehRetorno;
+  $("mContextoBox").hidden = !ehRetorno;
+  $("mDiasBox").hidden = !ehRetorno || Boolean($("mContexto").value);
   const val = $("mDias").value.trim();
   $("mDiasChips").querySelectorAll("button[data-dia]").forEach(b => {
     b.setAttribute("aria-pressed", b.dataset.dia === val);
   });
 }
+for (const [value, textContent] of Object.entries(CONTEXTOS_RETORNO)) {
+  $("mContexto").append(el("option", {value, textContent}));
+}
+$("mContexto").onchange = sincronizarDiasModelo;
 $("mEtapa").onchange = sincronizarDiasModelo;
 $("mDias").oninput = sincronizarDiasModelo;
 $("mDiasChips").querySelectorAll("button[data-dia]").forEach(b => {
@@ -210,13 +227,14 @@ $("mDiasChips").querySelectorAll("button[data-dia]").forEach(b => {
   };
 });
 
-function editarModelo(m = null, etapa = "abordagem", diaPreset = null) {
+function editarModelo(m = null, etapa = "abordagem", diaPreset = null, contexto = "") {
   editando = m;
   $("mTitulo").textContent = m ? "Editar mensagem" : "Nova mensagem";
   $("mEtapa").value = m?.etapa || etapa;
+  $("mContexto").value = m?.contexto_retorno || contexto;
   const diaIni = m ? (m.dias_retorno ?? "") : (diaPreset ?? "");
   $("mDias").value = diaIni === "" || diaIni == null ? "" : String(diaIni);
-  $("mNome").value = m?.nome || (diaIni ? `Retorno ${diaIni} dias` : "");
+  $("mNome").value = m?.nome || (contexto ? `Follow-up · ${CONTEXTOS_RETORNO[contexto]}` : (diaIni ? `Retorno ${diaIni} dias` : ""));
   $("mTexto").value = m?.texto || "";
   $("mErro").textContent = "";
   sincronizarDiasModelo();
@@ -249,7 +267,8 @@ $("mDlg").addEventListener("close", () => { aoSalvarModelo = null; });
 $("mForm").onsubmit = async ev => {
   ev.preventDefault();
   const dados = {nome:$("mNome").value.trim(), etapa:$("mEtapa").value, texto:$("mTexto").value};
-  if (dados.etapa === "retorno") {
+  dados.contexto_retorno = dados.etapa === "retorno" ? $("mContexto").value || null : null;
+  if (dados.etapa === "retorno" && !dados.contexto_retorno) {
     const rawDia = $("mDias").value.trim();
     if (rawDia) {
       const n = Number(rawDia);

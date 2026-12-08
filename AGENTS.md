@@ -7,7 +7,7 @@
 Ferramenta local (rodando no PC do usuário) para prospectar empresas no Google Maps sem site, só com rede social ou com site ruim, organizar abordagem manual e disparo automático via WhatsApp (Evolution API + n8n), acompanhar follow-ups, gerar textos com IA (API River) e registrar vendas/mensalidades.
 
 - **Backend:** Python 3.10+ (**100% biblioteca padrão**, zero pacotes pip). Entrada única: `python app.py`.
-- **Banco de dados:** SQLite local (`leads.db`, versão `PRAGMA user_version = 7`, WAL, `foreign_keys = ON`).
+- **Banco de dados:** SQLite local (`leads.db`, versão `PRAGMA user_version = 8`, WAL, `foreign_keys = ON`).
 - **Frontend:** SPA em HTML/CSS/JS puros (`index.html`, `static/css/*`, `static/js/*`), **sem build step / bundler / framework**.
 - **Automação opcional:** Docker (`docker-compose.yml`) com Evolution API + n8n (`n8n/disparo.json`, `n8n/respostas.json`) chamando o LeadFlow na porta `8001`.
 
@@ -18,7 +18,7 @@ Ferramenta local (rodando no PC do usuário) para prospectar empresas no Google 
 1. **Zero dependências Python externas:** `app.py` e todo `leadflow/` usam apenas a stdlib. Não adicione `requirements.txt`, `requests`, `flask`, `fastapi` etc.
 2. **Entrada simples e compatível:** `python app.py` deve continuar subindo o servidor local em `127.0.0.1:8000` (e `8001` se `LEADFLOW_TOKEN` tiver >= 32 chars). `app.py` é apenas o entrypoint fino.
 3. **Frontend sem build e allowlist obrigatória:** todo arquivo em `static/` servido ao navegador precisa estar listado em `leadflow.http.base.ESTATICOS` e respeitar a ordem determinística de `<script>` em `index.html`.
-4. **Compatibilidade total com `leads.db` (v7):** nunca edite migrações já aplicadas (`v1..v7`). Toda mudança de schema exige nova versão `v8+` em `leadflow/migracoes.py`, preservando `backup_antes_de_migrar()` e transações `BEGIN IMMEDIATE`.
+4. **Compatibilidade total com `leads.db` (v8):** nunca edite migrações já aplicadas (`v1..v8`). Toda mudança de schema exige nova versão `v9+` em `leadflow/migracoes.py`, preservando `backup_antes_de_migrar()` e transações `BEGIN IMMEDIATE`.
 5. **Segregação rígida entre porta 8000 e porta 8001:**
    - Porta `8000` (`Handler`): só aceita `Host` e `Origin` locais (`127.0.0.1:<porta>` / `localhost:<porta>`). **Nunca** expõe rotas `/api/auto/*`.
    - Porta `8001` (`HandlerAuto`): só aceita `POST` nas 6 rotas de `HandlerAuto.ROTAS` com `X-LeadFlow-Token` validado por `hmac.compare_digest`.
@@ -40,7 +40,7 @@ Ferramenta local (rodando no PC do usuário) para prospectar empresas no Google 
 | Vai trabalhar em... | Leia primeiro |
 | --- | --- |
 | Visão geral, dependências entre pacotes, onde colocar novo código | [docs/ARQUITETURA.md](docs/ARQUITETURA.md) |
-| Tabelas SQLite, índices únicos, migrações v1..v7, backups WAL | [docs/BANCO_DE_DADOS.md](docs/BANCO_DE_DADOS.md) |
+| Tabelas SQLite, índices únicos, migrações v1..v8, backups WAL | [docs/BANCO_DE_DADOS.md](docs/BANCO_DE_DADOS.md) |
 | Rotas HTTP (8000 e 8001), payloads, auth, códigos de erro | [docs/API_E_CONTRATOS.md](docs/API_E_CONTRATOS.md) |
 | Regras de negócio: fila, prioridade, áudio PTT, follow-up, pausas, vendas, IA | [docs/REGRAS_DE_NEGOCIO.md](docs/REGRAS_DE_NEGOCIO.md) |
 | Docker, Evolution API, `n8n/disparo.json`, `n8n/respostas.json`, JID BR | [docs/INTEGRACAO_N8N_EVOLUTION.md](docs/INTEGRACAO_N8N_EVOLUTION.md) |

@@ -45,6 +45,7 @@ $("telaBiblio").innerHTML = `
     <p class="sub" id="bAudioEstado" role="status"></p>
     <div class="grade-audios" id="bAudiosLista"></div>
   </section>
+  <div class="seq-ret" id="bContextos" aria-label="Sequência de retornos por dia"></div>
   <div class="seq-ret" id="bSequencia" aria-label="Sequência de retornos por dia"></div>
   <div class="ferramentas">
     <select id="bEtapa" aria-label="Etapa"><option value="">Todas as etapas</option></select>
@@ -64,6 +65,10 @@ document.body.insertAdjacentHTML("beforeend", `
   <div class="dupla2">
     <div><label for="mNome">Nome</label><input id="mNome" maxlength="80" placeholder="Ex.: Abordagem curta"></div>
     <div><label for="mEtapa">Etapa</label><select id="mEtapa"></select></div>
+  </div>
+  <div id="mContextoBox" hidden>
+    <label for="mContexto">Situação do follow-up</label>
+    <select id="mContexto"><option value="">Retorno por dia ou padrão</option></select>
   </div>
   <div class="dias-box" id="mDiasBox" hidden>
     <label for="mDias">Disparar retorno com quantos dias (após a 1ª mensagem)?</label>

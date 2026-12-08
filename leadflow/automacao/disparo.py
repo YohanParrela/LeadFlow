@@ -39,7 +39,9 @@ def _reserva_campanha(con, campanha, instante: datetime, config: dict, rng: rand
         audio_id = campanha["audio_ativo"]
         chave = secrets.token_urlsafe(16)
         con.execute("""
-            UPDATE fila SET estado='aberto', automatico=1, chave=?, aberto_em=?, texto=?, audio_id=? WHERE id=?
+            UPDATE fila SET estado='aberto', automatico=1, chave=?, aberto_em=?, texto=?, audio_id=?,
+                            conversa_ate_id=(SELECT COALESCE(MAX(id), 0) FROM mensagens)
+            WHERE id=?
         """, (chave, instante.isoformat(" "), texto, audio_id, item["id"]))
         est.gravar_estado(con, "proximo_envio_em", est.sortear_proximo_envio(config, instante, rng).isoformat(" "))
         return {
@@ -72,7 +74,9 @@ def _reservar_audio(con, campanha_id: int, instante: datetime, config: dict, rng
     chave = secrets.token_urlsafe(16)
     texto = "Mensagem de voz"
     con.execute("""
-        UPDATE fila SET estado='aberto', automatico=1, chave=?, aberto_em=?, texto=? WHERE id=?
+        UPDATE fila SET estado='aberto', automatico=1, chave=?, aberto_em=?, texto=?,
+                        conversa_ate_id=(SELECT COALESCE(MAX(id), 0) FROM mensagens)
+        WHERE id=?
     """, (chave, instante.isoformat(" "), texto, item["id"]))
     est.gravar_estado(con, "proximo_envio_em", est.sortear_proximo_envio(config, instante, rng).isoformat(" "))
     return {
@@ -84,7 +88,44 @@ def _reservar_audio(con, campanha_id: int, instante: datetime, config: dict, rng
     }
 
 
-def _candidatos_followup_prontos(con, instante: datetime, config: dict) -> list[tuple]:
+def _followups_contextuais_prontos(con, instante, config, por_contexto, *, reserva=None):
+    if not por_contexto:
+        return []
+    hoje = instante.date()
+    candidatos = con.execute("""
+        SELECT l.*, m.contexto_followup, m.id AS origem_id
+        FROM mensagens m JOIN leads l ON l.place_id=m.place_id AND l.destinatario=m.destinatario
+        LEFT JOIN destinatarios d ON d.telefone=m.destinatario
+        WHERE m.contexto_followup IS NOT NULL AND m.situacao='enviada' AND m.followup_encerrado=0
+          AND (? IS NULL OR m.id=?)
+          AND m.destinatario<>''
+          AND l.status IN ('contatado','respondeu','interessado','negociando')
+          AND l.proximo_contato<>'' AND l.proximo_contato<=?
+          AND date(m.quando)<=? AND l.ultimo_contato<?
+          AND COALESCE(d.contato, 'desconhecida')<>'negada'
+          AND NOT EXISTS (
+              SELECT 1 FROM mensagens posterior
+              WHERE posterior.destinatario=m.destinatario AND posterior.id>m.id
+                AND posterior.situacao IN ('enviada','recebida')
+                AND posterior.followup_encerrado=0 AND posterior.etapa IS NOT 'followup_contextual'
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM fila f WHERE f.destinatario=m.destinatario AND f.id IS NOT ?
+              AND (f.estado IN ('aberto','incerto') OR f.followup_origem_id=m.id)
+          )
+        ORDER BY l.proximo_contato, m.id
+    """, (
+        reserva["followup_origem_id"] if reserva else None,
+        reserva["followup_origem_id"] if reserva else None,
+        hoje.isoformat(), (hoje - timedelta(days=cfg_prosp.DIAS_FOLLOWUP)).isoformat(),
+        hoje.isoformat(), reserva["id"] if reserva else None,
+    ))
+    return [(lead, None, por_contexto[lead["contexto_followup"]], lead["origem_id"])
+            for lead in candidatos
+            if lead["contexto_followup"] in por_contexto and cfg_prosp.atende_minimo(lead, config)]
+
+
+def _candidatos_followup_legados(con, instante: datetime, config: dict) -> list[tuple]:
     """Lista (lead, marco_ou_none, modelos_disponiveis) prontos para follow-up automático hoje."""
     incluir_frio = bool(config.get("auto_followup_sem_interesse", True))
     status_sql = "('contatado', 'sem interesse')" if incluir_frio else "('contatado')"
@@ -98,7 +139,11 @@ def _candidatos_followup_prontos(con, instante: datetime, config: dict) -> list[
         LEFT JOIN mensagens m ON m.place_id=l.place_id AND m.autor='eu' AND m.situacao='enviada'
         WHERE l.status IN {status_sql}
           AND l.destinatario<>''
-          AND l.proximo_contato<>''
+          AND l.proximo_contato<>'' AND l.proximo_contato<=?
+          AND NOT EXISTS (
+              SELECT 1 FROM mensagens mc WHERE mc.destinatario=l.destinatario
+                AND mc.contexto_followup IS NOT NULL AND mc.situacao='enviada'
+          )
           AND COALESCE(d.contato, 'desconhecida')<>'negada'
           AND (
               (l.status='contatado' AND NOT EXISTS (
@@ -115,7 +160,7 @@ def _candidatos_followup_prontos(con, instante: datetime, config: dict) -> list[
         GROUP BY l.place_id
         HAVING COUNT(m.id) >= 1 OR l.ultimo_contato<>''
         ORDER BY CASE l.status WHEN 'contatado' THEN 0 ELSE 1 END, l.proximo_contato, l.ultimo_contato, l.place_id
-    """).fetchall()
+    """, (hoje_iso,)).fetchall()
 
     agendados = modelos.modelos_retorno_agendados(con)
     prontos = []
@@ -152,7 +197,7 @@ def _candidatos_followup_prontos(con, instante: datetime, config: dict) -> list[
     if not modelo_id:
         return []
     modelo = con.execute(
-        "SELECT id, nome, texto, dias_retorno FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0",
+        "SELECT id, nome, texto, dias_retorno FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0 AND contexto_retorno IS NULL",
         (modelo_id,),
     ).fetchone()
     if modelo is None:
@@ -169,8 +214,21 @@ def _candidatos_followup_prontos(con, instante: datetime, config: dict) -> list[
             continue
         if not lead["ultimo_contato"] or lead["ultimo_contato"] > corte_ultimo:
             continue
+        if lead["status"] == "sem interesse":
+            minimo = int(config.get("auto_followup_sem_interesse_min_dias") or 0)
+            corte_frio = (hoje - timedelta(days=minimo)).isoformat()
+            if lead["ultimo_contato"] > corte_frio:
+                continue
         prontos.append((lead, None, [mod_dict]))
     return prontos
+
+
+def _candidatos_followup_prontos(con, instante, config, *, contextual=True):
+    contextuais = _followups_contextuais_prontos(
+        con, instante, config, modelos.modelos_retorno_contextuais(con)
+    ) if contextual else []
+    return contextuais + [(lead, marco, lista, None)
+                          for lead, marco, lista in _candidatos_followup_legados(con, instante, config)]
 
 
 def contar_elegiveis_followup(con, instante: datetime) -> int:
@@ -178,22 +236,34 @@ def contar_elegiveis_followup(con, instante: datetime) -> int:
     return len(_candidatos_followup_prontos(con, instante, config))
 
 
-def _reservar_followup(con, instante: datetime, config: dict, rng: random.Random):
+def _textos_followup(modelo, lead):
+    textos = []
+    for versao in modelos.versoes_modelo(modelo["texto"]):
+        texto, faltando = modelos.renderizar(versao, lead)
+        if texto.strip() and not faltando:
+            textos.append(texto)
+    return textos
+
+
+def _reservar_followup(con, instante: datetime, config: dict, rng: random.Random, *, contextual: bool):
     """Reserva um follow-up automático (por dia 3/5/7/15/30 ou modelo padrão) quando ativado em Configurações."""
     if not config.get("auto_followup_ativo"):
         return None
-    for lead, marco, lista_modelos in _candidatos_followup_prontos(con, instante, config):
-        modelo = rng.choice(lista_modelos)
-        texto, faltando = modelos.renderizar(modelos.escolher_versao(modelo["texto"], rng), lead)
-        if faltando or not texto.strip():
+    candidatos = _candidatos_followup_prontos(con, instante, config, contextual=contextual)
+    for lead, marco, lista_modelos, origem_id in candidatos:
+        opcoes = [(m["id"], _textos_followup(m, lead)) for m in lista_modelos]
+        validas = [(modelo_id, textos) for modelo_id, textos in opcoes if textos]
+        if not validas:
             continue
+        modelo_id, textos = rng.choice(validas)
+        texto = rng.choice(textos)
         chave = secrets.token_urlsafe(16)
         item_id = con.execute("""
             INSERT INTO fila (campanha_id, place_id, destinatario, ordem, estado, chave, aberto_em,
-                              automatico, texto, tipo, modelo_id, dias_retorno)
-            VALUES (NULL, ?, ?, 0, 'aberto', ?, ?, 1, ?, 'followup', ?, ?)
+                              automatico, texto, tipo, modelo_id, dias_retorno, followup_origem_id)
+            VALUES (NULL, ?, ?, 0, 'aberto', ?, ?, 1, ?, 'followup', ?, ?, ?)
         """, (lead["place_id"], lead["destinatario"], chave, instante.isoformat(" "),
-              texto, modelo["id"], marco)).lastrowid
+              texto, modelo_id, marco, origem_id)).lastrowid
         est.gravar_estado(con, "proximo_envio_em", est.sortear_proximo_envio(config, instante, rng).isoformat(" "))
         resp = {
             "item": {"id": item_id, "chave": chave},
@@ -204,11 +274,13 @@ def _reservar_followup(con, instante: datetime, config: dict, rng: random.Random
         }
         if marco is not None:
             resp["dias_retorno"] = marco
+        if origem_id is not None:
+            resp["contexto_retorno"] = lead["contexto_followup"]
         return resp
     return None
 
 
-def reservar(con, instante: datetime, rng: random.Random) -> dict:
+def reservar(con, instante: datetime, rng: random.Random, *, contextual: bool = True) -> dict:
     with con:
         con.execute("BEGIN IMMEDIATE")
         est.marcar_incertos(con, instante)
@@ -234,7 +306,8 @@ def reservar(con, instante: datetime, rng: random.Random) -> dict:
         config = cfg_prosp.ler_config(con)
         followup_ativo = bool(
             config.get("auto_followup_ativo")
-            and (modelos.modelos_retorno_agendados(con) or config.get("auto_followup_modelo_id"))
+            and (modelos.modelos_retorno_agendados(con) or config.get("auto_followup_modelo_id")
+                 or (contextual and modelos.modelos_retorno_contextuais(con)))
         )
         if not campanhas and not followup_ativo:
             return {"nada": True, "motivo": "sem_campanha"}
@@ -263,7 +336,7 @@ def reservar(con, instante: datetime, rng: random.Random) -> dict:
             if reserva is not None:
                 return reserva
         if followup_ativo:
-            reserva_fu = _reservar_followup(con, instante, config, rng)
+            reserva_fu = _reservar_followup(con, instante, config, rng, contextual=contextual)
             if reserva_fu is not None:
                 return reserva_fu
         if campanhas and not com_saldo:
@@ -274,6 +347,33 @@ def reservar(con, instante: datetime, rng: random.Random) -> dict:
             LIMIT 1
         """).fetchone()
         return {"nada": True, "motivo": "revisar" if aguardando else "vazia"}
+
+
+def revalidar_followup(con, item_id: int, chave: str, instante: datetime) -> dict:
+    """Confere a etapa e o silêncio mais uma vez, antes do envio externo."""
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        est.marcar_incertos(con, instante)
+        item = _item_automatico(con, item_id)
+        fila._validar_chave_item(item, chave)
+        if (item["estado"] != "aberto" or item["followup_origem_id"] is None
+                or item["followup_liberado"]):
+            return {"enviar": False}
+        config = cfg_prosp.ler_config(con)
+        modelos_ativos = modelos.modelos_retorno_contextuais(con)
+        elegiveis = _followups_contextuais_prontos(con, instante, config, modelos_ativos, reserva=item)
+        if (config["auto_followup_ativo"] and est.ler_estado(con, "conexao_estado") == "open"
+                and est.dentro_da_janela(config, instante) and any(
+                    m["id"] == item["modelo_id"] and item["texto"] in _textos_followup(m, lead)
+                    for lead, _, lista, _ in elegiveis for m in lista
+                )):
+            con.execute("UPDATE fila SET followup_liberado=1 WHERE id=?", (item_id,))
+            return {"enviar": True}
+        con.execute("""
+            UPDATE fila SET estado='pulado', motivo='followup_cancelado', finalizado_em=?, followup_origem_id=NULL
+            WHERE id=?
+        """, (instante.isoformat(" ", "seconds"), item_id))
+        return {"enviar": False}
 
 
 def _item_automatico(con, item_id: int):
@@ -336,7 +436,9 @@ def confirmar(con, item_id: int, chave: str, texto: str, id_externo: str) -> dic
             raise ConflitoProspeccao("item_finalizado", "Esse item já saiu da fila.")
         if item["tipo"] == "audio" and not item["audio_preparado"] and item["estado"] != "enviado":
             raise ConflitoProspeccao("audio_indisponivel", "O áudio ainda não foi preparado para envio.")
-        if item["audio_id"] is not None:
+        if item["followup_origem_id"] is not None and not item["followup_liberado"]:
+            raise ConflitoProspeccao("followup_nao_liberado", "O follow-up ainda não foi revalidado para envio.")
+        if item["audio_id"] is not None or item["followup_origem_id"] is not None:
             texto = item["texto"]
         fila._validar_texto_envio(texto)
         return _confirmar(con, item, texto, id_externo)
@@ -359,8 +461,10 @@ def falhou(con, item_id: int, chave: str, motivo: str, detalhe: str = "") -> dic
                 fila._bloquear_item(con, item_id, motivo, instante)
             else:
                 if item["tipo"] == "followup":
-                    con.execute("UPDATE fila SET estado='pulado', motivo='erro_envio', finalizado_em=? WHERE id=?",
-                                (instante.isoformat(" ", "seconds"), item_id))
+                    con.execute("""
+                        UPDATE fila SET estado='pulado', motivo='erro_envio', finalizado_em=?,
+                                        followup_origem_id=NULL WHERE id=?
+                    """, (instante.isoformat(" ", "seconds"), item_id))
                 else:
                     est._voltar_para_fila(con, item_id)
                 falhas = est.ler_estado(con, "falhas_seguidas", 0) + 1
@@ -387,8 +491,10 @@ def resolver_incerto(con, item_id: int, saiu: bool) -> dict:
                 raise ConflitoProspeccao("audio_indisponivel", "O áudio não chegou a ser preparado para envio.")
             return _confirmar(con, item, item["texto"])
         if item["tipo"] == "followup":
-            con.execute("UPDATE fila SET estado='pulado', motivo='nao_enviado', finalizado_em=? WHERE id=?",
-                        (relogio.agora().isoformat(" ", "seconds"), item_id))
+            con.execute("""
+                UPDATE fila SET estado='pulado', motivo='nao_enviado', finalizado_em=?, followup_origem_id=NULL
+                WHERE id=?
+            """, (relogio.agora().isoformat(" ", "seconds"), item_id))
         else:
             est._voltar_para_fila(con, item_id)
         return {"ok": True}

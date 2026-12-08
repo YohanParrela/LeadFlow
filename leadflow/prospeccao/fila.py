@@ -4,7 +4,7 @@ import random
 import secrets
 import sqlite3
 from contextlib import nullcontext
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Callable
 
 from leadflow import relogio
@@ -77,14 +77,17 @@ def prioridade(lead, tem_whatsapp: bool) -> int:
 
 def ficha_lead(lead, normalizar: Callable) -> dict:
     zap = normalizar(lead["telefone"])
-    return dict(lead) | {"whatsapp": zap, "prioridade": prioridade(lead, bool(zap))}
+    ficha = dict(lead)
+    ficha["descadastrado"] = bool(ficha.get("descadastrado", ficha.get("contato") == "negada"))
+    return ficha | {"whatsapp": zap, "prioridade": prioridade(lead, bool(zap))}
 
 
 def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: str,
                     campanha_id: int | None = None, modelo_id: int | None = None, versao: str = "",
                     *, destinatario_original: str | None = None, canal: str = "whatsapp_manual",
                     id_externo: str | None = None, reserva_em: str | None = None,
-                    dias_retorno: int | None = None, etapa: str | None = None, audio_id: int | None = None) -> dict:
+                    dias_retorno: int | None = None, etapa: str | None = None, audio_id: int | None = None,
+                    followup_origem_id: int | None = None, conversa_ate_id: int | None = None) -> dict:
     # A fila pode confirmar e finalizar o item dentro da mesma transação.
     iniciar = not con.in_transaction
     with con if iniciar else nullcontext():
@@ -93,7 +96,7 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
         lead = _lead_para_envio(con, place_id)
         if lead is None:
             raise EnvioInvalido("lead_inexistente")
-        destinatario, _, retorno, contato, primeira_abordagem = lead
+        destinatario, status, retorno, contato, primeira_abordagem = lead
         if destinatario_original and destinatario_original != destinatario:
             destinatario = destinatario_original
             origem_envio = con.execute("SELECT contato, primeira_abordagem_em FROM destinatarios WHERE telefone=?",
@@ -139,15 +142,42 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
                 retorno = ""
         elif not retorno or retorno <= hoje:
             retorno = (hoje_data + timedelta(days=cfg_prosp.dias_proximo_followup(con, toques))).isoformat()
+        contexto = {"previa_enviada": "previa", "proposta_enviada": "proposta"}.get(etapa)
+        if contexto is None and followup_origem_id is None and con.execute(
+            "SELECT 1 FROM config WHERE chave='followup_contextual_configurado'"
+        ).fetchone():
+            if etapa == "pos_audio":
+                contexto = "audio"
+            elif primeira_abordagem is None and status in ("novo", "contatado"):
+                contexto = "abordagem"
+        conversa_avancou_na_reserva = bool(contexto and conversa_ate_id is not None and con.execute("""
+            SELECT 1 FROM mensagens WHERE destinatario=? AND id>?
+              AND situacao IN ('recebida','enviada') AND followup_encerrado=0
+              AND etapa IS NOT 'followup_contextual' LIMIT 1
+        """, (destinatario, conversa_ate_id)).fetchone())
+        if aviso or (contexto and status in ("vendido", "sem interesse")):
+            retorno = ""
+        elif contexto:
+            retorno = lead[2] if conversa_avancou_na_reserva else (hoje_data + timedelta(days=cfg_prosp.DIAS_FOLLOWUP)).isoformat()
+        elif followup_origem_id is not None:
+            etapa = "followup_contextual"
+            # A confirmação atrasada não pode apagar uma resposta ou um novo envio.
+            msg_posterior = con.execute("""
+                SELECT 1 FROM mensagens WHERE destinatario=? AND id>?
+                AND situacao IN ('enviada', 'recebida') LIMIT 1
+            """, (destinatario, followup_origem_id)).fetchone()
+            retorno = lead[2] if msg_posterior else ""
         origem = "prospeccao" if campanha_id is not None else "assistente"
         if canal == "evolution":
             origem = "automatico"
         con.execute("""
             INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, canal, tipo,
-                                   campanha_id, modelo_id, chave, id_externo, dias_retorno, etapa, audio_id)
-            VALUES (?, ?, 'eu', ?, ?, ?, 'enviada', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   campanha_id, modelo_id, chave, id_externo, dias_retorno, etapa, audio_id,
+                                   destinatario, contexto_followup, proximo_contato_anterior, followup_encerrado)
+            VALUES (?, ?, 'eu', ?, ?, ?, 'enviada', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (place_id, quando, texto, versao, origem, canal, "audio" if audio_id is not None else "texto",
-              campanha_id, modelo_id, chave, id_externo, dias_retorno, etapa, audio_id))
+              campanha_id, modelo_id, chave, id_externo, dias_retorno, etapa, audio_id, destinatario, contexto,
+              (lead[2] or "") if contexto else None, int(conversa_avancou_na_reserva)))
         con.execute("""
             INSERT INTO destinatarios (telefone, primeira_abordagem_em, ultimo_envio_em)
             VALUES (?, ?, ?)
@@ -166,8 +196,9 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
         cfg_prosp.registrar_evento(con, evento, place_id, destinatario, campanha_id, detalhe)
         con.execute("""
             UPDATE leads SET status=CASE status WHEN 'novo' THEN 'contatado' ELSE status END,
-                             ultimo_contato=?, proximo_contato=? WHERE place_id=?
-        """, (hoje, retorno, place_id))
+                             ultimo_contato=CASE WHEN ? THEN ultimo_contato ELSE ? END,
+                   proximo_contato=? WHERE place_id=?
+        """, (conversa_avancou_na_reserva, hoje, retorno, place_id))
         return {"ok": True, "proximo_contato": retorno, "aviso": aviso, "repetida": False}
 
 
@@ -190,7 +221,7 @@ def desfazer_envio(con: sqlite3.Connection, chave: str) -> dict:
     with con:
         con.execute("BEGIN IMMEDIATE")
         msg = con.execute("""
-            SELECT id, place_id, quando, campanha_id FROM mensagens
+            SELECT id, place_id, quando, campanha_id, destinatario, proximo_contato_anterior FROM mensagens
             WHERE chave=? AND autor='eu' AND situacao='enviada' AND canal IS NOT 'evolution'
         """, (chave,)).fetchone()
         if msg is None:
@@ -201,8 +232,8 @@ def desfazer_envio(con: sqlite3.Connection, chave: str) -> dict:
         if evento is not None:
             con.execute("DELETE FROM eventos WHERE id=?", (evento["id"],))
         item = con.execute("SELECT id, destinatario FROM fila WHERE chave=? AND estado='enviado'", (chave,)).fetchone()
-        lead = con.execute("SELECT status, destinatario FROM leads WHERE place_id=?", (place_id,)).fetchone()
-        destinatario = ((item and item["destinatario"]) or (evento and evento["destinatario"])
+        lead = con.execute("SELECT status, destinatario, proximo_contato FROM leads WHERE place_id=?", (place_id,)).fetchone()
+        destinatario = (msg["destinatario"] or (item and item["destinatario"]) or (evento and evento["destinatario"])
                         or (lead and lead["destinatario"]) or None)
         cfg_prosp.registrar_evento(con, "envio_desfeito", place_id, destinatario, msg["campanha_id"], {"chave": chave})
 
@@ -237,6 +268,15 @@ def desfazer_envio(con: sqlite3.Connection, chave: str) -> dict:
             cfg_prosp.registrar_evento(con, "status", place_id, destinatario, detalhe={"de": "contatado", "para": "novo"})
             status = "novo"
 
+        anterior = msg["proximo_contato_anterior"]
+        if anterior is not None and lead["destinatario"] == destinatario and status not in ("novo", "vendido", "sem interesse"):
+            agendado = (date.fromisoformat(msg["quando"][:10]) + timedelta(days=cfg_prosp.DIAS_FOLLOWUP)).isoformat()
+            if lead["proximo_contato"] == agendado and not con.execute("""
+                SELECT 1 FROM mensagens WHERE destinatario=? AND id>?
+                  AND situacao IN ('enviada','recebida') LIMIT 1
+            """, (destinatario, msg["id"])).fetchone():
+                con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (anterior, place_id))
+
         if item is not None:  # volta para a fila; em campanha encerrada fica bloqueado como os outros pendentes
             con.execute("""
                 UPDATE fila SET chave=NULL, aberto_em=NULL, finalizado_em=NULL,
@@ -253,7 +293,12 @@ def desfazer_envio(con: sqlite3.Connection, chave: str) -> dict:
                   AND campanha_id IN (SELECT id FROM campanhas WHERE estado IN ('ativa', 'pausada'))
             """, (destinatario,))
         voltou = item is not None and con.execute("SELECT estado FROM fila WHERE id=?", (item["id"],)).fetchone()[0] == "pendente"
-        return {"ok": True, "status": status, "voltou_para_fila": voltou}
+        resposta = {"ok": True, "status": status, "voltou_para_fila": voltou}
+        if anterior is not None:
+            resposta["proximo_contato"] = con.execute(
+                "SELECT proximo_contato FROM leads WHERE place_id=?", (place_id,)
+            ).fetchone()[0]
+        return resposta
 
 
 def enviados_campanha(con: sqlite3.Connection, campanha_id: int) -> list[dict]:
@@ -350,6 +395,7 @@ def _confirmar_envio_fila(con, item, texto, *, canal="whatsapp_manual", id_exter
         destinatario_original=item["destinatario"], canal=canal, id_externo=id_externo,
         reserva_em=item["aberto_em"] if item["automatico"] else None,
         dias_retorno=item["dias_retorno"], etapa=etapa, audio_id=audio_id,
+        followup_origem_id=item["followup_origem_id"], conversa_ate_id=item["conversa_ate_id"],
     )
     if item["estado"] != "enviado":
         quando = relogio.agora().isoformat(" ", "seconds")

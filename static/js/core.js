@@ -226,11 +226,16 @@ function renderizarModelo(texto, l) {
   return String(texto || "").replace(/\{([^{}]*)\}/g, (m, k) => (k in vals ? vals[k] : m));
 }
 function abrirWhatsApp(alvo, texto) {
+  if (alvo?.descadastrado) {
+    aviso("Este número pediu para não receber mais mensagens.", {erro:true});
+    return false;
+  }
   const numero = typeof alvo === "string" ? alvo : alvo?.whatsapp;
-  if (!numero) return;
+  if (!numero) return false;
   const t = encodeURIComponent((texto || "").trim());
   if (abrirEmZap === "web") window.open(`https://web.whatsapp.com/send?phone=${numero}&text=${t}`, "leadflowWhatsApp");
   else location.href = `whatsapp://send?phone=${numero}&text=${t}`;
+  return true;
 }
 const textoFixo = l => renderizarModelo($("msg").value, l);
 

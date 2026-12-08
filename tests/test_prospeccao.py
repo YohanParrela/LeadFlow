@@ -160,6 +160,27 @@ class TesteMigracao(BancoTemporario):
                 self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], migracoes.VERSAO_BANCO)
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM destinatarios").fetchone()[0], 1)
 
+    def test_migracao_v8_preserva_mensagens_e_modelos_legados(self):
+        with mock.patch.object(migracoes, "VERSAO_BANCO", 7), closing(db.conectar()) as con, con:
+            con.execute("INSERT INTO leads (place_id, proximo_contato) VALUES ('a', '2026-12-15')")
+            con.execute("""
+                INSERT INTO mensagens (place_id, autor, situacao, texto) VALUES ('a', 'eu', 'enviada', 'Original')
+            """)
+            con.execute("""
+                INSERT INTO modelos (nome, etapa, texto, dias_retorno, criado_em, atualizado_em)
+                VALUES ('Antigo', 'retorno', 'Retorno antigo', 7, '', '')
+            """)
+        with closing(db.conectar()) as con:
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(tuple(con.execute("SELECT texto, contexto_followup FROM mensagens").fetchone()),
+                             ("Original", None))
+            self.assertEqual(tuple(con.execute("SELECT dias_retorno, contexto_retorno FROM modelos").fetchone()),
+                             (7, None))
+            self.assertEqual(con.execute("SELECT proximo_contato FROM leads").fetchone()[0], "2026-12-15")
+            self.assertFalse(con.execute("PRAGMA foreign_key_check").fetchall())
+        with closing(sqlite3.connect(self.pasta / "backups" / "leads.db.antes-v8")) as copia:
+            self.assertEqual(copia.execute("PRAGMA user_version").fetchone()[0], 7)
+
     def test_backup_antes_da_migracao_inclui_wal_e_nao_sobrescreve(self):
         self.banco_antigo()
         destino = self.pasta / "backups" / f"leads.db.antes-v{migracoes.VERSAO_BANCO}"
@@ -321,6 +342,15 @@ class TesteHTTP(BancoTemporario):
                     mock.patch.object(ia_cliente, "perguntar_ia", return_value=resposta):
                 self.assertEqual(self.pedir_json("POST", "/api/ia", {"place_id": "p1", "acao": "exemplo"}),
                                  (502, esperado))
+
+    def test_csv_exporta_todos_os_leads_filtrados(self):
+        with closing(db.conectar()) as con, con:
+            con.executemany("INSERT INTO leads (place_id, segmento) VALUES (?, 'Padaria')",
+                            ((str(i),) for i in range(2001)))
+            con.execute("INSERT INTO leads (place_id, segmento) VALUES ('outro', 'Barbearia')")
+        status, _, resposta = self.pedir("GET", "/api/export.csv?segmento=Padaria")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(resposta.decode("utf-8-sig").splitlines()), 2002)
 
     def test_rotas_modelos(self):
         rota = "/api/modelos"

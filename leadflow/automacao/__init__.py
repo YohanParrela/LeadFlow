@@ -6,6 +6,7 @@ from leadflow.automacao.disparo import (
     falhou,
     preparar_audio,
     reservar,
+    revalidar_followup,
     resolver_incerto,
 )
 from leadflow.automacao.estado import (
@@ -27,5 +28,5 @@ __all__ = [
     "confirmar", "contar_elegiveis_followup", "dentro_da_janela", "eh_descadastro",
     "estado_automacao", "falhou", "gravar_estado", "iniciar_campanha", "ler_estado",
     "marcar_incertos", "pausar_automaticas", "pausar_campanha", "preparar_audio",
-    "registrar_conexao", "registrar_resposta", "reservar", "resolver_incerto", "sortear_proximo_envio",
+    "registrar_conexao", "registrar_resposta", "reservar", "revalidar_followup", "resolver_incerto", "sortear_proximo_envio",
 ]

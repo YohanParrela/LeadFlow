@@ -24,7 +24,7 @@ _RECUSA_AUDIO = re.compile(
     r"(?:quero|queremos)(?: receber)?(?: (?:o |um )?audio)?|"
     r"(?:pode|podes) (?:mandar|enviar)(?: (?:o |um )?audio)?|"
     r"(?:mande|manda|envie|envia)(?: (?:o |um )?audio)?)"
-    r"|sem interesse|(?:prefiro|so) texto"
+    r"|sem interesse|nao (?:agora|por enquanto)|(?:nao )?(?:prefiro (?:so |apenas )?|so |apenas )texto"
 )
 
 
@@ -66,8 +66,9 @@ def _registrar_resposta_audio(con, pedido, destinatario: str, texto: str, quando
     if pedido["tipo"] == "audio" or pedido["etapa"] == "pos_audio":
         return
     campanha_id, place_id = pedido["campanha_id"], pedido["place_id"]
-    limpo = " ".join(re.sub(r"[^\w\s]", " ", _sem_acentos(texto)).split())
-    if limpo and _RECUSA_AUDIO.fullmatch(limpo):
+    frases = [" ".join(re.sub(r"[^\w\s]", " ", frase).split())
+              for frase in re.split(r"[.!?;\n]+", _sem_acentos(texto))]
+    if any(frase == "nao" or _RECUSA_AUDIO.fullmatch(frase) for frase in frases):
         con.execute("""
             UPDATE destinatarios SET audio='recusado', audio_em=?, audio_evidencia=?
             WHERE telefone=? AND audio IN ('nao_pedido', 'pedido', 'aceito')
@@ -108,12 +109,20 @@ def _registrar_resposta_audio(con, pedido, destinatario: str, texto: str, quando
         cfg_prosp.registrar_evento(con, "audio_aceito", place_id, destinatario, campanha_id)
 
 
-def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = None, *,
+MIDIAS_RESPOSTA = {
+    "audio": "[Mensagem de áudio]", "imagem": "[Imagem]", "video": "[Vídeo]",
+    "documento": "[Documento]", "figurinha": "[Figurinha]",
+}
+
+
+def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = None, *, tipo: str = "texto",
                        normalizar, instante: datetime) -> dict:
     """Registra uma resposta recebida no WhatsApp, promove o lead para Respondeu e trata descadastros."""
     if not isinstance(telefone, str) or not telefone.strip():
         raise ValueError("Informe o telefone de quem respondeu.")
-    if not isinstance(texto, str) or not texto.strip():
+    if not isinstance(tipo, str) or (tipo != "texto" and tipo not in MIDIAS_RESPOSTA):
+        raise ValueError("Informe um tipo de resposta válido.")
+    if not isinstance(texto, str) or (not texto.strip() and tipo == "texto"):
         raise ValueError("Informe o texto da mensagem recebida.")
     if id_externo is not None and (not isinstance(id_externo, str) or not id_externo.strip()):
         raise ValueError("Informe um identificador válido da mensagem.")
@@ -141,8 +150,12 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
         quando = instante.isoformat(" ", "seconds")
         hoje = instante.date().isoformat()
         ultimo_envio = con.execute("""
-            SELECT m.campanha_id, m.etapa, m.place_id, f.audio_id, f.destinatario, f.tipo
-            FROM mensagens m LEFT JOIN fila f ON f.chave=m.chave
+            SELECT COALESCE(origem.campanha_id, m.campanha_id) AS campanha_id,
+                   COALESCE(origem.etapa, m.etapa) AS etapa, m.place_id, f.audio_id, f.destinatario, f.tipo
+            FROM mensagens m
+            LEFT JOIN fila retorno ON m.etapa='followup_contextual' AND retorno.chave=m.chave
+            LEFT JOIN mensagens origem ON origem.id=retorno.followup_origem_id
+            LEFT JOIN fila f ON f.chave=COALESCE(origem.chave, m.chave)
             WHERE (m.place_id=? OR m.place_id IN (SELECT place_id FROM leads WHERE destinatario=?))
               AND m.autor='eu' AND m.situacao='enviada'
             ORDER BY m.id DESC LIMIT 1
@@ -158,9 +171,9 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
             campanha_id = camp[0] if camp else None
         con.execute("""
             INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, canal, tipo,
-                                   campanha_id, id_externo)
-            VALUES (?, ?, 'cliente', ?, '', 'evolution', 'recebida', 'evolution', 'texto', ?, ?)
-        """, (place_id, quando, texto, campanha_id, id_externo))
+                                   campanha_id, id_externo, destinatario)
+            VALUES (?, ?, 'cliente', ?, '', 'evolution', 'recebida', 'evolution', ?, ?, ?, ?)
+        """, (place_id, quando, texto or MIDIAS_RESPOSTA[tipo], tipo, campanha_id, id_externo, destinatario))
         detalhe = {"id_externo": id_externo} if id_externo else {}
         cfg_prosp.registrar_evento(con, "respondeu", place_id, destinatario, campanha_id, detalhe)
 
@@ -207,7 +220,8 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
                 UPDATE fila SET estado='bloqueado', motivo='status', finalizado_em=?
                 WHERE destinatario=? AND tipo='abordagem' AND estado='pendente'
             """, (quando, destinatario))
-            _registrar_resposta_audio(con, ultimo_envio, destinatario, texto, quando, status_anterior=status_atual)
+            if texto:
+                _registrar_resposta_audio(con, ultimo_envio, destinatario, texto, quando, status_anterior=status_atual)
         return {
             "ok": True,
             "encontrado": True,

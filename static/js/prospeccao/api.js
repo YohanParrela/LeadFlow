@@ -7,6 +7,12 @@ const ETAPAS = {
   retorno: "Retorno",
   outra: "Outra",
 };
+const CONTEXTOS_RETORNO = {
+  abordagem: "Primeira abordagem",
+  audio: "Áudio enviado",
+  previa: "Prévia enviada",
+  proposta: "Proposta enviada",
+};
 const DIAS_RETORNO_PRESETS = [3, 5, 7, 15, 30];
 const VARIAVEIS = ["empresa", "nome", "segmento", "cidade", "nota", "avaliacoes"];
 const FORA = {

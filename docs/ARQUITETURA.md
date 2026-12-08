@@ -27,7 +27,7 @@ flowchart LR
     Leads --> DB["leadflow.db + migracoes"]
     Prosp --> DB
     Auto --> DB
-    DB --> SQLite[("leads.db (SQLite WAL v7)")]
+    DB --> SQLite[("leads.db (SQLite WAL v8)")]
 ```
 
 ---
@@ -71,7 +71,7 @@ LeadFlow/
 │   ├── prospeccao/
 │   │   ├── erros.py              # Exceções de domínio (ConflitoProspeccao, etc.)
 │   │   ├── config.py             # CONFIG_PADRAO, ler/salvar_config, atende_minimo, eventos
-│   │   ├── modelos.py            # Biblioteca de templates, variáveis, --- e dias_retorno
+│   │   ├── modelos.py            # Biblioteca de modelos, variáveis, variações e follow-up por situação ou dia
 │   │   ├── audios.py             # Upload seguro, magic bytes, SHA-256 e leitura PTT
 │   │   ├── fila.py               # Prioridade, confirmar/desfazer envio, máquina da fila manual
 │   │   └── campanhas.py          # CRUD de campanhas, prévia, revisão de sites

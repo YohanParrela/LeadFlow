@@ -67,7 +67,7 @@ $("iaZap").onclick = () => {
   if (!confirmarMinimo(l)) return;
   const cliente = mensagensIA().filter(m => m.autor === "cliente");
   if (cliente.length && iaVersao === "Resposta") salvar(l.place_id, {mensagens: cliente});
-  abrirWhatsApp(l, texto);
+  if (!abrirWhatsApp(l, texto)) return;
   $("ia").close();
   pedirConfirmacao(l, texto, versao, null, {trocarModelo: false});
 };

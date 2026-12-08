@@ -1,4 +1,4 @@
-# Banco de Dados (SQLite v7)
+# Banco de Dados (SQLite v8)
 
 O LeadFlow armazena todo o estado persistente em um único arquivo SQLite local (`leads.db`, na raiz do projeto, ignorado no Git).
 
@@ -17,7 +17,7 @@ No startup (`leadflow/servidor.py`), `db.fazer_backup(manter=7)` gera uma cópia
 
 ---
 
-## 2. Diagrama Entidade-Relacionamento (v7)
+## 2. Diagrama Entidade-Relacionamento (v8)
 
 ```mermaid
 erDiagram
@@ -64,6 +64,7 @@ erDiagram
         TEXT etapa "abordagem | pedido_audio | pos_audio | retorno | outra"
         TEXT texto
         INTEGER dias_retorno "1..365 ou NULL"
+        TEXT contexto_retorno "abordagem | audio | previa | proposta | NULL"
         INTEGER arquivado
     }
     audios {
@@ -151,6 +152,13 @@ Tabelas auxiliares (sem FK):
 
 ---
 
+A partir da v8, os novos registros em `mensagens` guardam o número no momento da conversa.
+`contexto_followup` identifica o envio que inicia a espera de 3 dias, `proximo_contato_anterior`
+permite restaurar a data ao desfazer uma marcação e `followup_encerrado` registra que a conversa
+avançou enquanto a confirmação automática estava em trânsito. Em `fila`, `followup_origem_id`
+vincula a reserva ao envio que a originou, `followup_liberado` controla a autorização única
+antes do disparo e `conversa_ate_id` registra o histórico conhecido ao reservar abordagem ou áudio.
+
 ## 4. Histórico de Migrações (`leadflow/migracoes.py`)
 
 | Versão (`PRAGMA user_version`) | Mudanças aplicadas |
@@ -163,21 +171,22 @@ Tabelas auxiliares (sem FK):
 | `5` | Recriação de `fila` permitindo `campanha_id NULL`, adicionando `tipo IN ('abordagem','followup')` e `modelo_id`, e trocando constraint para índice único parcial `WHERE campanha_id IS NOT NULL`. |
 | `6` | `dias_retorno` em `modelos`, `fila` e `mensagens` (follow-up por marcos de dias). |
 | `7` | Recriação de `fila` adicionando `tipo='audio'`, `audio_id`, `audio_preparado` e atualizando `idx_fila_campanha_dest` para `(campanha_id, destinatario, tipo)`; adiciona `mensagens.etapa`. |
+| `8` | Modelos por situação, referência do envio de origem e checagem de follow-up antes do disparo. Registros antigos conservam a cadência anterior. |
 
 ---
 
 ## 5. Como Adicionar uma Nova Migração (v8+) com Segurança
 
 1. **Nunca edite `ESQUEMA_V1`..`ESQUEMA_V7`** nem funções de migrações já publicadas.
-2. Crie `ESQUEMA_V8 = """..."""` em `leadflow/migracoes.py` e incremente `VERSAO_BANCO = 8`.
+2. Crie `ESQUEMA_V9 = """..."""` em `leadflow/migracoes.py` e incremente `VERSAO_BANCO = 8`.
 3. Em `migrar()`, adicione um bloco idêntico aos existentes:
    ```python
    if versao < 8 <= VERSAO_BANCO:
        with con:
            con.execute("BEGIN IMMEDIATE")
-           if con.execute("PRAGMA user_version").fetchone()[0] < 8:
-               _aplicar_esquema(con, ESQUEMA_V8)
-               con.execute("PRAGMA user_version=8")
+           if con.execute("PRAGMA user_version").fetchone()[0] < 9:
+               _aplicar_esquema(con, ESQUEMA_V9)
+               con.execute("PRAGMA user_version=9")
    ```
 4. **Atenção:** `_aplicar_esquema()` divide por `;` e executa instrução a instrução dentro da transação `BEGIN IMMEDIATE` (porque `con.executescript()` faria `COMMIT` implícito antes de rodar). Nunca coloque `;` dentro de literais SQL em `ESQUEMA_V*`.
-5. Sempre adicione teste em `tests/test_prospeccao.py` (ou teste do domínio) migrando a partir de um banco v7 existente e verificando preservação de dados.
+5. Sempre adicione teste em `tests/test_prospeccao.py` (ou teste do domínio) migrando a partir de um banco da versão anterior e verificando preservação de dados.

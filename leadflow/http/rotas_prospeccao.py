@@ -273,7 +273,10 @@ def post_prospeccao(handler, url) -> bool:
         try:
             with closing(db.conectar()) as con:
                 if m[1] is None:
-                    novo = modelos.criar_modelo(con, d.get("nome"), d.get("etapa"), d.get("texto"), d.get("dias_retorno"))
+                    novo = modelos.criar_modelo(
+                        con, d.get("nome"), d.get("etapa"), d.get("texto"), d.get("dias_retorno"),
+                        contexto_retorno=d.get("contexto_retorno"),
+                    )
                     handler.responder(200, {"id": novo})
                     return True
                 if modelo_id is None or not modelos.editar_modelo(con, modelo_id, d):

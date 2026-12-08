@@ -29,6 +29,12 @@ Variáveis de `.env` (modelo em `.env.example`):
 
 Roda a cada 1 minuto (`Schedule Trigger`, ou manualmente via `Testar agora`).
 
+Em instalações existentes, atualize e ative os workflows `LeadFlow · Disparo` e
+`LeadFlow · Respostas` a partir dos dois JSON deste repositório. Mantenha só um agendamento e
+um webhook ativos. O Disparo atualizado pede reservas com `followup_contextual: true`
+e revalida cada follow-up por situação antes de chamar a Evolution. O workflow anterior
+continua atendendo campanhas e retornos legados.
+
 ```mermaid
 flowchart TD
     T["A cada minuto"] --> C1["GET Evolution /instance/connectionState"]
@@ -45,7 +51,11 @@ flowchart TD
     Q3 -->|Sim| Q4{"É áudio? (tipo === 'audio')"}
     Q4 -->|Sim| PA["POST LeadFlow /api/auto/preparar-audio"]
     PA --> SA["POST Evolution /message/sendWhatsAppAudio (retryOnFail: false)"]
-    Q4 -->|Não| ST["POST Evolution /message/sendText (retryOnFail: false)"]
+    Q4 -->|Não| FU{"Follow-up por situação?"}
+    FU -->|Sim| V["POST LeadFlow /api/auto/reservar com item_id e chave"]
+    V -->|enviar = true| ST["POST Evolution /message/sendText (retryOnFail: false)"]
+    V -->|enviar = false| END2
+    FU -->|Não| ST
     SA -->|Sucesso| OK["POST LeadFlow /api/auto/confirmar (id_externo = key.id)"]
     ST -->|Sucesso| OK
     SA -->|Erro| ERR["Erro foi antes de sair?"]
@@ -78,10 +88,11 @@ Webhook `POST /webhook/leadflow-respostas` configurado na Evolution para o event
 
 1. **Filtro (`É mensagem de cliente?`):** aceita apenas `event == 'messages.upsert'` (ou ausente), `fromMe !== true`, não-grupo (`!endsWith('@g.us')`) e não-status (`!== 'status@broadcast'`). Caso contrário responde `200 { ok: true, ignorado: true }`.
 2. **Extração (`Extrair dados`):**
-   - `telefone`: prioriza `key.remoteJidAlt || key.remoteJid`, remove `@...`, `:...` e não-dígitos.
-   - `texto`: lê `conversation`, `extendedTextMessage.text`, legendas de imagem/vídeo ou resposta de botão/lista.
+   - `telefone`: usa o JID de telefone (`@s.whatsapp.net` ou `@c.us`) entre `key.remoteJidAlt` e `key.remoteJid`. Ignora identificadores `@lid` sem JID de telefone associado.
+   - `texto`: lê `conversation`, `extendedTextMessage.text`, legendas de mídia ou resposta de botão/lista.
+   - `tipo`: identifica áudio, imagem, vídeo, documento, figurinha ou texto. Uma mídia sem legenda conta como resposta e aparece como rótulo no histórico.
    - `id_externo`: `key.id`.
-3. **Validação:** exige `texto.length > 0` e `telefone.length >= 10`.
+3. **Validação:** exige telefone com pelo menos 10 dígitos e texto preenchido ou mídia reconhecida.
 4. **Envio ao LeadFlow (`Avisar resposta ao LeadFlow`):**
    - Chama `POST /api/auto/resposta` com `X-LeadFlow-Token`.
    - **Por que `retryOnFail: true` (3 tentativas, 5s) é seguro aqui:** `/api/auto/resposta` é 100% idempotente por `id_externo` (`idx_mensagens_id_externo`). Em caso de falha persistente, responde `502` à Evolution (`saveDataErrorExecution: "all"`).

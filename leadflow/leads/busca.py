@@ -49,10 +49,11 @@ def cidades(uf: str) -> list[str]:
 
 def executar_busca(segmentos: list[str], uf: str, lista_cidades: list[str], refazer: bool = False,
                    nota_min: float | None = None, avaliacoes_min: int = 0) -> None:
-    chave_google = config.chave("GOOGLE_MAPS_API_KEY")
-    con = db.conectar()
+    con = None
     descartados = 0
     try:
+        chave_google = config.chave("GOOGLE_MAPS_API_KEY")
+        con = db.conectar()
         for seg in segmentos:
             for cidade in lista_cidades:
                 progresso["mensagem"] = f"{seg} em {cidade} - {uf}"
@@ -112,5 +113,6 @@ def executar_busca(segmentos: list[str], uf: str, lista_cidades: list[str], refa
     except Exception as e:  # mostra na página em vez de morrer calado
         progresso["mensagem"] = f"Erro: {e}"
     finally:
-        con.close()
         progresso["rodando"] = False
+        if con is not None:
+            con.close()

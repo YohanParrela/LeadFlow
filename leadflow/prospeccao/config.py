@@ -159,20 +159,20 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
             raise ValueError("O intervalo mínimo do chip deve ser menor ou igual ao máximo.")
         mod_id = alteracoes.get("auto_followup_modelo_id")
         if mod_id is not None and not con.execute(
-            "SELECT 1 FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0", (mod_id,)
+            "SELECT 1 FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0 AND contexto_retorno IS NULL", (mod_id,)
         ).fetchone():
             raise ValueError("Escolha uma mensagem de retorno ativa da Biblioteca.")
         if config["auto_followup_ativo"]:
             tem_agendado = bool(con.execute(
-                "SELECT 1 FROM modelos WHERE etapa='retorno' AND arquivado=0 AND dias_retorno IS NOT NULL LIMIT 1"
+                "SELECT 1 FROM modelos WHERE etapa='retorno' AND arquivado=0 AND (dias_retorno IS NOT NULL OR contexto_retorno IS NOT NULL) LIMIT 1"
             ).fetchone())
             alvo = config["auto_followup_modelo_id"]
             tem_padrao = alvo is not None and bool(con.execute(
-                "SELECT 1 FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0", (alvo,)
+                "SELECT 1 FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0 AND contexto_retorno IS NULL", (alvo,)
             ).fetchone())
             if not tem_agendado and not tem_padrao:
                 raise ValueError(
-                    "Crie ao menos uma mensagem de Retorno com dias (ex.: 3, 7, 15, 30) na Biblioteca "
+                    "Crie ao menos uma mensagem de Retorno por situação ou por dia na Biblioteca "
                     "ou escolha um modelo padrão antes de ligar o follow-up automático."
                 )
         con.executemany(

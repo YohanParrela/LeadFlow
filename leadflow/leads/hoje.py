@@ -27,8 +27,11 @@ def painel_hoje(con) -> dict:
         )
     )
 
+    permite_contato = """
+        AND NOT EXISTS (SELECT 1 FROM destinatarios d WHERE d.telefone=leads.destinatario AND d.contato='negada')
+    """
     quentes = [com_info(r) for r in con.execute(
-        "SELECT * FROM leads WHERE status IN ('respondeu','interessado','negociando')"
+        "SELECT * FROM leads WHERE status IN ('respondeu','interessado','negociando')" + permite_contato
     )]
     quentes.sort(key=lambda l: (
         0 if l["proximo_contato"] and l["proximo_contato"] <= hoje_iso else 1,
@@ -39,13 +42,13 @@ def painel_hoje(con) -> dict:
 
     retornos = [com_info(r) for r in con.execute(
         "SELECT * FROM leads WHERE " + config.PARA_HOJE
-        + " AND status NOT IN ('respondeu','interessado','negociando','sem interesse')",
+        + " AND status NOT IN ('respondeu','interessado','negociando','sem interesse')" + permite_contato,
         (hoje_iso,),
     )]
     retornos.sort(key=lambda l: (l["proximo_contato"], -l["prioridade"], l["nome"] or ""))
 
     sem_interesse = [com_info(r) for r in con.execute(
-        "SELECT * FROM leads WHERE " + config.PARA_HOJE + " AND status='sem interesse'",
+        "SELECT * FROM leads WHERE " + config.PARA_HOJE + " AND status='sem interesse'" + permite_contato,
         (hoje_iso,),
     )]
     sem_interesse.sort(key=lambda l: (l["proximo_contato"], -l["prioridade"], l["nome"] or ""))

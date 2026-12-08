@@ -40,8 +40,8 @@ cartaoAuto.innerHTML = `
   </div>
   <label class="marcar"><input type="checkbox" id="aPausar"> Pausar as campanhas automáticas se o chip desconectar</label>
   <hr style="border:0;border-top:1px solid var(--linha);margin:18px 0 14px">
-  <h3 style="margin:0 0 4px;font-size:15.5px;font-weight:700">Follow-up automático por dia (3, 5, 7, 15, 30…)</h3>
-  <p class="sub" style="margin:0 0 10px">Dispara a mensagem de cada dia da Biblioteca contado a partir da <b>1ª mensagem</b>, respeitando o limite diário do chip, o mínimo de nota/avaliações e pedidos de descadastro.</p>
+  <h3 style="margin:0 0 4px;font-size:15.5px;font-weight:700">Follow-up automático</h3>
+  <p class="sub" style="margin:0 0 10px">Para novos envios, usa o modelo da situação após <b>3 dias sem resposta</b>. Os retornos antigos seguem a configuração por dia ou o modelo padrão.</p>
   <div id="aFuSeq" class="sub" style="margin:0 0 10px"></div>
   <label class="marcar"><input type="checkbox" id="aFuAtivo"> Ligar follow-up automático pelo chip</label>
   <div class="marcar" style="margin-top:6px;flex-wrap:wrap"><label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" id="aFuSemInt"> Enviar também para leads <b>Sem interesse</b></label> a partir de <input id="aFuSemIntMin" type="number" min="0" max="365" aria-label="Dias mínimos para leads sem interesse" style="width:66px;padding:3px 6px"> dias (pula descadastrados e "Sem retorno")</div>
@@ -54,23 +54,26 @@ cartaoAuto.innerHTML = `
   <p class="sub" style="margin-top:14px">Comece com poucas mensagens por dia e aumente aos poucos: o chip pode ser bloqueado. Envio via <b>Evolution API</b>.</p>`;
 cartaoCfg.after(cartaoAuto);
 
-let temRetornoPorDia = false;
+let temRetornoPorDia = false, temRetornoContextual = false;
 async function carregarModelosFollowupAuto() {
   try {
     const lista = await api("/api/modelos?etapa=retorno");
-    const porDia = lista.filter(m => m.dias_retorno != null).sort((a, b) => a.dias_retorno - b.dias_retorno);
+    const legados = lista.filter(m => !m.contexto_retorno);
+    temRetornoContextual = lista.some(m => m.contexto_retorno);
+    const porDia = legados.filter(m => m.dias_retorno != null).sort((a, b) => a.dias_retorno - b.dias_retorno);
     temRetornoPorDia = porDia.length > 0;
     const diasUnicos = [...new Set(porDia.map(m => m.dias_retorno))];
     $("aFuSeq").replaceChildren(
+      temRetornoContextual ? "Modelos por situação configurados. " : "",
       temRetornoPorDia
-        ? `Sequência configurada: ${diasUnicos.map(d => `${d}d ✓`).join(" · ")} — `
+        ? `Sequência antiga: ${diasUnicos.map(d => `${d}d ✓`).join(" · ")} — `
         : "Nenhum retorno por dia configurado ainda — ",
       el("button", {type:"button", className:"link", textContent:"Configurar na Biblioteca", onclick: () => irPara("biblioteca")}),
     );
     const sel = $("aFuModelo");
     sel.replaceChildren(
-      el("option", {value:"", textContent: temRetornoPorDia ? "Usar a sequência por dia da Biblioteca" : (lista.length ? "Escolha um modelo de retorno…" : "Nenhum modelo de retorno ativo (crie na Biblioteca)")}),
-      ...lista.map(m => el("option", {value:String(m.id), textContent: m.dias_retorno != null ? `${m.nome} (${m.dias_retorno}d)` : m.nome})),
+      el("option", {value:"", textContent: temRetornoPorDia ? "Usar a sequência por dia da Biblioteca" : (legados.length ? "Escolha um modelo de retorno…" : "Nenhum modelo de retorno ativo (crie na Biblioteca)")}),
+      ...legados.map(m => el("option", {value:String(m.id), textContent: m.dias_retorno != null ? `${m.nome} (${m.dias_retorno}d)` : m.nome})),
     );
     sel.value = cfgProsp.auto_followup_modelo_id != null ? String(cfgProsp.auto_followup_modelo_id) : "";
   } catch { /* mantém opções atuais */ }
@@ -97,8 +100,8 @@ $("aMin").onchange = $("aMax").onchange = () => guardarCfg({auto_intervalo_min:N
 $("aPausar").onchange = () => guardarCfg({pausar_ao_desconectar:$("aPausar").checked});
 $("aFuAtivo").onchange = () => {
   const modelo = $("aFuModelo").value ? Number($("aFuModelo").value) : null;
-  if ($("aFuAtivo").checked && !temRetornoPorDia && !modelo) {
-    aviso("Crie ao menos uma mensagem de Retorno por dia (ex.: 3, 7, 15, 30) na Biblioteca antes de ligar.", {erro:true});
+  if ($("aFuAtivo").checked && !temRetornoPorDia && !temRetornoContextual && !modelo) {
+    aviso("Crie um modelo de follow-up na Biblioteca antes de ligar.", {erro:true});
     $("aFuAtivo").checked = false;
     return;
   }
@@ -109,7 +112,7 @@ $("aFuSemIntMin").onchange = () => guardarCfg({auto_followup_sem_interesse_min_d
 $("aFuModelo").onchange = () => {
   const modelo = $("aFuModelo").value ? Number($("aFuModelo").value) : null;
   const dados = {auto_followup_modelo_id:modelo};
-  if (modelo === null && !temRetornoPorDia && cfgProsp.auto_followup_ativo) dados.auto_followup_ativo = false;
+  if (modelo === null && !temRetornoPorDia && !temRetornoContextual && cfgProsp.auto_followup_ativo) dados.auto_followup_ativo = false;
   guardarCfg(dados);
 };
 $("aFuMax").onchange = () => guardarCfg({auto_followup_max_toques:Number($("aFuMax").value)});

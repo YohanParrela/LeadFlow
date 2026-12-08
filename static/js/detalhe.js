@@ -50,9 +50,9 @@ $("confReabrir").onclick = () => {
 };
 $("confSim").onclick = async () => {
   const e = envio, texto = $("confTexto").value.trim();
-  if (!e) return;
+  if (!e || $("confSim").disabled) return;
   if (!texto) { $("confErro").textContent = "Escreva o texto que você enviou."; return; }
-  $("confSim").disabled = true;
+  $("confSim").disabled = $("confNao").disabled = true;
   try {
     const corpo = {chave: e.chave, texto, versao: e.versao};
     if (e.modelo_id != null) corpo.modelo_id = e.modelo_id;
@@ -70,15 +70,62 @@ $("confSim").onclick = async () => {
     if (e.deFila) proximoDaFila();
   } catch {
     $("confErro").textContent = "O LeadFlow parou de responder. Confira o terminal e tente de novo.";
-  } finally { $("confSim").disabled = false; }
+  } finally { $("confSim").disabled = $("confNao").disabled = false; }
 };
 $("confNao").onclick = () => $("confirmar").close("nao");
+$("confirmar").addEventListener("cancel", ev => {
+  if ($("confSim").disabled) ev.preventDefault();
+});
 $("confirmar").addEventListener("close", () => {  // "Não enviei", Esc ou fechar: nada é registrado
   if ($("confirmar").returnValue === "sim" || !envio) return;
   const e = envio; envio = null;
   aviso("Nada foi registrado.");
   if (e.deFila) abrirDetalhe(e.l);  // na fila, volta para o mesmo lead
 });
+
+function botoesMarcarEnvio(l, prox, conversa) {
+  const acoes = el("div", {className:"botoes"});
+  if (!l.whatsapp || l.descadastrado) return acoes;
+  const marcar = (etapa, rotulo) => {
+    let chave;
+    return el("button", {type:"button", className:"btn", textContent:`Marcar ${rotulo} como enviada`,
+      onclick: async () => {
+        if (!confirm(`Você já enviou a ${rotulo} para ${l.nome} pelo WhatsApp?`)) return;
+        const botoes = [...acoes.querySelectorAll("button")];
+        botoes.forEach(b => { b.disabled = true; });
+        chave ??= crypto.randomUUID();
+        try {
+          const d = await api(`/api/leads/${encodeURIComponent(l.place_id)}/enviado`, {chave, etapa});
+          const chaveRegistrada = chave;
+          chave = null;
+          prox.value = l.proximo_contato = d.proximo_contato;
+          if (l.status === "novo") {
+            l.status = "contatado";
+            if (prox.isConnected) $("detStatus").value = $("detStatus").dataset.v = l.status;
+          }
+          carregarConversa(l, conversa);
+          atualizar();
+          const acao = {rotulo:"Desfazer", fn: async () => {
+            const x = await desfazerEnvio(chaveRegistrada);
+            if (!x) return;
+            l.status = x.status;
+            if (x.proximo_contato !== undefined) prox.value = l.proximo_contato = x.proximo_contato;
+            if (prox.isConnected) $("detStatus").value = $("detStatus").dataset.v = x.status;
+            carregarConversa(l, conversa);
+            avisoDesfeito(l.nome, x);
+          }};
+          aviso(d.proximo_contato ? `Envio registrado. Follow-up a partir de ${dataBr(d.proximo_contato)}.` :
+            "Envio registrado no histórico.", {acao, segundos:10});
+        } catch (e) {
+          aviso(e.message, {erro:true});
+        } finally {
+          botoes.forEach(b => { b.disabled = false; });
+        }
+      }});
+  };
+  acoes.append(marcar("previa_enviada", "prévia"), marcar("proposta_enviada", "proposta"));
+  return acoes;
+}
 
 // detalhes do lead
 let detLead = null, obsOriginal = "";
@@ -124,6 +171,7 @@ function abrirDetalhe(l) {
     el("label", {htmlFor:"detProx", textContent:"Próximo contato"}), prox,
     el("label", {htmlFor:"detObs", textContent:"Observação"}), obs,
     el("label", {htmlFor:"detConversa", textContent:"Conversa"}), conversa,
+    botoesMarcarEnvio(l, prox, conversa),
     el("div", {className:"botoes"}, botaoZap(l), botaoIA(l, "Assistente IA"),
       fila?.modo === "hoje" && (() => {
         const passo = window.diasCadenciaLead ? window.diasCadenciaLead(l) : 3;
@@ -158,8 +206,14 @@ function botaoExemplo(l) {
 }
 
 async function carregarConversa(l, lista) {
-  const ms = await (await fetch(`/api/leads/${encodeURIComponent(l.place_id)}/mensagens`)).json();
-  const naoEnviei = m => m.autor === "eu" && m.situacao === "enviada" && m.chave && el("button", {type:"button", className:"desfazer",
+  let ms;
+  try {
+    ms = await api(`/api/leads/${encodeURIComponent(l.place_id)}/mensagens`);
+  } catch (e) {
+    lista.replaceChildren(el("li", {className:"vazio-conv", textContent:e.message}));
+    return;
+  }
+  const naoEnviei = m => m.autor === "eu" && m.situacao === "enviada" && m.canal !== "evolution" && m.chave && el("button", {type:"button", className:"desfazer",
     textContent:"Não enviei", title:"Confirmou este envio por engano? Desfaz: deixa de contar e o lead volta para a fila",
     onclick: async () => {
       if (!confirm(`Desfazer o envio para ${l.nome}? A mensagem deixa de contar como enviada.`)) return;
@@ -168,9 +222,10 @@ async function carregarConversa(l, lista) {
       avisoDesfeito(l.nome, d);
       l.status = d.status;
       if (d.status === "novo") l.proximo_contato = l.ultimo_contato = "";
+      if (d.proximo_contato !== undefined) l.proximo_contato = d.proximo_contato;
       if (detLead === l) {
         $("detStatus").value = $("detStatus").dataset.v = d.status;
-        if (d.status === "novo") $("detProx").value = "";
+        $("detProx").value = l.proximo_contato;
       }
       carregarConversa(l, lista);
     }});
@@ -178,7 +233,7 @@ async function carregarConversa(l, lista) {
     el("span", {className:"sub"}, `${dataBr(m.quando.slice(0, 10))} ${m.quando.slice(11, 16)} · ${m.autor === "eu" ? "Você" : "Cliente"}${m.versao ? " (" + m.versao + ")" : ""}`, naoEnviei(m)),
     m.texto)));
   if (!ms.length) lista.append(el("li", {className:"vazio-conv",
-    textContent:"Nenhuma mensagem registrada. O que você mandar pelo WhatsApp ou copiar do assistente aparece aqui."}));
+    textContent:"Nenhuma mensagem registrada. Confirme o envio no LeadFlow para adicioná-lo ao histórico."}));
 }
 
 $("detalhe").addEventListener("close", async () => {

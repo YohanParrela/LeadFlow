@@ -35,7 +35,7 @@ Limites de payload (`leadflow/http/base.py`):
 | `GET /api/cidades?uf=SP` | `uf` (2 letras) | Lista ordenada de cidades do IBGE (cache em memória). `400 uf_invalida`. |
 | `GET /api/progresso` | — | Estado da busca atual + `uso_mes`, `limite`, `tem_chave`, `tem_ia`. |
 | `GET /api/leads` | `status` (`quentes` ou valor de `STATUS`), `uf`, `cidade`, `segmento`, `tipo`, `texto`, `nota_alta`, `min_nota`, `min_avaliacoes`, `com_whatsapp`, `hoje` | Lista até 2000 fichas de leads ordenadas por `(segmento, -prioridade, nome)`, com `whatsapp`, `prioridade` e `toques`. |
-| `GET /api/export.csv` | Mesmos filtros de `/api/leads` | CSV UTF-8 com BOM (`\ufeff`) e delimitador `;`. |
+| `GET /api/export.csv` | Mesmos filtros de `/api/leads` | Todos os leads filtrados em CSV UTF-8 com BOM (`\ufeff`) e delimitador `;`. |
 | `GET /api/resumo` | — | Totais por `status`, `tipo`, `segmento`, `cidade`, `hoje`, `hoje_sem_interesse`, `versoes` e bloco `ganho`. |
 | `GET /api/hoje` | — | Central do dia: `quentes`, `retornos`, `sem_interesse`, `pendencias`, `resumo` (inclui estado do disparo e follow-up automático). |
 | `GET /api/leads/<place_id>/mensagens` | — | Últimas 50 mensagens em ordem cronológica (exclui `situacao='desfeita'`). |
@@ -47,6 +47,12 @@ Limites de payload (`leadflow/http/base.py`):
 | `POST /api/vendas/<place_id>` | `{ valor_site?, mensalidade?, vendido_em?, mensalidade_fim? }` | Cria (exige `valor_site > 0`) ou edita parcialmente venda do lead. `400 venda_sem_valor/venda_invalida`, `404 lead_inexistente`. |
 | `POST /api/ia` | `{ acao: "mensagem"\|"analise"\|"resposta"\|"followup"\|"exemplo", place_id, texto?, vendedor?, site_exemplo? }` | Chama API River (`IA_URL`). Retorna `{ exemplo }` (para `exemplo`, já salvo em `leads.exemplo`), `{ texto }` (para `analise`) ou `{ texto, versoes }`. Erros: `400 ia_sem_chave/acao_invalida/sem_site/sem_resposta`, `404 lead_inexistente`, `502 ia_recusou/ia_sem_resposta/ia_formato`. |
 
+A listagem de leads inclui `descadastrado`, consultado pelo número do contato.
+O endpoint `POST /api/leads/<id>/enviado` também aceita `{ chave, etapa }` para as etapas
+`previa_enviada` e `proposta_enviada`. Nesses casos, o LeadFlow registra um rótulo no histórico
+e devolve a data prevista do follow-up. Ao desfazer uma dessas marcações, o retorno pode incluir
+`proximo_contato` restaurado.
+
 ### 1.3 Domínio Prospecção, Biblioteca, Campanhas e Fila (`rotas_prospeccao.py`)
 
 | Método e Rota | Entrada | Resposta / Códigos de Erro |
@@ -55,8 +61,8 @@ Limites de payload (`leadflow/http/base.py`):
 | `POST /api/config` | Subconjunto de `CONFIG_PADRAO` | Valida e grava; ligar `auto_followup_ativo` limpa `auto_followup_pausa`. `400 config_invalida`. |
 | `GET /api/automacao` | — | Marca incertos > 10 min e retorna `{ conexao, conexao_em, dentro_da_janela, proximo_envio_em, hoje, limite, incertos }`. |
 | `GET /api/modelos` | `?etapa=&arquivados=1&dias_retorno=` | Lista modelos com contagem `usos` e `respostas`. `400 modelo_invalido`. |
-| `POST /api/modelos` | `{ nome, etapa, texto, dias_retorno? }` | Cria modelo -> `{ id }`. `400 modelo_invalido`, `409 modelo_duplicado`. |
-| `POST /api/modelos/<id>` | `{ nome?, etapa?, texto?, arquivado?, dias_retorno? }` | Edita/arquiva modelo. `404 modelo_inexistente`, `409 modelo_duplicado`. |
+| `POST /api/modelos` | `{ nome, etapa, texto, dias_retorno?, contexto_retorno? }` | Cria modelo -> `{ id }`. `400 modelo_invalido`, `409 modelo_duplicado`. |
+| `POST /api/modelos/<id>` | `{ nome?, etapa?, texto?, arquivado?, dias_retorno?, contexto_retorno? }` | Edita/arquiva modelo. `404 modelo_inexistente`, `409 modelo_duplicado`. |
 | `GET /api/audios` | `?arquivados=1` | Lista áudios ativos ou arquivados. |
 | `GET /api/audios/<id>/arquivo` | — | Stream dos bytes com MIME (`audio/ogg`, `audio/mpeg`, `audio/mp4`, `audio/wav`) e `Cache-Control: no-store`. Valida SHA-256 (`409 arquivo_audio`, `404 audio_inexistente`). |
 | `POST /api/audios` | `Content-Type: application/octet-stream` (`?arquivo=&nome=`) **ou** JSON `{ nome, arquivo }` | Faz upload (magic bytes + limite 10 MB) ou cadastra arquivo já existente em `audios/`. `400 audio_invalido`, `413 grande_demais`. |
@@ -91,8 +97,20 @@ Limites de payload (`leadflow/http/base.py`):
 | Rota (`POST`) | Request JSON | Response JSON (`200`) | Erros principais |
 | --- | --- | --- | --- |
 | `/api/auto/conexao` | `{ "estado": "open" \| "connecting" \| "close" }` | `{ "ok": true, "pausou": [ids], "avisar": bool }` | `400 auto_invalido` |
-| `/api/auto/reservar` | `{}` | Reserva: `{ "item": { "id", "chave" }, "telefone", "texto", "campanha_id", "tipo"?, "dias_retorno"? }`<br>Sem envio: `{ "nada": true, "motivo": "desconectado"\|"sem_campanha"\|"fora_da_janela"\|"intervalo"\|"envio_em_andamento"\|"limite"\|"revisar"\|"vazia" }` *(Nota: `"conectando"` interno é traduzido para `"desconectado"` na resposta HTTP.)* | — |
+| `/api/auto/reservar` | `{ followup_contextual?: bool }` | Reserva: `{ "item": { "id", "chave" }, "telefone", "texto", "campanha_id", "tipo"?, "dias_retorno"?, "contexto_retorno"? }`<br>Sem envio: `{ "nada": true, "motivo": "desconectado"\|"sem_campanha"\|"fora_da_janela"\|"intervalo"\|"envio_em_andamento"\|"limite"\|"revisar"\|"vazia" }` *(Nota: `"conectando"` interno é traduzido para `"desconectado"` na resposta HTTP.)* | — |
 | `/api/auto/preparar-audio` | `{ "item_id": int, "chave": str }` | `{ "audio": "<base64>" }` (marca `audio_preparado=1`) | `404 item_inexistente`, `409 chave/item_manual/audio_indisponivel` |
 | `/api/auto/confirmar` | `{ "item_id": int, "chave": str, "texto": str, "id_externo": str }` | `{ "ok": true }` (idempotente por `chave`; zera `falhas_seguidas`) | `400 auto_invalido`, `404 item_inexistente`, `409 chave/item_manual/item_finalizado/audio_indisponivel/id_externo` |
 | `/api/auto/falhou` | `{ "item_id": int, "chave": str, "motivo": "sem_whatsapp"\|"erro_envio", "detalhe"?: str }` | `{ "ok": true }` | `400 auto_invalido`, `404 item_inexistente`, `409 chave/item_manual/item_finalizado` |
-| `/api/auto/resposta` | `{ "telefone": str, "texto": str, "id_externo"?: str\|null }` | `{ "ok": true, "encontrado": bool, "repetida": bool, "place_id"?, "status"?, "descadastro"?, "pausou"? }` | `400 auto_invalido` |
+| `/api/auto/resposta` | `{ "telefone": str, "texto": str, "tipo"?: str, "id_externo"?: str\|null }` | `{ "ok": true, "encontrado": bool, "repetida": bool, "place_id"?, "status"?, "descadastro"?, "pausou"? }` | `400 auto_invalido` |
+
+### Revalidação de follow-up
+
+O workflow atualizado pede reservas com `followup_contextual: true`. Para uma reserva com
+`contexto_retorno`, chama novamente `POST /api/auto/reservar` com `{ item_id, chave }` e só
+envia quando recebe `{ "enviar": true }`. A liberação vale uma vez. A confirmação de uma
+reserva contextual sem liberação retorna `409 followup_nao_liberado`.
+
+Os modelos por situação usam `etapa: "retorno"` e `contexto_retorno` igual a `abordagem`,
+`audio`, `previa` ou `proposta`. Use `dias_retorno: null` para esses modelos.
+O webhook de resposta aceita `tipo: texto | audio | imagem | video | documento | figurinha`.
+Para mídia, `texto` pode ser vazio e o histórico guarda um rótulo.

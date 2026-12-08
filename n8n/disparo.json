@@ -110,7 +110,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({}) }}"
+        "jsonBody": "={{ JSON.stringify({ followup_contextual: true }) }}"
       },
       "name": "Pedir lead ao LeadFlow",
       "type": "n8n-nodes-base.httpRequest",
@@ -413,7 +413,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2200,
+        2920,
         -100
       ],
       "retryOnFail": false,
@@ -525,6 +525,101 @@
         80
       ],
       "retryOnFail": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "tipo-followup-contextual",
+              "leftValue": "={{ !!$('Pedir lead ao LeadFlow').item.json.contexto_retorno }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "É follow-up por situação?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2260,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LEADFLOW_URL }}/api/auto/reservar",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LeadFlow-Token",
+              "value": "={{ $env.LEADFLOW_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ item_id: $('Pedir lead ao LeadFlow').item.json.item.id, chave: $('Pedir lead ao LeadFlow').item.json.item.chave }) }}"
+      },
+      "name": "Revalidar follow-up",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2480,
+        20
+      ],
+      "retryOnFail": false,
+      "notes": "Consulta o LeadFlow de novo antes de enviar um follow-up por situação.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "followup-ainda-elegivel",
+              "leftValue": "={{ $json.enviar === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Ainda deve enviar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        20
+      ]
     }
   ],
   "connections": {
@@ -699,7 +794,7 @@
         ],
         [
           {
-            "node": "Enviar mensagem",
+            "node": "É follow-up por situação?",
             "type": "main",
             "index": 0
           }
@@ -733,6 +828,47 @@
             "index": 0
           }
         ]
+      ]
+    },
+    "É follow-up por situação?": {
+      "main": [
+        [
+          {
+            "node": "Revalidar follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enviar mensagem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revalidar follow-up": {
+      "main": [
+        [
+          {
+            "node": "Ainda deve enviar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ainda deve enviar?": {
+      "main": [
+        [
+          {
+            "node": "Enviar mensagem",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
       ]
     }
   },

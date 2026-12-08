@@ -1,10 +1,10 @@
-"""Migrações versionadas do banco SQLite (PRAGMA user_version = 1..7)."""
+"""Migrações versionadas do banco SQLite (PRAGMA user_version = 1..8)."""
 import sqlite3
 from typing import Callable
 
 from leadflow import vendas
 
-VERSAO_BANCO = 7
+VERSAO_BANCO = 8
 
 ESQUEMA_V1 = """
 ALTER TABLE leads ADD COLUMN destinatario TEXT DEFAULT '';
@@ -179,6 +179,22 @@ ALTER TABLE mensagens ADD COLUMN etapa TEXT;
 """
 
 
+ESQUEMA_V8 = """
+ALTER TABLE modelos ADD COLUMN contexto_retorno TEXT CHECK (
+    contexto_retorno IS NULL OR (etapa='retorno' AND dias_retorno IS NULL
+        AND contexto_retorno IN ('abordagem','audio','previa','proposta')));
+ALTER TABLE mensagens ADD COLUMN destinatario TEXT;
+ALTER TABLE mensagens ADD COLUMN contexto_followup TEXT CHECK (
+    contexto_followup IS NULL OR contexto_followup IN ('abordagem','audio','previa','proposta'));
+ALTER TABLE mensagens ADD COLUMN proximo_contato_anterior TEXT;
+ALTER TABLE mensagens ADD COLUMN followup_encerrado INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE fila ADD COLUMN followup_origem_id INTEGER REFERENCES mensagens(id);
+ALTER TABLE fila ADD COLUMN followup_liberado INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE fila ADD COLUMN conversa_ate_id INTEGER;
+CREATE INDEX idx_mensagens_destinatario_id ON mensagens(destinatario, id) WHERE destinatario IS NOT NULL;
+CREATE UNIQUE INDEX idx_fila_followup_origem ON fila(followup_origem_id) WHERE followup_origem_id IS NOT NULL;
+"""
+
 def _aplicar_esquema(con: sqlite3.Connection, esquema: str) -> None:
     # executescript confirmaria a transação antes de executar o esquema.
     for instrucao in esquema.strip().rstrip(";").split(";"):
@@ -253,3 +269,9 @@ def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> 
             if con.execute("PRAGMA user_version").fetchone()[0] < 7:
                 _aplicar_esquema(con, ESQUEMA_V7)
                 con.execute("PRAGMA user_version=7")
+    if versao < 8 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 8:
+                _aplicar_esquema(con, ESQUEMA_V8)
+                con.execute("PRAGMA user_version=8")

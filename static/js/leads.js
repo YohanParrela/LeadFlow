@@ -148,7 +148,7 @@ function botaoZap(l) {
       if (jaAbordado(l) && !confirm(AVISO_REPETIDO)) return;
       if (!confirmarMinimo(l)) return;
       const msg = window.mensagemParaLead ? window.mensagemParaLead(l) : {texto: textoFixo(l), versao: "Mensagem fixa", modelo_id: null};
-      abrirWhatsApp(l, msg.texto);
+      if (!abrirWhatsApp(l, msg.texto)) return;
       pedirConfirmacao(l, msg.texto, msg.versao, msg.modelo_id, {trocarModelo: l.status !== "novo"});
     }}, ico("zap"), "WhatsApp");
 }

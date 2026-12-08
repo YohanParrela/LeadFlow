@@ -78,6 +78,248 @@ class TesteAutomacao(BancoCampanhas):
     def estado_audio(self, telefone):
         return self.con.execute("SELECT audio FROM destinatarios WHERE telefone=?", (telefone,)).fetchone()[0]
 
+    def modelo_contextual(self, contexto):
+        prospeccao.criar_modelo(self.con, contexto, "retorno", f"Retorno de {contexto} para {{empresa}}",
+                               contexto_retorno=contexto)
+
+    def test_followup_contextual_usa_o_ultimo_envio_e_so_uma_vez(self):
+        telefone = self.lead("a", 1)
+        for contexto in ("abordagem", "audio", "previa", "proposta"):
+            self.modelo_contextual(contexto)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        self.instante += timedelta(days=2)
+        self.assertTrue(self.reservar()["nada"])
+        self.instante += timedelta(days=1)
+        retorno = self.reservar()
+        self.assertIn("Retorno de abordagem", retorno["texto"])
+        item = retorno["item"]
+        self.assertEqual(self.auto.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                         {"enviar": True})
+        self.assertEqual(self.auto.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                         {"enviar": False})
+        self.confirmar(retorno, "fu-abordagem")
+        self.instante += timedelta(days=1)
+        self.responder(telefone, "Pode mandar o áudio", "cliente-a")
+        prospeccao.confirmar_envio(self.con, "a", "Áudio", "audio-a", etapa="pos_audio")
+        self.instante += timedelta(days=3)
+        retorno = self.reservar()
+        self.assertIn("Retorno de audio", retorno["texto"])
+        item = retorno["item"]
+        self.assertEqual(self.auto.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                         {"enviar": True})
+        self.assertEqual(self.auto.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                         {"enviar": False})
+        self.confirmar(retorno, "fu-audio")
+        self.instante += timedelta(days=1)
+        self.responder(telefone, "Quero a prévia", "cliente-b")
+        prospeccao.confirmar_envio(self.con, "a", "Prévia enviada", "previa-a", etapa="previa_enviada")
+        self.instante += timedelta(days=3)
+        retorno = self.reservar()
+        self.assertIn("Retorno de previa", retorno["texto"])
+        item = retorno["item"]
+        self.assertEqual(self.auto.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                         {"enviar": True})
+        self.assertEqual(self.auto.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                         {"enviar": False})
+        self.confirmar(retorno, "fu-previa")
+        self.instante += timedelta(days=1)
+        self.responder(telefone, "Quanto fica?", "cliente-c")
+        prospeccao.confirmar_envio(self.con, "a", "Proposta enviada", "proposta-a", etapa="proposta_enviada")
+        self.instante += timedelta(days=3)
+        retorno = self.reservar()
+        self.assertIn("Retorno de proposta", retorno["texto"])
+        item = retorno["item"]
+        self.assertEqual(self.auto.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                         {"enviar": True})
+        self.assertEqual(self.auto.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                         {"enviar": False})
+        self.confirmar(retorno, "fu-proposta")
+        self.instante += timedelta(days=5)
+        self.assertTrue(self.reservar()["nada"])
+
+    def test_followup_contextual_respeita_resposta_etapa_nova_e_modelo_ausente(self):
+        telefone = self.lead("a", 1)
+        self.modelo_contextual("previa")
+        prospeccao.criar_modelo(self.con, "Legado", "retorno", "Retorno genérico", 3)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        self.instante += timedelta(days=3)
+        self.assertTrue(self.reservar()["nada"])
+        self.responder(telefone, "Quero a prévia", "cliente-a")
+        prospeccao.confirmar_envio(self.con, "a", "Prévia enviada", "previa-a", etapa="previa_enviada")
+        self.instante += timedelta(days=2)
+        prospeccao.confirmar_envio(self.con, "a", "Proposta enviada", "proposta-a", etapa="proposta_enviada")
+        self.instante += timedelta(days=1)
+        self.assertTrue(self.reservar()["nada"])
+        self.modelo_contextual("proposta")
+        self.instante += timedelta(days=2)
+        retorno = self.reservar()
+        self.assertIn("Retorno de proposta", retorno["texto"])
+        self.responder(telefone, "Vou fechar", "cliente-b")
+        self.assertEqual(self.auto.revalidar_followup(self.con, retorno["item"]["id"], retorno["item"]["chave"],
+                                                     self.instante), {"enviar": False})
+        self.assertEqual(self.item(retorno)["estado"], "pulado")
+
+    def test_desfazer_marcacao_restaura_o_retorno_anterior(self):
+        self.lead("a", 1)
+        self.modelo_contextual("abordagem")
+        self.modelo_contextual("previa")
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        self.instante += timedelta(days=1)
+        prospeccao.confirmar_envio(self.con, "a", "Prévia enviada", "previa-a", etapa="previa_enviada")
+        desfeito = prospeccao.desfazer_envio(self.con, "previa-a")
+        self.assertEqual(desfeito["proximo_contato"], "2026-12-10")
+        self.instante += timedelta(days=2)
+        self.assertIn("Retorno de abordagem", self.reservar()["texto"])
+
+    def test_confirmacao_tardia_depois_de_descadastro_deixa_sem_retorno(self):
+        telefone = self.lead("a", 1)
+        self.campanha()
+        reserva = self.reservar()
+        self.responder(telefone, "Pare", "descadastro")
+        self.confirmar(reserva)
+        lead = self.con.execute("SELECT proximo_contato FROM leads WHERE place_id='a'").fetchone()
+        self.assertEqual(lead["proximo_contato"], "")
+
+    def test_resposta_antes_da_confirmacao_do_audio_encerra_o_followup(self):
+        telefone = self.lead("a", 1)
+        self.modelo_contextual("audio")
+        self.campanha_com_audio()
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True})
+        self.confirmar(self.reservar())
+        self.avancar()
+        self.responder(telefone, "Pode mandar o áudio", "aceite")
+        self.avancar()
+        audio = self.reservar()
+        self.preparar_audio(audio)
+        self.avancar(minutos=1)
+        self.responder(telefone, "Recebi e quero a prévia", "ouviu")
+        self.confirmar(audio, "audio-1")
+        self.instante += timedelta(days=3)
+        self.assertTrue(self.reservar()["nada"])
+
+    def test_confirmacao_tardia_do_audio_preserva_a_proposta_enviada_depois(self):
+        telefone = self.lead("a", 1)
+        for contexto in ("audio", "proposta"):
+            self.modelo_contextual(contexto)
+        self.campanha_com_audio()
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True})
+        self.confirmar(self.reservar())
+        self.avancar()
+        self.responder(telefone, "Pode mandar o áudio", "aceite")
+        self.avancar()
+        audio = self.reservar()
+        self.preparar_audio(audio)
+        self.avancar(minutos=1)
+        prospeccao.confirmar_envio(self.con, "a", "Proposta enviada", "proposta-a", etapa="proposta_enviada")
+        self.confirmar(audio, "audio-1")
+        self.instante += timedelta(days=3)
+        self.assertIn("Retorno de proposta", self.reservar()["texto"])
+
+    def test_resposta_ao_followup_da_abordagem_dispara_o_audio_da_campanha(self):
+        telefone = self.lead("a", 1)
+        self.modelo_contextual("abordagem")
+        campanha, _ = self.campanha_com_audio()
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True})
+        self.confirmar(self.reservar())
+        self.instante += timedelta(days=3)
+        retorno = self.reservar()
+        item = retorno["item"]
+        self.assertEqual(self.auto.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                         {"enviar": True})
+        self.confirmar(retorno, "lembrete")
+        self.responder(telefone, "Pode mandar o áudio", "aceite")
+        self.avancar()
+        proximo = self.reservar()
+        self.assertEqual((proximo["tipo"], proximo["campanha_id"]), ("audio", campanha))
+
+    def test_followup_incerto_aguarda_resolucao_antes_de_nova_reserva(self):
+        self.lead("a", 1)
+        self.modelo_contextual("previa")
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True})
+        prospeccao.confirmar_envio(self.con, "a", "Prévia enviada", "previa-a", etapa="previa_enviada")
+        self.instante += timedelta(days=3)
+        retorno = self.reservar()
+        self.avancar(minutos=11)
+        self.assertTrue(self.reservar()["nada"])
+        self.assertEqual(self.item(retorno)["estado"], "incerto")
+        self.auto.resolver_incerto(self.con, retorno["item"]["id"], False)
+        nova = self.reservar()
+        self.assertEqual(nova["texto"], retorno["texto"])
+        self.assertNotEqual(nova["item"]["chave"], retorno["item"]["chave"])
+        item = nova["item"]
+        self.assertEqual(self.auto.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                         {"enviar": True})
+        self.falhou(nova, "erro_envio")
+        self.avancar()
+        self.assertIn("Retorno de previa", self.reservar()["texto"])
+
+    def test_aceite_anterior_a_reserva_no_mesmo_segundo_nao_cancela_followup(self):
+        telefone = self.lead("a", 1)
+        self.modelo_contextual("audio")
+        self.campanha_com_audio()
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True})
+        self.confirmar(self.reservar())
+        self.avancar()
+        self.responder(telefone, "Pode mandar o áudio", "aceite")
+        audio = self.reservar()
+        self.preparar_audio(audio)
+        self.confirmar(audio, "audio-1")
+        self.instante += timedelta(days=3)
+        self.assertIn("Retorno de audio", self.reservar()["texto"])
+
+    def test_modelo_alterado_apos_reserva_precisa_de_novo_texto(self):
+        self.lead("a", 1)
+        modelo = prospeccao.criar_modelo(self.con, "Prévia", "retorno", "Texto anterior", contexto_retorno="previa")
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True})
+        prospeccao.confirmar_envio(self.con, "a", "Prévia enviada", "previa-a", etapa="previa_enviada")
+        self.instante += timedelta(days=3)
+        retorno = self.reservar()["item"]
+        prospeccao.editar_modelo(self.con, modelo, {"texto": "Texto atualizado"})
+        self.assertEqual(self.auto.revalidar_followup(self.con, retorno["id"], retorno["chave"], self.instante),
+                         {"enviar": False})
+        self.avancar()
+        self.assertEqual(self.reservar()["texto"], "Texto atualizado")
+
+    def test_recusa_de_audio_em_frase_composta(self):
+        telefone = self.lead("a", 1)
+        self.campanha_com_audio()
+        self.confirmar(self.reservar())
+        self.avancar()
+        self.responder(telefone, "Não, prefiro só texto. Obrigado!", "recusa")
+        self.assertEqual(self.estado_audio(telefone), "recusado")
+        self.assertTrue(self.reservar()["nada"])
+
+    def test_resposta_sem_legenda_interrompe_followup_sem_aceitar_audio(self):
+        telefone = self.lead("a", 1)
+        self.modelo_contextual("abordagem")
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True})
+        self.campanha_com_audio()
+        self.confirmar(self.reservar())
+        self.avancar()
+        resultado = self.auto.registrar_resposta(
+            self.con, telefone, "", "voz", tipo="audio",
+            normalizar=classificacao.whatsapp, instante=self.instante,
+        )
+        self.assertTrue(resultado["encontrado"])
+        self.assertEqual(self.estado_audio(telefone), "pedido")
+        self.assertEqual(self.con.execute("SELECT tipo FROM mensagens WHERE id_externo='voz'").fetchone()[0], "audio")
+        self.instante += timedelta(days=3)
+        self.assertTrue(self.reservar()["nada"])
+
+    def test_workflow_revalida_followup_antes_do_envio(self):
+        fluxo = json.loads((config.PASTA / "n8n" / "disparo.json").read_text(encoding="utf-8"))
+        nos = {no["name"]: no for no in fluxo["nodes"]}
+        conexoes = fluxo["connections"]
+        self.assertIn("followup_contextual: true", nos["Pedir lead ao LeadFlow"]["parameters"]["jsonBody"])
+        self.assertEqual(conexoes["É áudio?"]["main"][1][0]["node"], "É follow-up por situação?")
+        self.assertEqual(conexoes["É follow-up por situação?"]["main"][0][0]["node"], "Revalidar follow-up")
+        self.assertEqual(conexoes["Revalidar follow-up"]["main"][0][0]["node"], "Ainda deve enviar?")
+        self.assertEqual(conexoes["Ainda deve enviar?"]["main"][0][0]["node"], "Enviar mensagem")
+        self.assertEqual(conexoes["Ainda deve enviar?"]["main"][1], [])
+
     def test_audio_envia_em_qualquer_resposta_e_avanca_apos_confirmacao(self):
         telefone = self.lead("a", 1)
         campanha, audio_id = self.campanha_com_audio()
@@ -257,7 +499,7 @@ class TesteAutomacao(BancoCampanhas):
 
         ramificacao = proximo("Reserva ainda vale?")
         self.assertEqual(proximo(ramificacao), "Preparar áudio")
-        self.assertEqual(proximo(ramificacao, 1), "Enviar mensagem")
+        self.assertEqual(proximo(proximo(ramificacao, 1), 1), "Enviar mensagem")
         self.assertIn("/api/auto/preparar-audio", nos["Preparar áudio"]["parameters"]["url"])
         voz = proximo("Preparar áudio")
         self.assertIn("/message/sendWhatsAppAudio/", nos[voz]["parameters"]["url"])

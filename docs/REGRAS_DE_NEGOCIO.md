@@ -158,14 +158,25 @@ Nota: qualquer confirmação nova em `automacao.confirmar()` zera `falhas_seguid
 
 ## 7. Cadência e Follow-up Automático (`modelos.py`, `disparo.py`)
 
-Existem **dois modos** (selecionados automaticamente):
+### Follow-up por situação
+
+- Cada primeira abordagem, áudio confirmado, prévia marcada ou proposta marcada pode gerar um follow-up após **3 dias corridos**. A mensagem sai pela fila do chip na janela configurada.
+- O primeiro modelo por situação cadastrado na Biblioteca inicia o registro contextual das próximas abordagens e dos próximos áudios. A confirmação manual de prévia ou proposta registra sua situação imediatamente. Envios anteriores continuam na cadência abaixo.
+- Uma resposta registrada ou um novo envio encerra a espera da situação anterior. Quando uma resposta ou um avanço chega durante uma reserva de abordagem/áudio, a confirmação tardia preserva o andamento da conversa.
+- O follow-up usa um modelo ativo da situação. Se faltar modelo compatível, a situação aguarda. A reserva só é liberada uma vez, após conferir a elegibilidade e a versão do texto imediatamente antes do envio.
+- Reserva incerta exige resolução manual. Uma reserva cancelada antes da liberação, uma falha conhecida antes de enviar ou a confirmação manual de que o envio incerto não saiu permitem nova reserva quando a situação continuar devida.
+- `Sem retorno`, descadastro, status vendido/sem interesse, limites e pausas do chip impedem o envio por situação. Adiar mantém o retorno bloqueado até a nova data.
+
+### Cadência dos envios antigos
+
+A automação usa um dos dois modos abaixo para os envios que seguem a cadência antiga.
 
 ### Modo 1 — Marcos por dia (preferencial, quando existem modelos `etapa='retorno'` ativos com `dias_retorno`)
 - Ex.: modelos cadastrados para `3`, `5`, `7`, `15`, `30` dias.
 - Conta dias a partir de `data_primeira_abordagem(con, place_id, destinatario)`.
 - Elegíveis: `status='contatado'` (sem nenhuma mensagem recebida do cliente) ou `status='sem interesse'` (quando `auto_followup_sem_interesse=True`).
 - **Travas obrigatórias:**
-  - `proximo_contato <> ''` ("Sem retorno" nunca dispara).
+  - `proximo_contato <> ''` e `proximo_contato <= hoje` ("Sem retorno" e adiamentos bloqueiam o envio).
   - `destinatarios.contato <> 'negada'` e `atende_minimo(lead, config)`.
   - Nunca dispara duas vezes no mesmo dia (`ultimo_contato >= hoje`).
   - Para `status == 'sem interesse'`, só considera marcos `>= auto_followup_sem_interesse_min_dias` (padrão **30 dias**).
@@ -174,7 +185,7 @@ Existem **dois modos** (selecionados automaticamente):
 
 ### Modo 2 — Fallback (modelo único `auto_followup_modelo_id`)
 - Usado apenas se não houver nenhum modelo com `dias_retorno`.
-- Exige `toques < auto_followup_max_toques`, `proximo_contato <= hoje` e `ultimo_contato <= hoje - auto_followup_dias`.
+- Exige `toques < auto_followup_max_toques`, `proximo_contato <= hoje` e `ultimo_contato <= hoje - auto_followup_dias`. Para lead sem interesse, exige também o mínimo configurado desde o último contato.
 
 ---
 

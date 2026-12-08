@@ -69,7 +69,7 @@ def get_leads(handler, url, q: dict) -> bool:
         return True
     if url.path == "/api/export.csv":
         with closing(db.conectar()) as con:
-            linhas = repositorio.filtrar_leads(con, q)
+            linhas = repositorio.filtrar_leads(con, q, limite=None)
         buf = io.StringIO()
         if linhas:
             w = csv.DictWriter(buf, fieldnames=list(linhas[0]), delimiter=";")
@@ -201,6 +201,13 @@ def post_leads(handler, url) -> bool:
         d = handler.ler_json()
         chave_envio, texto, versao = d.get("chave"), d.get("texto"), d.get("versao", "")
         modelo_id = d.get("modelo_id")
+        etapa = d.get("etapa")
+        if etapa is not None:
+            if etapa not in ("previa_enviada", "proposta_enviada"):
+                handler.erro(400, "etapa_invalida", "Escolha prévia ou proposta.")
+                return True
+            texto = "Prévia enviada (vídeo e link)" if etapa == "previa_enviada" else "Proposta enviada"
+            versao, modelo_id = "", None
         if not isinstance(chave_envio, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", chave_envio):
             handler.erro(400, "chave", "A chave de confirmação é inválida.")
             return True
@@ -221,7 +228,7 @@ def post_leads(handler, url) -> bool:
                 ).fetchone():
                     modelo_id = None
                 resultado = fila.confirmar_envio(
-                    con, place_id, texto, chave_envio, modelo_id=modelo_id, versao=versao
+                    con, place_id, texto, chave_envio, modelo_id=modelo_id, versao=versao, etapa=etapa
                 )
         except erros.EnvioInvalido as e:
             if str(e) == "lead_inexistente":
