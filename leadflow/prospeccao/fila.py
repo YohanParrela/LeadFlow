@@ -150,6 +150,9 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
                 contexto = "audio"
             elif primeira_abordagem is None and status in ("novo", "contatado"):
                 contexto = "abordagem"
+            # Sem modelo ativo para a situação, o envio segue a cadência por dia/modelo padrão.
+            if contexto is not None and modelos.primeiro_passo(con, contexto) is None:
+                contexto = None
         conversa_avancou_na_reserva = bool(contexto and conversa_ate_id is not None and con.execute("""
             SELECT 1 FROM mensagens WHERE destinatario=? AND id>?
               AND situacao IN ('recebida','enviada') AND followup_encerrado=0
@@ -158,15 +161,17 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
         if aviso or (contexto and status in ("vendido", "sem interesse")):
             retorno = ""
         elif contexto:
-            retorno = lead[2] if conversa_avancou_na_reserva else (hoje_data + timedelta(days=cfg_prosp.DIAS_FOLLOWUP)).isoformat()
+            passo = modelos.primeiro_passo(con, contexto) or cfg_prosp.DIAS_FOLLOWUP
+            retorno = lead[2] if conversa_avancou_na_reserva else (hoje_data + timedelta(days=passo)).isoformat()
         elif followup_origem_id is not None:
             etapa = "followup_contextual"
             # A confirmação atrasada não pode apagar uma resposta ou um novo envio.
             msg_posterior = con.execute("""
                 SELECT 1 FROM mensagens WHERE destinatario=? AND id>?
-                AND situacao IN ('enviada', 'recebida') LIMIT 1
+                AND situacao IN ('enviada', 'recebida') AND etapa IS NOT 'followup_contextual' LIMIT 1
             """, (destinatario, followup_origem_id)).fetchone()
-            retorno = lead[2] if msg_posterior else ""
+            retorno = lead[2] if msg_posterior else _proximo_passo_situacao(
+                con, followup_origem_id, dias_retorno, hoje_data)
         origem = "prospeccao" if campanha_id is not None else "assistente"
         if canal == "evolution":
             origem = "automatico"
@@ -202,6 +207,19 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
         return {"ok": True, "proximo_contato": retorno, "aviso": aviso, "repetida": False}
 
 
+def _proximo_passo_situacao(con, origem_id: int, passo_atual: int | None, hoje_data: date) -> str:
+    """Data do próximo follow-up da situação depois deste passo, ou "" quando era o último."""
+    origem = con.execute("SELECT contexto_followup, quando FROM mensagens WHERE id=?", (origem_id,)).fetchone()
+    if origem is None or origem["contexto_followup"] is None:
+        return ""
+    passos = modelos.passos_situacao(modelos.modelos_retorno_contextuais(con).get(origem["contexto_followup"], []))
+    seguinte = next((p for p in passos if p > (passo_atual or 0)), None)
+    if seguinte is None:
+        return ""
+    alvo = date.fromisoformat(origem["quando"][:10]) + timedelta(days=seguinte)
+    return max(alvo, hoje_data + timedelta(days=1)).isoformat()
+
+
 def _evento_do_envio(con, chave, msg):
     """O evento abordado/retorno gravado junto com a mensagem. Envios antigos não guardam a chave no
     evento: vale o do mesmo lead e campanha gravado no mesmo instante (mesma transação)."""
@@ -221,8 +239,8 @@ def desfazer_envio(con: sqlite3.Connection, chave: str) -> dict:
     with con:
         con.execute("BEGIN IMMEDIATE")
         msg = con.execute("""
-            SELECT id, place_id, quando, campanha_id, destinatario, proximo_contato_anterior FROM mensagens
-            WHERE chave=? AND autor='eu' AND situacao='enviada' AND canal IS NOT 'evolution'
+            SELECT id, place_id, quando, campanha_id, destinatario, proximo_contato_anterior, contexto_followup
+            FROM mensagens WHERE chave=? AND autor='eu' AND situacao='enviada' AND canal IS NOT 'evolution'
         """, (chave,)).fetchone()
         if msg is None:
             raise EnvioInexistente
@@ -270,7 +288,8 @@ def desfazer_envio(con: sqlite3.Connection, chave: str) -> dict:
 
         anterior = msg["proximo_contato_anterior"]
         if anterior is not None and lead["destinatario"] == destinatario and status not in ("novo", "vendido", "sem interesse"):
-            agendado = (date.fromisoformat(msg["quando"][:10]) + timedelta(days=cfg_prosp.DIAS_FOLLOWUP)).isoformat()
+            passo = modelos.primeiro_passo(con, msg["contexto_followup"]) or cfg_prosp.DIAS_FOLLOWUP
+            agendado = (date.fromisoformat(msg["quando"][:10]) + timedelta(days=passo)).isoformat()
             if lead["proximo_contato"] == agendado and not con.execute("""
                 SELECT 1 FROM mensagens WHERE destinatario=? AND id>?
                   AND situacao IN ('enviada','recebida') LIMIT 1

@@ -11,6 +11,7 @@ from leadflow.prospeccao.erros import NomeModeloEmUso
 VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
 CONTEXTOS_RETORNO = ("abordagem", "audio", "previa", "proposta")
+DIAS_SITUACAO_PADRAO = 3  # passo de um modelo por situação sem dias definidos
 CAMPO_MODELO = re.compile(r"\{([^{}]*)\}")
 
 
@@ -24,13 +25,26 @@ def modelos_retorno_agendados(con: sqlite3.Connection) -> list[dict]:
 
 
 def modelos_retorno_contextuais(con: sqlite3.Connection) -> dict[str, list[dict]]:
+    """Modelos ativos por situação; `dias` é o passo (dias depois do envio que abriu a situação)."""
     por_contexto = {}
     for row in con.execute("""
-        SELECT id, nome, texto, contexto_retorno FROM modelos
+        SELECT id, nome, texto, contexto_retorno, dias_situacao FROM modelos
         WHERE contexto_retorno IS NOT NULL AND arquivado=0 ORDER BY id
     """):
-        por_contexto.setdefault(row["contexto_retorno"], []).append(dict(row))
+        modelo = dict(row) | {"dias": row["dias_situacao"] or DIAS_SITUACAO_PADRAO}
+        por_contexto.setdefault(row["contexto_retorno"], []).append(modelo)
     return por_contexto
+
+
+def passos_situacao(modelos_do_contexto: list[dict]) -> list[int]:
+    """Dias dos follow-ups de uma situação, em ordem (ex.: [3, 7, 15])."""
+    return sorted({m["dias"] for m in modelos_do_contexto})
+
+
+def primeiro_passo(con: sqlite3.Connection, contexto: str) -> int | None:
+    """Dias até o 1º follow-up da situação, ou None se não há modelo ativo para ela."""
+    passos = passos_situacao(modelos_retorno_contextuais(con).get(contexto, []))
+    return passos[0] if passos else None
 
 
 def marcos_retorno(con: sqlite3.Connection) -> list[int]:
@@ -151,7 +165,8 @@ def listar_modelos(con: sqlite3.Connection, etapa: str | None = None, arquivados
     if dias_retorno is not None and (type(dias_retorno) is not int or not 1 <= dias_retorno <= 365):
         raise ValueError("Informe o dia do retorno entre 1 e 365.")
     modelos = con.execute("""
-        SELECT mo.id, mo.nome, mo.etapa, mo.texto, mo.arquivado, mo.dias_retorno, mo.contexto_retorno, COUNT(m.modelo_id) AS usos,
+        SELECT mo.id, mo.nome, mo.etapa, mo.texto, mo.arquivado, mo.dias_retorno, mo.contexto_retorno,
+               mo.dias_situacao, COUNT(m.modelo_id) AS usos,
                COUNT(DISTINCT CASE WHEN EXISTS (
                    SELECT 1 FROM eventos e WHERE e.tipo='respondeu'
                    AND e.destinatario=COALESCE(f.destinatario, l.destinatario) AND e.quando>m.quando
@@ -162,7 +177,8 @@ def listar_modelos(con: sqlite3.Connection, etapa: str | None = None, arquivados
         WHERE mo.arquivado=? AND (? IS NULL OR mo.etapa=?) AND (? IS NULL OR mo.dias_retorno=?)
         GROUP BY mo.id ORDER BY mo.dias_retorno IS NULL, mo.dias_retorno, mo.nome, mo.id
     """, (int(arquivados), etapa, etapa, dias_retorno, dias_retorno))
-    return [{chave: valor for chave, valor in m.items() if chave != "contexto_retorno" or valor is not None}
+    return [{chave: valor for chave, valor in m.items()
+             if chave not in ("contexto_retorno", "dias_situacao") or valor is not None}
             for m in map(dict, modelos)]
 
 
@@ -201,6 +217,16 @@ def _validar_contexto_retorno(etapa, contexto, dias):
     return contexto
 
 
+def _validar_dias_situacao(contexto, dias):
+    if dias is None or dias == "":
+        return None
+    if contexto is None:
+        raise ValueError("Os dias depois só valem para follow-up por situação.")
+    if type(dias) is not int or not 1 <= dias <= 365:
+        raise ValueError("Informe em quantos dias o follow-up sai, entre 1 e 365.")
+    return dias
+
+
 def _ativar_contexto(con, contexto):
     if contexto:
         con.execute("""
@@ -209,32 +235,40 @@ def _ativar_contexto(con, contexto):
 
 
 def criar_modelo(con: sqlite3.Connection, nome: str, etapa: str, texto: str,
-                 dias_retorno: int | None = None, *, contexto_retorno: str | None = None) -> int:
+                 dias_retorno: int | None = None, *, contexto_retorno: str | None = None,
+                 dias_situacao: int | None = None) -> int:
     with con:
         con.execute("BEGIN IMMEDIATE")
         nome, dias_validos = _validar_dados_modelo(con, nome, etapa, texto, 0, dias_retorno=dias_retorno)
         contexto = _validar_contexto_retorno(etapa, contexto_retorno, dias_validos)
+        passo = _validar_dias_situacao(contexto, dias_situacao)
         _ativar_contexto(con, contexto)
         quando = relogio.agora().isoformat(" ", "seconds")
         return con.execute("""
-            INSERT INTO modelos (nome, etapa, texto, dias_retorno, contexto_retorno, criado_em, atualizado_em)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (nome, etapa, texto, dias_validos, contexto, quando, quando)).lastrowid
+            INSERT INTO modelos (nome, etapa, texto, dias_retorno, contexto_retorno, dias_situacao,
+                                 criado_em, atualizado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (nome, etapa, texto, dias_validos, contexto, passo, quando, quando)).lastrowid
 
 
 def editar_modelo(con: sqlite3.Connection, id: int, dados: dict) -> bool:
     with con:
         con.execute("BEGIN IMMEDIATE")
-        atual = con.execute("SELECT nome, etapa, texto, arquivado, dias_retorno, contexto_retorno FROM modelos WHERE id=?",
-                            (id,)).fetchone()
+        atual = con.execute("""
+            SELECT nome, etapa, texto, arquivado, dias_retorno, contexto_retorno, dias_situacao FROM modelos WHERE id=?
+        """, (id,)).fetchone()
         if atual is None:
             return False
-        nome, etapa, texto, arquivado, dias_retorno, contexto = (dados.get(campo, atual[campo]) for campo in atual.keys())
+        nome, etapa, texto, arquivado, dias_retorno, contexto, passo = (
+            dados.get(campo, atual[campo]) for campo in atual.keys())
         nome, dias_validos = _validar_dados_modelo(con, nome, etapa, texto, arquivado, id, dias_retorno=dias_retorno)
         contexto = _validar_contexto_retorno(etapa, contexto, dias_validos)
+        # Ao deixar de ser um modelo por situação, os dias depois deixam de valer.
+        passo = _validar_dias_situacao(contexto, passo if contexto is not None else None)
         _ativar_contexto(con, contexto)
         con.execute("""
             UPDATE modelos SET nome=?, etapa=?, texto=?, arquivado=?, dias_retorno=?, contexto_retorno=?,
-                               atualizado_em=? WHERE id=?
-        """, (nome, etapa, texto, arquivado, dias_validos, contexto, relogio.agora().isoformat(" ", "seconds"), id))
+                               dias_situacao=?, atualizado_em=? WHERE id=?
+        """, (nome, etapa, texto, arquivado, dias_validos, contexto, passo,
+              relogio.agora().isoformat(" ", "seconds"), id))
         return True

@@ -1,7 +1,7 @@
 """Processamento de respostas recebidas via Evolution/n8n: promoção a Respondeu, descadastro e fila de áudio."""
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from leadflow.automacao import estado as est
 from leadflow.prospeccao import config as cfg_prosp
@@ -169,11 +169,11 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
                 ORDER BY id DESC LIMIT 1
             """, (place_id, destinatario)).fetchone()
             campanha_id = camp[0] if camp else None
-        con.execute("""
+        mensagem_id = con.execute("""
             INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, canal, tipo,
                                    campanha_id, id_externo, destinatario)
             VALUES (?, ?, 'cliente', ?, '', 'evolution', 'recebida', 'evolution', ?, ?, ?, ?)
-        """, (place_id, quando, texto or MIDIAS_RESPOSTA[tipo], tipo, campanha_id, id_externo, destinatario))
+        """, (place_id, quando, texto or MIDIAS_RESPOSTA[tipo], tipo, campanha_id, id_externo, destinatario)).lastrowid
         detalhe = {"id_externo": id_externo} if id_externo else {}
         cfg_prosp.registrar_evento(con, "respondeu", place_id, destinatario, campanha_id, detalhe)
 
@@ -227,7 +227,55 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
             "encontrado": True,
             "repetida": False,
             "place_id": place_id,
+            "mensagem_id": mensagem_id,
             "status": novo_status,
             "descadastro": descadastro,
             "pausou": pausou,
         }
+
+
+def conversa_para_classificar(con, place_id: str, mensagem_id: int, limite: int = 12) -> list[dict] | None:
+    """Conversa até a mensagem recebida, para a IA classificar; None se não há o que classificar."""
+    lead = con.execute("SELECT status, destinatario FROM leads WHERE place_id=?", (place_id,)).fetchone()
+    msg = con.execute("""
+        SELECT tipo FROM mensagens WHERE id=? AND place_id=? AND autor='cliente' AND situacao='recebida'
+    """, (mensagem_id, place_id)).fetchone()
+    if lead is None or msg is None or lead["status"] != "respondeu" or msg["tipo"] != "texto":
+        return None
+    linhas = con.execute("""
+        SELECT autor, texto FROM (
+            SELECT id, autor, texto FROM mensagens
+            WHERE (place_id=? OR (destinatario=? AND destinatario<>'')) AND id<=?
+              AND situacao IN ('enviada', 'recebida')
+            ORDER BY id DESC LIMIT ?
+        ) ORDER BY id
+    """, (place_id, lead["destinatario"] or "", mensagem_id, limite)).fetchall()
+    return [dict(m) for m in linhas]
+
+
+def aplicar_classificacao(con, place_id: str, mensagem_id: int, classe: str, instante: datetime) -> str | None:
+    """Muda o status conforme a IA, só se o lead continua em Respondeu e a conversa não andou depois."""
+    novo = {"interessado": "interessado", "sem_interesse": "sem interesse"}.get(classe)
+    if novo is None:
+        return None
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        lead = con.execute("SELECT status, destinatario, proximo_contato FROM leads WHERE place_id=?",
+                           (place_id,)).fetchone()
+        if lead is None or lead["status"] != "respondeu":
+            return None
+        if con.execute("""
+            SELECT 1 FROM mensagens WHERE id>? AND situacao IN ('enviada', 'recebida')
+              AND (place_id=? OR (destinatario=? AND destinatario<>'')) LIMIT 1
+        """, (mensagem_id, place_id, lead["destinatario"] or "")).fetchone():
+            return None
+        con.execute("UPDATE leads SET status=? WHERE place_id=?", (novo, place_id))
+        if novo == "sem interesse":
+            hoje = instante.date()
+            if not lead["proximo_contato"] or lead["proximo_contato"] <= hoje.isoformat():
+                dias = cfg_prosp.dias_proximo_followup(con, max(1, cfg_prosp.contar_toques(con, place_id)))
+                con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?",
+                            ((hoje + timedelta(days=dias)).isoformat(), place_id))
+        cfg_prosp.registrar_evento(con, "status", place_id, lead["destinatario"] or None,
+                                   detalhe={"de": "respondeu", "para": novo, "origem": "ia"})
+        return novo

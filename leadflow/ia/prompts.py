@@ -141,3 +141,25 @@ transformar visita em mensagem no WhatsApp.
 fica à disposição se mudarem de ideia. Não repita a oferta, não cite preço e não argumente.
 - Interesse: proponha o próximo passo concreto (ex.: mandar o exemplo, pedir logo e fotos ou marcar uma ligação).""" + VERSOES
     return [{"role": "system", "content": SISTEMA_IA}, {"role": "user", "content": ficha + "\n\n" + pedido}]
+
+
+SISTEMA_CLASSIFICAR = """Você lê a conversa de WhatsApp entre um profissional que vende sites para pequenos negócios e o dono de uma empresa, e classifica a ÚLTIMA mensagem do cliente.
+
+Categorias:
+- interessado: quer saber mais, pede preço, exemplo, proposta ou horário, aceita conversar ou mostra vontade clara de seguir.
+- sem_interesse: recusa clara ("não tenho interesse", "não preciso", "já tenho site e estou satisfeito", "não quero").
+- neutro: qualquer outra coisa (cumprimento, dúvida sem sinal de interesse, "vou pensar", "quem é?", mensagem confusa, áudio, imagem).
+
+Na dúvida, escolha neutro. Responda só com um JSON válido, sem texto antes ou depois:
+{"classe": "interessado" | "sem_interesse" | "neutro"}"""
+
+
+def prompt_classificar(historico) -> list[dict]:
+    """historico: mensagens da mais antiga para a mais recente; a última é a do cliente a classificar."""
+    conversa = "\n".join(
+        f"{'Profissional' if m['autor'] == 'eu' else 'Cliente'}: {m['texto']}" for m in historico
+    )
+    return [
+        {"role": "system", "content": SISTEMA_CLASSIFICAR},
+        {"role": "user", "content": "Conversa, da mais antiga para a mais recente:\n" + conversa},
+    ]

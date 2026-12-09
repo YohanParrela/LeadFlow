@@ -69,6 +69,12 @@ document.body.insertAdjacentHTML("beforeend", `
   <div id="mContextoBox" hidden>
     <label for="mContexto">Situação do follow-up</label>
     <select id="mContexto"><option value="">Retorno por dia ou padrão</option></select>
+    <div id="mPassoBox" hidden>
+      <label for="mPasso">Enviar quantos dias depois, se o cliente não responder?</label>
+      <input id="mPasso" type="number" min="1" max="365" value="3" style="max-width:120px">
+      <span class="sub" style="margin-top:6px">Para mandar mais de um follow-up nessa situação, crie uma mensagem para cada prazo
+        (ex.: <b>3, 7 e 15 dias</b>). Os dias contam a partir do envio que abriu a situação.</span>
+    </div>
   </div>
   <div class="dias-box" id="mDiasBox" hidden>
     <label for="mDias">Disparar retorno com quantos dias (após a 1ª mensagem)?</label>

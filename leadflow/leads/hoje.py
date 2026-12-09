@@ -1,5 +1,5 @@
 """Agregação da tela Hoje (central de ação do dia): quentes, retornos, pendências e resumo."""
-from datetime import date, timedelta
+from datetime import timedelta
 
 from leadflow import automacao, config, relogio, vendas
 from leadflow.leads import classificacao
@@ -9,7 +9,7 @@ from leadflow.prospeccao import fila, modelos
 
 def painel_hoje(con) -> dict:
     """Central de ação do dia: leads quentes, retornos de hoje/atrasados, sem interesse e pendências do sistema."""
-    hoje = date.today()
+    hoje = relogio.agora().date()
     hoje_iso = hoje.isoformat()
     amanha_iso = (hoje + timedelta(days=1)).isoformat()
     ordem_quente = {s: i for i, s in enumerate(config.STATUS_QUENTES)}
@@ -123,6 +123,8 @@ def painel_hoje(con) -> dict:
                 "auto_followup_sem_interesse": bool(cfg.get("auto_followup_sem_interesse", True)),
                 "auto_followup_elegiveis": followup_elegiveis,
                 "marcos_retorno": marcos,
+                "situacoes": {contexto: modelos.passos_situacao(lista)
+                              for contexto, lista in modelos.modelos_retorno_contextuais(con).items()},
                 "enviados_hoje": auto["hoje"],
                 "limite_hoje": auto["limite"],
                 "pendentes": pendentes_auto,
@@ -131,3 +133,18 @@ def painel_hoje(con) -> dict:
             },
         },
     }
+
+
+def painel_followups(con) -> dict:
+    """Próximos follow-ups automáticos e problemas, com a ficha de cada lead para abrir o detalhe."""
+    painel = automacao.painel_followups(con, relogio.agora())
+    toques = cfg_prosp.mapa_toques(con)
+    ids = [p["place_id"] for p in painel["proximos"] + painel["atencao"]]
+    fichas = {}
+    for inicio in range(0, len(ids), 500):
+        parte = ids[inicio:inicio + 500]
+        for r in con.execute(f"SELECT * FROM leads WHERE place_id IN ({','.join('?' * len(parte))})", parte):
+            fichas[r["place_id"]] = fila.ficha_lead(r, classificacao.whatsapp) | {"toques": toques.get(r["place_id"], 0)}
+    for p in painel["proximos"] + painel["atencao"]:
+        p["lead"] = fichas.get(p["place_id"])
+    return painel

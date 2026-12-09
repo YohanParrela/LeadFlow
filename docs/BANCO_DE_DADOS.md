@@ -1,4 +1,4 @@
-# Banco de Dados (SQLite v8)
+# Banco de Dados (SQLite v9)
 
 O LeadFlow armazena todo o estado persistente em um único arquivo SQLite local (`dados/leads.db`, ignorado no Git). Áudios ficam em `dados/audios/` e backups em `dados/backups/`. Na inicialização, `db.mover_dados_da_raiz()` move `leads.db` (com `-wal`/`-shm`), `audios/` e `backups/` da raiz antiga para `dados/`, sem sobrescrever nada que já exista lá.
 
@@ -17,7 +17,7 @@ Na inicialização (`leadflow/servidor.py`), `db.fazer_backup(manter=7)` cria `d
 
 ---
 
-## 2. Diagrama Entidade-Relacionamento (v8)
+## 2. Diagrama Entidade-Relacionamento (v9)
 
 ```mermaid
 erDiagram
@@ -65,6 +65,7 @@ erDiagram
         TEXT texto
         INTEGER dias_retorno "1..365 ou NULL"
         TEXT contexto_retorno "abordagem | audio | previa | proposta | NULL"
+        INTEGER dias_situacao "1..365 ou NULL (= 3); só com contexto_retorno"
         INTEGER arquivado
     }
     audios {
@@ -153,11 +154,16 @@ Tabelas auxiliares (sem FK):
 ---
 
 A partir da v8, os novos registros em `mensagens` guardam o número no momento da conversa.
-`contexto_followup` identifica o envio que inicia a espera de 3 dias, `proximo_contato_anterior`
+`contexto_followup` identifica o envio que abre a situação de follow-up, `proximo_contato_anterior`
 permite restaurar a data ao desfazer uma marcação e `followup_encerrado` registra que a conversa
 avançou enquanto a confirmação automática estava em trânsito. Em `fila`, `followup_origem_id`
 vincula a reserva ao envio que a originou, `followup_liberado` controla a autorização única
 antes do disparo e `conversa_ate_id` registra o histórico conhecido ao reservar abordagem ou áudio.
+
+A partir da v9, uma situação pode ter vários follow-ups: `modelos.dias_situacao` guarda em quantos dias
+depois do envio de origem cada modelo sai (NULL vale 3) e a reserva grava esse passo em `fila.dias_retorno`.
+O índice único `idx_fila_followup_origem_passo (followup_origem_id, dias_retorno)` impede reservar o mesmo
+passo duas vezes; o maior passo com `estado='enviado'` diz em que ponto da sequência a situação está.
 
 ## 4. Histórico de Migrações (`leadflow/migracoes.py`)
 
@@ -172,16 +178,17 @@ antes do disparo e `conversa_ate_id` registra o histórico conhecido ao reservar
 | `6` | `dias_retorno` em `modelos`, `fila` e `mensagens` (follow-up por marcos de dias). |
 | `7` | Recriação de `fila` adicionando `tipo='audio'`, `audio_id`, `audio_preparado` e atualizando `idx_fila_campanha_dest` para `(campanha_id, destinatario, tipo)`; adiciona `mensagens.etapa`. |
 | `8` | Modelos por situação, referência do envio de origem e checagem de follow-up antes do disparo. Registros antigos conservam a cadência anterior. |
+| `9` | `modelos.dias_situacao` (vários follow-ups por situação); reservas por situação já existentes recebem o passo 3; `idx_fila_followup_origem` vira `idx_fila_followup_origem_passo (followup_origem_id, dias_retorno)`. |
 
 ---
 
-## 5. Como Adicionar uma Nova Migração (v8+) com Segurança
+## 5. Como Adicionar uma Nova Migração (v10+) com Segurança
 
-1. **Nunca edite `ESQUEMA_V1`..`ESQUEMA_V7`** nem funções de migrações já publicadas.
-2. Crie `ESQUEMA_V9 = """..."""` em `leadflow/migracoes.py` e incremente `VERSAO_BANCO = 8`.
+1. **Nunca edite `ESQUEMA_V1`..`ESQUEMA_V9`** nem funções de migrações já publicadas.
+2. Crie `ESQUEMA_V10 = """..."""` em `leadflow/migracoes.py` e incremente `VERSAO_BANCO = 10`.
 3. Em `migrar()`, adicione um bloco idêntico aos existentes:
    ```python
-   if versao < 8 <= VERSAO_BANCO:
+   if versao < 10 <= VERSAO_BANCO:
        with con:
            con.execute("BEGIN IMMEDIATE")
            if con.execute("PRAGMA user_version").fetchone()[0] < 9:

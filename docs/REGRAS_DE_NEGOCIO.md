@@ -51,6 +51,7 @@ Transições automáticas importantes:
 - **Resposta recebida (`/api/auto/resposta`):**
   - Se for **descadastro** (`eh_descadastro()`): grava `destinatarios.contato = 'negada'`, bloqueia itens pendentes (e áudios abertos com `audio_preparado=0`), e se `status != 'vendido'` muda para `sem interesse` com `proximo_contato = ''` ("Sem retorno").
   - Se **não** for descadastro: promove `novo | contatado | sem interesse → respondeu`, puxa `proximo_contato = hoje` (se não for `vendido` e estiver vazio ou no futuro) e bloqueia itens pendentes de `abordagem` desse destinatário.
+  - **Classificação pela IA (opcional, `ia_classificar_respostas`, padrão desligado, exige `RIVER_API_KEY`):** quando a resposta de texto deixa o lead em `respondeu`, uma thread em segundo plano (`automacao_api.classificar_resposta`) manda as últimas 12 mensagens para a IA, que devolve `interessado`, `sem_interesse` ou `neutro` (na dúvida, `neutro`). `interessado → interessado`; `sem_interesse → sem interesse` com retorno agendado como na marcação manual; `neutro` ou formato inválido não muda nada. A mudança só é aplicada se o lead continua em `respondeu` e nenhuma mensagem nova chegou ou saiu depois (`respostas.aplicar_classificacao`), e gera evento `status` com `origem: "ia"`. Falha da IA é ignorada: a resposta já ficou registrada. Descadastro continua sendo detectado só pelas palavras-chave.
 - **Mudança manual para `sem interesse` (`atualizar_lead`):** se o payload não trouxer `proximo_contato` explícito e o lead estiver sem retorno ou vencido, agenda automaticamente via `dias_proximo_followup`. Passar `proximo_contato: ""` explicitamente desativa retornos futuros ("Sem retorno").
 - **Mudança para `vendido` (`atualizar_lead`):** exige `venda` válida no payload ou registro prévio em `vendas`; caso contrário levanta `VendaInvalida("venda_sem_valor")` sem alterar o status.
 
@@ -161,25 +162,36 @@ Nota: qualquer confirmação nova em `automacao.confirmar()` zera `falhas_seguid
 
 ---
 
-## 7. Cadência e Follow-up Automático (`modelos.py`, `disparo.py`)
+## 7. Cadência e Follow-up Automático (`automacao/followup.py`, `modelos.py`, `disparo.py`)
+
+Uma única avaliação (`automacao/followup.py`) decide a reserva do disparo, a revalidação antes do envio
+e a previsão mostrada na tela (`GET /api/followups`, `GET /api/leads/<id>/followup`). Por isso o que a
+tela diz que vai sair hoje é exatamente o que o disparo reserva; `test_previsao_bate_com_o_que_o_disparo_reserva_a_cada_dia`
+garante isso.
 
 ### Follow-up por situação
 
-- Cada primeira abordagem, áudio confirmado, prévia marcada ou proposta marcada pode gerar um follow-up após **3 dias corridos**. A mensagem sai pela fila do chip na janela configurada.
-- O primeiro modelo por situação cadastrado na Biblioteca inicia o registro contextual das próximas abordagens e dos próximos áudios. A confirmação manual de prévia ou proposta registra sua situação imediatamente. Envios anteriores continuam na cadência abaixo.
-- Uma resposta registrada ou um novo envio encerra a espera da situação anterior. Quando uma resposta ou um avanço chega durante uma reserva de abordagem/áudio, a confirmação tardia preserva o andamento da conversa.
-- O follow-up usa um modelo ativo da situação. Se faltar modelo compatível, a situação aguarda. A reserva só é liberada uma vez, após conferir a elegibilidade e a versão do texto imediatamente antes do envio.
-- Reserva incerta exige resolução manual. Uma reserva cancelada antes da liberação, uma falha conhecida antes de enviar ou a confirmação manual de que o envio incerto não saiu permitem nova reserva quando a situação continuar devida.
-- `Sem retorno`, descadastro, status vendido/sem interesse, limites e pausas do chip impedem o envio por situação. Adiar mantém o retorno bloqueado até a nova data.
+- Situações: primeira mensagem (`abordagem`), áudio confirmado (`audio`), prévia marcada (`previa`) e proposta marcada (`proposta`).
+- **Vários follow-ups por situação:** cada modelo da situação tem `dias_situacao` (em quantos dias depois do envio que abriu a situação ele sai; vazio = 3). Ex.: modelos de proposta com 3, 7 e 15 dias mandam três follow-ups. O próximo passo é o menor prazo maior que o último já enviado; depois do último, `proximo_contato` fica vazio e a sequência acaba.
+- **Data prevista** = o maior entre: envio de origem + passo, `proximo_contato` (adiar empurra a data) e o dia seguinte ao `ultimo_contato` (nunca dois toques no mesmo dia).
+- **Só abre a situação quem tem modelo:** a primeira mensagem e o áudio só registram `contexto_followup` quando existe modelo ativo daquela situação. Sem modelo, o envio segue a cadência por dia ou o modelo padrão. Prévia e proposta são sempre registradas.
+- **Status permitido por situação:** primeira mensagem → só `contatado` (mudar o status na mão, ex.: para Interessado depois de uma ligação, encerra a espera); áudio → `contatado` ou `respondeu`; prévia e proposta → `contatado`, `respondeu`, `interessado` ou `negociando`.
+- Uma resposta registrada ou um novo envio (que não seja o próprio follow-up) encerra a situação anterior. Quando uma resposta ou um avanço chega durante uma reserva de abordagem/áudio, a confirmação tardia preserva o andamento da conversa.
+- O follow-up usa um modelo ativo do passo. Versões que usam um dado que o lead não tem (`{cidade}` vazio, por exemplo) ficam de fora; se nenhuma serve, o lead aparece em "deviam receber, mas não vão" na tela Hoje (`campo_faltando`) e não conta como pronto.
+- Se a situação ficar sem nenhum modelo ativo (arquivado), o lead volta para os retornos por dia/modelo padrão quando eles o cobrem; se não cobrem, aparece como `sem_modelo` na tela Hoje.
+- A reserva só é liberada uma vez, após conferir de novo que o mesmo passo continua devido e que o texto continua valendo, imediatamente antes do envio.
+- Reserva incerta exige resolução manual. Uma reserva cancelada antes da liberação, uma falha conhecida antes de enviar ou a confirmação manual de que o envio incerto não saiu permitem nova reserva do mesmo passo quando a situação continuar devida. Número sem WhatsApp trava a situação.
+- `Sem retorno` (cancelar na tela Hoje ou no detalhe do lead), descadastro, status fora do permitido, nota/avaliações mínimas, limites e pausas do chip impedem o envio.
 
-### Cadência dos envios antigos
+### Retornos por dia e modelo padrão (leads sem situação com modelo)
 
-A automação usa um dos dois modos abaixo para os envios que seguem a cadência antiga.
+Para envios anteriores ao follow-up por situação, e para situações sem modelo ativo, a automação usa um dos dois modos abaixo.
 
 ### Modo 1 — Marcos por dia (preferencial, quando existem modelos `etapa='retorno'` ativos com `dias_retorno`)
 - Ex.: modelos cadastrados para `3`, `5`, `7`, `15`, `30` dias.
 - Conta dias a partir de `data_primeira_abordagem(con, place_id, destinatario)`.
 - Elegíveis: `status='contatado'` (sem nenhuma mensagem recebida do cliente) ou `status='sem interesse'` (quando `auto_followup_sem_interesse=True`).
+- Vale para quem não tem situação aberta com modelo ativo. Os toques contam as mensagens enviadas para o mesmo número, mesmo em outro lead.
 - **Travas obrigatórias:**
   - `proximo_contato <> ''` e `proximo_contato <= hoje` ("Sem retorno" e adiamentos bloqueiam o envio).
   - `destinatarios.contato <> 'negada'` e `atende_minimo(lead, config)`.

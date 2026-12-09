@@ -24,18 +24,38 @@ async function garantirFixa() {
   localStorage.setItem("fixaNaBiblioteca", "1");
 }
 
+const PASSO_SITUACAO_PADRAO = 3;
+const passoSituacao = m => m.dias_situacao ?? PASSO_SITUACAO_PADRAO;
+let passosPorSituacao = {};
+
+// próximo prazo sugerido ao adicionar mais um follow-up na situação (3, 7, 15, 30...)
+function sugerirPasso(contexto) {
+  const usados = passosPorSituacao[contexto] || [];
+  return [3, 7, 15, 30].find(d => !usados.includes(d)) ?? Math.max(...usados) + 15;
+}
+
 function renderizarSequenciaRetornos(retornosAtivos) {
-  $("bContextos").replaceChildren(
-    el("span", {textContent:"Follow-ups por situação · 3 dias"}),
-    ...Object.entries(CONTEXTOS_RETORNO).map(([contexto, rotulo]) => {
-      const m = retornosAtivos.find(modelo => modelo.contexto_retorno === contexto);
-      return el("button", {
-        type:"button", className:"seq-chip" + (m ? " ativo" : ""),
-        textContent:(m ? "✓ " : "+ ") + rotulo,
-        onclick:() => editarModelo(m, "retorno", null, contexto),
-      });
-    }),
-  );
+  passosPorSituacao = {};
+  const chips = Object.entries(CONTEXTOS_RETORNO).flatMap(([contexto, rotulo]) => {
+    const doCtx = retornosAtivos.filter(m => m.contexto_retorno === contexto)
+      .sort((a, b) => passoSituacao(a) - passoSituacao(b) || a.id - b.id);
+    passosPorSituacao[contexto] = doCtx.map(passoSituacao);
+    return [
+      ...doCtx.map(m => el("button", {
+        type:"button", className:"seq-chip ativo",
+        title:`Editar "${m.nome}" (sai ${passoSituacao(m)} dias depois, se não responder)`,
+        textContent:`✓ ${rotulo} · ${passoSituacao(m)}d`,
+        onclick:() => editarModelo(m),
+      })),
+      el("button", {
+        type:"button", className:"seq-chip",
+        title: doCtx.length ? `Adicionar mais um follow-up para ${rotulo}` : `Criar o follow-up de ${rotulo}`,
+        textContent:`+ ${rotulo}`,
+        onclick:() => editarModelo(null, "retorno", null, contexto),
+      }),
+    ];
+  });
+  $("bContextos").replaceChildren(el("span", {textContent:"Follow-ups por situação:"}), ...chips);
   const porDia = new Map();
   for (const m of retornosAtivos) {
     if (m.dias_retorno != null && !porDia.has(m.dias_retorno)) porDia.set(m.dias_retorno, m);
@@ -174,7 +194,7 @@ async function carregarBiblioteca() {
 }
 
 function rotuloEtapaModelo(m) {
-  if (m.contexto_retorno) return `Follow-up · ${CONTEXTOS_RETORNO[m.contexto_retorno]}`;
+  if (m.contexto_retorno) return `Follow-up · ${CONTEXTOS_RETORNO[m.contexto_retorno]} · ${passoSituacao(m)} dias`;
   if (m.etapa === "retorno" && m.dias_retorno != null) return `Retorno · ${m.dias_retorno} ${m.dias_retorno === 1 ? "dia" : "dias"}`;
   return ETAPAS[m.etapa] || m.etapa;
 }
@@ -206,6 +226,7 @@ function sincronizarDiasModelo() {
   const ehRetorno = $("mEtapa").value === "retorno";
   $("mContextoBox").hidden = !ehRetorno;
   $("mDiasBox").hidden = !ehRetorno || Boolean($("mContexto").value);
+  $("mPassoBox").hidden = !ehRetorno || !$("mContexto").value;
   const val = $("mDias").value.trim();
   $("mDiasChips").querySelectorAll("button[data-dia]").forEach(b => {
     b.setAttribute("aria-pressed", b.dataset.dia === val);
@@ -234,7 +255,9 @@ function editarModelo(m = null, etapa = "abordagem", diaPreset = null, contexto 
   $("mContexto").value = m?.contexto_retorno || contexto;
   const diaIni = m ? (m.dias_retorno ?? "") : (diaPreset ?? "");
   $("mDias").value = diaIni === "" || diaIni == null ? "" : String(diaIni);
-  $("mNome").value = m?.nome || (contexto ? `Follow-up · ${CONTEXTOS_RETORNO[contexto]}` : (diaIni ? `Retorno ${diaIni} dias` : ""));
+  const passoIni = m ? passoSituacao(m) : contexto ? sugerirPasso(contexto) : PASSO_SITUACAO_PADRAO;
+  $("mPasso").value = String(passoIni);
+  $("mNome").value = m?.nome || (contexto ? `Follow-up · ${CONTEXTOS_RETORNO[contexto]} · ${passoIni}d` : (diaIni ? `Retorno ${diaIni} dias` : ""));
   $("mTexto").value = m?.texto || "";
   $("mErro").textContent = "";
   sincronizarDiasModelo();
@@ -283,6 +306,16 @@ $("mForm").onsubmit = async ev => {
     }
   } else {
     dados.dias_retorno = null;
+  }
+  dados.dias_situacao = null;
+  if (dados.contexto_retorno) {
+    const passo = Number($("mPasso").value);
+    if (!Number.isInteger(passo) || passo < 1 || passo > 365) {
+      $("mErro").textContent = "Informe em quantos dias o follow-up sai, entre 1 e 365.";
+      $("mPasso").focus();
+      return;
+    }
+    dados.dias_situacao = passo;
   }
   if (!dados.nome) { $("mErro").textContent = "Dê um nome para a mensagem."; $("mNome").focus(); return; }
   if (!dados.texto.trim()) { $("mErro").textContent = "Escreva o texto da mensagem."; $("mTexto").focus(); return; }

@@ -171,6 +171,7 @@ function seletorStatus(l) {
       if (detLead === l && $("detProx")) $("detProx").value = l.proximo_contato;
       aviso(`Follow-up marcado para ${dataBr(l.proximo_contato)} (+${passo}d).`);
     }
+    if (detLead === l) window.carregarPrevisaoFollowup?.(l);
     atualizar();
   };
   return st;

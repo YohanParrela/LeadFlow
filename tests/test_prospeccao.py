@@ -301,7 +301,7 @@ class TesteMigracao(BancoTemporario):
                 INSERT INTO modelos (nome, etapa, texto, dias_retorno, criado_em, atualizado_em)
                 VALUES ('Antigo', 'retorno', 'Retorno antigo', 7, '', '')
             """)
-        with closing(db.conectar()) as con:
+        with mock.patch.object(migracoes, "VERSAO_BANCO", 8), closing(db.conectar()) as con:
             self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 8)
             self.assertEqual(tuple(con.execute("SELECT texto, contexto_followup FROM mensagens").fetchone()),
                              ("Original", None))
@@ -311,6 +311,35 @@ class TesteMigracao(BancoTemporario):
             self.assertFalse(con.execute("PRAGMA foreign_key_check").fetchall())
         with closing(sqlite3.connect(self.pasta / "backups" / "leads.db.antes-v8")) as copia:
             self.assertEqual(copia.execute("PRAGMA user_version").fetchone()[0], 7)
+
+    def test_migracao_v9_guarda_o_passo_dos_followups_ja_reservados(self):
+        with mock.patch.object(migracoes, "VERSAO_BANCO", 8), closing(db.conectar()) as con, con:
+            con.execute("INSERT INTO leads (place_id, destinatario) VALUES ('a', '5511999990000')")
+            origem = con.execute("""
+                INSERT INTO mensagens (place_id, autor, situacao, texto, destinatario, contexto_followup)
+                VALUES ('a', 'eu', 'enviada', 'Proposta', '5511999990000', 'proposta')
+            """).lastrowid
+            con.execute("""
+                INSERT INTO fila (place_id, destinatario, ordem, estado, tipo, automatico, followup_origem_id)
+                VALUES ('a', '5511999990000', 0, 'enviado', 'followup', 1, ?)
+            """, (origem,))
+            con.execute("""
+                INSERT INTO modelos (nome, etapa, texto, contexto_retorno, criado_em, atualizado_em)
+                VALUES ('Proposta', 'retorno', 'Viu a proposta?', 'proposta', '', '')
+            """)
+        with closing(db.conectar()) as con:
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 9)
+            self.assertEqual(con.execute("SELECT dias_retorno FROM fila").fetchone()[0], 3)
+            self.assertIsNone(con.execute("SELECT dias_situacao FROM modelos").fetchone()[0])
+            with self.assertRaises(sqlite3.IntegrityError), con:
+                con.execute("""
+                    INSERT INTO fila (place_id, destinatario, ordem, estado, tipo, automatico,
+                                      followup_origem_id, dias_retorno)
+                    VALUES ('a', '5511999990000', 0, 'aberto', 'followup', 1, ?, 3)
+                """, (origem,))
+            with self.assertRaises(sqlite3.IntegrityError), con:
+                con.execute("UPDATE modelos SET contexto_retorno=NULL, dias_situacao=7")
+        self.assertTrue((self.pasta / "backups" / "leads.db.antes-v9").exists())
 
     def test_backup_antes_da_migracao_inclui_wal_e_nao_sobrescreve(self):
         self.banco_antigo()

@@ -139,6 +139,8 @@ function cartaoTarefa(l, tipo) {
   const clsCard = "tarefa" + (tipo === "fria" ? " fria" : atrasado ? " atrasada" : tipo === "quente" ? " quente" : "");
   const passo = diasCadenciaLead(l);
   const infoToques = resumoToques(l);
+  const fu = dadosHoje?.followups;
+  const auto = fu?.ativo ? (fu.proximos || []).find(p => p.place_id === l.place_id) : null;
   const botoesExtra = [];
   if (atrasado || ehHoje || !d) {
     botoesExtra.push(el("button", {
@@ -161,7 +163,12 @@ function cartaoTarefa(l, tipo) {
       infoToques && el("span", {className: "tarefa-toques", textContent: infoToques}),
       l.observacao && el("span", {className: "tarefa-obs", textContent: l.observacao, title: l.observacao}))),
     el("div", {className: "tarefa-meta"},
-      l.proximo_marco != null && el("span", {
+      auto && el("span", {
+        className: "tarefa-marco auto",
+        title: auto.texto + " Se você mandar antes pelo WhatsApp e confirmar, o automático não sai.",
+        textContent: auto.data <= hoje ? "Automático hoje" : `Automático ${quando(auto.data).toLowerCase()}`,
+      }),
+      !auto && l.proximo_marco != null && el("span", {
         className: "tarefa-marco",
         title: `Mensagem de retorno configurada para ${l.proximo_marco} dias após a 1ª abordagem`,
         textContent: `Retorno ${l.proximo_marco}d`,
@@ -176,6 +183,78 @@ function cartaoTarefa(l, tipo) {
         type: "button", className: "btn icone", ariaLabel: "Detalhes de " + l.nome, title: "Detalhes",
         onclick: () => abrirDetalhe(l),
       }, ico("mais"))));
+}
+
+// ---- follow-ups automáticos: quem vai receber, quando e por quê (GET /api/followups)
+const ROTULO_SITUACAO = {abordagem: "1ª mensagem", audio: "Áudio", previa: "Prévia", proposta: "Proposta"};
+let mostrarTodosFollowups = false;
+
+async function cancelarFollowup(l, nome) {
+  const antes = l.proximo_contato || "";
+  if (!await salvar(l.place_id, {proximo_contato: ""})) return;
+  l.proximo_contato = "";
+  aviso(`Follow-up automático de ${nome} cancelado.`, {
+    acao: {rotulo: "Desfazer", fn: async () => { if (await salvar(l.place_id, {proximo_contato: antes})) atualizar(); }},
+    segundos: 10,
+  });
+  atualizar();
+}
+
+function etiquetaFollowup(p) {
+  if (p.sistema === "situacao") {
+    const ordem = p.total > 1 ? ` · ${p.indice}º de ${p.total}` : "";
+    return `${ROTULO_SITUACAO[p.situacao] || p.situacao} + ${p.passo}d${ordem}`;
+  }
+  if (p.sistema === "marcos") return `Retorno ${p.passo}d`;
+  return "Retorno padrão";
+}
+
+function linhaFollowup(p) {
+  const l = p.lead || {place_id: p.place_id, nome: p.nome};
+  return el("li", {className: "fu-linha"},
+    el("div", {className: "fu-info"},
+      el("div", {className: "fu-topo"},
+        el("button", {type: "button", className: "nome", textContent: p.nome || l.nome, title: "Abrir o lead",
+          onclick: () => p.lead && abrirDetalhe(p.lead)}),
+        p.vai && el("span", {className: "tarefa-marco", textContent: etiquetaFollowup(p)})),
+      el("span", {className: "sub", textContent: p.texto})),
+    p.vai
+      ? el("button", {type: "button", className: "btn suave", textContent: "Cancelar",
+          title: "Não mandar este follow-up automático (o lead fica Sem retorno; dá para desfazer)",
+          onclick: () => cancelarFollowup(l, p.nome || l.nome)})
+      : el("button", {type: "button", className: "btn suave", textContent: "Biblioteca",
+          title: "Criar ou ajustar o modelo de follow-up", onclick: () => irPara("biblioteca")}));
+}
+
+function blocoFollowups(fu) {
+  if (!fu) return null;
+  const proximos = fu.proximos || [], atencao = fu.atencao || [];
+  if (!proximos.length && !atencao.length) return null;
+  const porDia = new Map();
+  const visiveis = mostrarTodosFollowups ? proximos : proximos.slice(0, 40);
+  for (const p of visiveis) {
+    const dia = p.data <= fu.hoje ? fu.hoje : p.data;
+    if (!porDia.has(dia)) porDia.set(dia, []);
+    porDia.get(dia).push(p);
+  }
+  const dica = !fu.ativo
+    ? `Desligado em Ajustes${fu.pausa ? ` (${MOTIVOS_PAUSA_HOJE[fu.pausa] || fu.pausa})` : ""}: nada disso sai sozinho até você ligar.`
+    : `O que o disparo vai mandar sozinho nos próximos ${fu.dias} dias, se o cliente não responder antes.`;
+  return el("section", {className: "bloco-hoje", id: "blocoFollowups"},
+    el("div", {className: "bloco-topo"},
+      el("h2", {}, el("span", {className: "dot retorno"}), "Follow-ups automáticos"),
+      el("span", {className: "qtd", textContent: String(proximos.length)}),
+      el("span", {className: "dica" + (fu.ativo ? "" : " alerta-fu"), textContent: dica})),
+    atencao.length && el("div", {className: "pendencias fu-atencao"},
+      el("div", {className: "pendencias-tit"},
+        `${atencao.length} ${atencao.length === 1 ? "lead devia receber follow-up, mas não vai" : "leads deviam receber follow-up, mas não vão"}`),
+      el("ul", {className: "fu-lista"}, ...atencao.map(linhaFollowup))),
+    ...[...porDia].map(([dia, itens]) => el("div", {className: "fu-dia"},
+      el("h3", {className: "fu-dia-tit", textContent: `${quando(dia)} · ${itens.length}`}),
+      el("ul", {className: "fu-lista"}, ...itens.map(linhaFollowup)))),
+    proximos.length > visiveis.length && el("button", {type: "button", className: "link",
+      textContent: `Mostrar todos (${proximos.length})`,
+      onclick: () => { mostrarTodosFollowups = true; renderizarHoje(dadosHoje); }}));
 }
 
 function montarPendencias(p) {
@@ -247,8 +326,10 @@ function renderizarHoje(d) {
   const corChip = disp.conexao === "open" ? "ok" : disp.conexao === "connecting" ? "medio" : "ruim";
   const txtChip = disp.conexao === "open" ? "Chip conectado" : disp.conexao === "connecting" ? "Chip conectando" : "Chip desconectado";
   const marcos = disp.marcos_retorno || d.marcos_retorno || [];
+  const temSituacao = Object.keys(disp.situacoes || {}).length > 0;
+  const modoFu = [temSituacao && "por situação", marcos.length && marcos.map(x => `${x}d`).join("/")].filter(Boolean).join(" + ") || "padrão";
   const txtFu = disp.auto_followup_ativo
-    ? `follow-up auto (${marcos.length ? marcos.map(x => `${x}d`).join("/") : "padrão"}${disp.auto_followup_elegiveis ? ` · ${disp.auto_followup_elegiveis} pronto(s)` : ""})`
+    ? `follow-up auto (${modoFu}${disp.auto_followup_elegiveis ? ` · ${disp.auto_followup_elegiveis} pronto(s)` : ""})`
     : (marcos.length ? `retornos ${marcos.map(x => `${x}d`).join("/")} (desligado)` : "");
   const partesDisp = [
     disp.campanhas_ativas
@@ -290,7 +371,9 @@ function renderizarHoje(d) {
       el("div", {className: "lista-tarefas"}, ...d.quentes.map(l => cartaoTarefa(l, "quente")))));
   }
   if (d.retornos.length) {
-    const dicaRet = marcos.length
+    const dicaRet = d.followups?.ativo && (temSituacao || marcos.length)
+      ? "Os marcados como Automático saem sozinhos pelo chip; os outros são com você"
+      : marcos.length
       ? `Retornos por dia configurados: ${marcos.map(x => `${x}d`).join(", ")}`
       : modelosRetorno.length
         ? `Usando modelo "${modelosRetorno[0].nome}" no WhatsApp`
@@ -300,7 +383,7 @@ function renderizarHoje(d) {
         el("h2", {}, el("span", {className: "dot retorno"}), "Follow-ups de hoje"),
         el("span", {className: "qtd", textContent: String(d.retornos.length)}),
         el("span", {className: "dica", textContent: dicaRet}),
-        !marcos.length && el("button", {type: "button", className: "link", textContent: "Configurar retornos", onclick: () => irPara("biblioteca")})),
+        !marcos.length && !temSituacao && el("button", {type: "button", className: "link", textContent: "Configurar retornos", onclick: () => irPara("biblioteca")})),
       el("div", {className: "lista-tarefas"}, ...d.retornos.map(l => cartaoTarefa(l, "retorno")))));
   }
   if (d.sem_interesse.length) {
@@ -334,19 +417,22 @@ function renderizarHoje(d) {
         d.resumo.novos_com_zap && el("button", {type: "button", className: "btn primario", textContent: "Prospectar próximo novo", onclick: iniciarFilaNovos}),
         el("button", {type: "button", className: "btn", textContent: "Ver todos os leads", onclick: () => irPara("leads")}))));
   }
+  const fu = blocoFollowups(d.followups);
+  if (fu) blocos.push(fu);
   $("hojeBlocos").replaceChildren(...blocos);
 }
 
 window.carregarHoje = async function carregarHoje() {
   const pedido = ++pedidoHoje;
   try {
-    const [d] = await Promise.all([
+    const [d, followups] = await Promise.all([
       fetch("/api/hoje").then(r => r.json()),
+      fetch("/api/followups").then(r => r.ok ? r.json() : null).catch(() => null),
       recarregarModelosRetorno(),
       carregarAbordados(),
     ]);
     if (pedido !== pedidoHoje) return;
-    renderizarHoje(d);
+    renderizarHoje({...d, followups});
   } catch {
     if (pedido === pedidoHoje) $("hojeSub").textContent = "Não foi possível carregar as tarefas de hoje.";
   }

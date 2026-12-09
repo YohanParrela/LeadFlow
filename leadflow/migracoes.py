@@ -4,7 +4,7 @@ from typing import Callable
 
 from leadflow import vendas
 
-VERSAO_BANCO = 8
+VERSAO_BANCO = 9
 
 ESQUEMA_V1 = """
 ALTER TABLE leads ADD COLUMN destinatario TEXT DEFAULT '';
@@ -195,6 +195,19 @@ CREATE INDEX idx_mensagens_destinatario_id ON mensagens(destinatario, id) WHERE 
 CREATE UNIQUE INDEX idx_fila_followup_origem ON fila(followup_origem_id) WHERE followup_origem_id IS NOT NULL;
 """
 
+
+# v9: vários follow-ups por situação (ex.: 3, 7 e 15 dias depois da proposta).
+# `dias_situacao` guarda o passo do modelo; NULL vale como o passo padrão de 3 dias.
+# Cada reserva guarda o passo em `fila.dias_retorno`; a unicidade passa a ser por envio de origem + passo.
+ESQUEMA_V9 = """
+ALTER TABLE modelos ADD COLUMN dias_situacao INTEGER CHECK (
+    dias_situacao IS NULL OR (contexto_retorno IS NOT NULL AND dias_situacao BETWEEN 1 AND 365));
+UPDATE fila SET dias_retorno=3 WHERE followup_origem_id IS NOT NULL AND dias_retorno IS NULL;
+DROP INDEX idx_fila_followup_origem;
+CREATE UNIQUE INDEX idx_fila_followup_origem_passo ON fila(followup_origem_id, dias_retorno)
+    WHERE followup_origem_id IS NOT NULL
+"""
+
 def _aplicar_esquema(con: sqlite3.Connection, esquema: str) -> None:
     # executescript confirmaria a transação antes de executar o esquema.
     for instrucao in esquema.strip().rstrip(";").split(";"):
@@ -275,3 +288,9 @@ def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> 
             if con.execute("PRAGMA user_version").fetchone()[0] < 8:
                 _aplicar_esquema(con, ESQUEMA_V8)
                 con.execute("PRAGMA user_version=8")
+    if versao < 9 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 9:
+                _aplicar_esquema(con, ESQUEMA_V9)
+                con.execute("PRAGMA user_version=9")

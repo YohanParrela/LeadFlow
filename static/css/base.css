@@ -119,6 +119,22 @@ h1 { font-size:30px; font-weight:800; margin:0; letter-spacing:-.03em; line-heig
 .tarefa-quando { font-size:13px; font-weight:600; padding:4px 10px; border-radius:20px; background:var(--lateral); color:var(--suave); white-space:nowrap; }
 .tarefa-quando.hoje { background:var(--azul-claro); color:var(--azul); }
 .tarefa-quando.atrasado { background:#FEF2F2; color:var(--perigo); }
+.tarefa-marco.auto { background:#ECFDF5; color:#047857; }
+.fu-dia { margin:14px 0 0; }
+.fu-dia-tit { font-size:13px; font-weight:700; color:var(--suave, #64748B); margin:0 0 6px; }
+.fu-lista { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+.fu-linha { display:flex; align-items:center; justify-content:space-between; gap:12px; background:#fff; border:1px solid var(--linha); border-radius:var(--r-cartao); padding:10px 14px; }
+.fu-info { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.fu-topo { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.fu-linha .nome { font-weight:700; background:none; border:0; padding:0; cursor:pointer; color:var(--tinta); text-align:left; }
+.fu-linha .btn { padding:6px 12px; font-size:13px; flex:none; }
+.fu-atencao { margin:10px 0 4px; }
+.alerta-fu { color:#B45309; font-weight:600; }
+.fu-previsao { border:1px solid var(--linha); border-radius:var(--r-cartao); padding:10px 12px; font-size:14px; display:flex; flex-direction:column; gap:8px; }
+.fu-previsao.vai { background:#EFF6FF; border-color:#BFDBFE; }
+.fu-previsao.nao { background:#F8FAFC; }
+.fu-previsao.atencao { background:#FFFBEB; border-color:#FDE68A; }
+.fu-previsao .botoes { display:flex; gap:8px; flex-wrap:wrap; margin:0; }
 .tarefa-marco { font-size:12px; font-weight:700; padding:3px 9px; border-radius:20px; background:#EFF6FF; color:#1D4ED8; white-space:nowrap; }
 .btn.suave { padding:6px 10px; font-size:12.5px; color:var(--suave); background:transparent; border-color:var(--campo); border-radius:8px; }
 .btn.suave:hover { color:var(--tinta); background:var(--lateral); }
@@ -335,6 +351,7 @@ kbd { font:600 11px/1 inherit; padding:3px 6px; border:1px solid currentColor; b
   .tarefa .acoes { justify-content:stretch; }
   .tarefa .acoes .btn.zap { flex:1; }
   .pendencias li { flex-direction:column; align-items:flex-start; }
+  .fu-linha { flex-direction:column; align-items:flex-start; }
   .filtros, .filtros-leads { grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
   .tabela { overflow:visible; background:none; box-shadow:none; border-radius:0; }
   table, tbody { display:block; }

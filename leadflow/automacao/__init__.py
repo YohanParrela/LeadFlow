@@ -1,5 +1,5 @@
 """Domínio de automação (disparo via Evolution/n8n, respostas, estado do chip e follow-up automático)."""
-from leadflow.automacao import disparo, estado, respostas
+from leadflow.automacao import disparo, estado, followup, respostas
 from leadflow.automacao.disparo import (
     confirmar,
     contar_elegiveis_followup,
@@ -21,12 +21,18 @@ from leadflow.automacao.estado import (
     registrar_conexao,
     sortear_proximo_envio,
 )
-from leadflow.automacao.respostas import eh_descadastro, registrar_resposta
+from leadflow.automacao.followup import painel_followups, previsao_lead
+from leadflow.automacao.respostas import (
+    aplicar_classificacao,
+    conversa_para_classificar,
+    eh_descadastro,
+    registrar_resposta,
+)
 
 __all__ = [
-    "disparo", "estado", "respostas",
-    "confirmar", "contar_elegiveis_followup", "dentro_da_janela", "eh_descadastro",
+    "disparo", "estado", "followup", "respostas",
+    "aplicar_classificacao", "confirmar", "contar_elegiveis_followup", "conversa_para_classificar", "dentro_da_janela", "eh_descadastro",
     "estado_automacao", "falhou", "gravar_estado", "iniciar_campanha", "ler_estado",
-    "marcar_incertos", "pausar_automaticas", "pausar_campanha", "preparar_audio",
+    "marcar_incertos", "painel_followups", "pausar_automaticas", "previsao_lead", "pausar_campanha", "preparar_audio",
     "registrar_conexao", "registrar_resposta", "reservar", "revalidar_followup", "resolver_incerto", "sortear_proximo_envio",
 ]

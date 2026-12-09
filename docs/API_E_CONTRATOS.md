@@ -38,6 +38,8 @@ Limites de payload (`leadflow/http/base.py`):
 | `GET /api/export.csv` | Mesmos filtros de `/api/leads` | Todos os leads filtrados em CSV UTF-8 com BOM (`\ufeff`) e delimitador `;`. |
 | `GET /api/resumo` | — | Totais por `status`, `tipo`, `segmento`, `cidade`, `hoje`, `hoje_sem_interesse`, `versoes` e bloco `ganho`. |
 | `GET /api/hoje` | — | Central do dia: `quentes`, `retornos`, `sem_interesse`, `pendencias`, `resumo` (inclui estado do disparo e follow-up automático). |
+| `GET /api/followups` | — | Previsão do follow-up automático: `{ hoje, dias, ativo, pausa, proximos: [...], atencao: [...] }`. `proximos` = leads que vão receber nos próximos 30 dias (ordenados por `data`); `atencao` = leads que deviam receber mas não vão (`motivo` `sem_modelo` ou `campo_faltando`). Cada item traz `place_id`, `nome`, `estado` (`pronto`/`agendado`/`bloqueado`/`concluido`), `vai`, `data`, `motivo`, `texto` (frase pronta para a tela), `sistema` (`situacao`/`marcos`/`padrao`), `situacao`, `passo`, `indice`, `total`, `modelos` e `lead` (ficha para abrir o detalhe). |
+| `GET /api/leads/<place_id>/followup` | — | A mesma previsão para um lead, com `ativo`/`pausa`. `404 lead_inexistente`. |
 | `GET /api/leads/<place_id>/mensagens` | — | Últimas 50 mensagens em ordem cronológica (exclui `situacao='desfeita'`). |
 | `GET /api/vendas` | — | `{ mes, total, ativas, vendas, sem_valor }` (valores em centavos). Vendas futuras já registradas aparecem na lista e entram nos cálculos a partir de `vendido_em`. |
 | `POST /api/buscar` | `{ segmentos: [str], uf, cidade ("*" ou nome), refazer?, nota_min?, avaliacoes_min? }` | Inicia thread daemon `executar_busca`. Erros: `400 google_sem_chave`, `uf_invalida`, `busca_invalida`; `409 busca_em_andamento`. |
@@ -61,8 +63,8 @@ e devolve a data prevista do follow-up. Ao desfazer uma dessas marcações, o re
 | `POST /api/config` | Subconjunto de `CONFIG_PADRAO` | Valida e grava; ligar `auto_followup_ativo` limpa `auto_followup_pausa`. `400 config_invalida`. |
 | `GET /api/automacao` | — | Marca incertos > 10 min e retorna `{ conexao, conexao_em, dentro_da_janela, proximo_envio_em, hoje, limite, incertos }`. |
 | `GET /api/modelos` | `?etapa=&arquivados=1&dias_retorno=` | Lista modelos com contagem `usos` e `respostas`. `400 modelo_invalido`. |
-| `POST /api/modelos` | `{ nome, etapa, texto, dias_retorno?, contexto_retorno? }` | Cria modelo -> `{ id }`. `400 modelo_invalido`, `409 modelo_duplicado`. |
-| `POST /api/modelos/<id>` | `{ nome?, etapa?, texto?, arquivado?, dias_retorno?, contexto_retorno? }` | Edita/arquiva modelo. `404 modelo_inexistente`, `409 modelo_duplicado`. |
+| `POST /api/modelos` | `{ nome, etapa, texto, dias_retorno?, contexto_retorno?, dias_situacao? }` | Cria modelo -> `{ id }`. `400 modelo_invalido`, `409 modelo_duplicado`. |
+| `POST /api/modelos/<id>` | `{ nome?, etapa?, texto?, arquivado?, dias_retorno?, contexto_retorno?, dias_situacao? }` | Edita/arquiva modelo. `404 modelo_inexistente`, `409 modelo_duplicado`. |
 | `GET /api/audios` | `?arquivados=1` | Lista áudios ativos ou arquivados. |
 | `GET /api/audios/<id>/arquivo` | — | Stream dos bytes com MIME (`audio/ogg`, `audio/mpeg`, `audio/mp4`, `audio/wav`) e `Cache-Control: no-store`. Valida SHA-256 (`409 arquivo_audio`, `404 audio_inexistente`). |
 | `POST /api/audios` | `Content-Type: application/octet-stream` (`?arquivo=&nome=`) **ou** JSON `{ nome, arquivo }` | Faz upload (magic bytes + limite 10 MB) ou cadastra arquivo já existente em `dados/audios/`. `400 audio_invalido`, `413 grande_demais`. |
@@ -101,7 +103,7 @@ e devolve a data prevista do follow-up. Ao desfazer uma dessas marcações, o re
 | `/api/auto/preparar-audio` | `{ "item_id": int, "chave": str }` | `{ "audio": "<base64>" }` (marca `audio_preparado=1`) | `404 item_inexistente`, `409 chave/item_manual/audio_indisponivel` |
 | `/api/auto/confirmar` | `{ "item_id": int, "chave": str, "texto": str, "id_externo": str }` | `{ "ok": true }` (idempotente por `chave`; zera `falhas_seguidas`) | `400 auto_invalido`, `404 item_inexistente`, `409 chave/item_manual/item_finalizado/audio_indisponivel/id_externo` |
 | `/api/auto/falhou` | `{ "item_id": int, "chave": str, "motivo": "sem_whatsapp"\|"erro_envio", "detalhe"?: str }` | `{ "ok": true }` | `400 auto_invalido`, `404 item_inexistente`, `409 chave/item_manual/item_finalizado` |
-| `/api/auto/resposta` | `{ "telefone": str, "texto": str, "tipo"?: str, "id_externo"?: str\|null }` | `{ "ok": true, "encontrado": bool, "repetida": bool, "place_id"?, "status"?, "descadastro"?, "pausou"? }` | `400 auto_invalido` |
+| `/api/auto/resposta` | `{ "telefone": str, "texto": str, "tipo"?: str, "id_externo"?: str\|null }` | `{ "ok": true, "encontrado": bool, "repetida": bool, "place_id"?, "mensagem_id"?, "status"?, "descadastro"?, "pausou"? }` | `400 auto_invalido` |
 
 ### Revalidação de follow-up
 

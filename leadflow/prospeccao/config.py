@@ -32,6 +32,7 @@ CONFIG_PADRAO = {
     "auto_followup_modelo_id": None,
     "auto_followup_max_toques": 2,
     "auto_followup_dias": 3,
+    "ia_classificar_respostas": False,
 }
 
 
@@ -144,7 +145,8 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
         elif chave == "auto_followup_modelo_id":
             if valor is not None and (type(valor) is not int or not 1 <= valor < 2**63):
                 raise ValueError("Escolha uma mensagem de retorno ativa.")
-        elif chave in ("pausar_ao_desconectar", "auto_followup_ativo", "auto_followup_sem_interesse"):
+        elif chave in ("pausar_ao_desconectar", "auto_followup_ativo", "auto_followup_sem_interesse",
+                       "ia_classificar_respostas"):
             if type(valor) is not bool:
                 raise ValueError("Informe verdadeiro ou falso para essa opção.")
         elif chave == "abrir_em":

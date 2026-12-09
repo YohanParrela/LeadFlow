@@ -1,7 +1,7 @@
 """Consultas e atualização de leads, histórico de mensagens, resumo e taxa de resposta por versão."""
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
-from leadflow import config, vendas
+from leadflow import config, relogio, vendas
 from leadflow.leads import classificacao
 from leadflow.prospeccao import config as cfg_prosp
 from leadflow.prospeccao import fila
@@ -71,7 +71,7 @@ def filtrar_leads(con, q: dict, *, limite: int | None = 2000) -> list[dict]:
         sql += " AND destinatario<>''"
     if q.get("hoje"):
         sql += " AND " + config.PARA_HOJE
-        args.append(date.today().isoformat())
+        args.append(relogio.agora().date().isoformat())
     toques = cfg_prosp.mapa_toques(con)
     leads = [
         fila.ficha_lead(r, classificacao.whatsapp) | {"toques": toques.get(r["place_id"], 0)}
@@ -111,13 +111,13 @@ def resumo(con) -> dict:
         for r in con.execute(f"SELECT {campo}, COUNT(*) FROM leads GROUP BY {campo} ORDER BY COUNT(*) DESC, {campo}")
     }
     porstatus = contar("status")
-    hoje_iso = date.today().isoformat()
+    hoje_iso = relogio.agora().date().isoformat()
     hoje = con.execute("SELECT COUNT(*) FROM leads WHERE " + config.PARA_HOJE, (hoje_iso,)).fetchone()[0]
     hoje_sem_interesse = con.execute(
         "SELECT COUNT(*) FROM leads WHERE " + config.PARA_HOJE + " AND status='sem interesse'",
         (hoje_iso,),
     ).fetchone()[0]
-    ganho = vendas.resumo(con, date.today())
+    ganho = vendas.resumo(con, relogio.agora().date())
     return {
         "total": sum(porstatus.values()),
         "status": porstatus,
@@ -162,7 +162,7 @@ def atualizar_lead(con, place_id: str, d: dict) -> bool:
         if status in config.STATUS and status != lead["status"]:
             if status == "vendido":
                 if "venda" in d:
-                    vendas.gravar(con, place_id, d["venda"], date.today())
+                    vendas.gravar(con, place_id, d["venda"], relogio.agora().date())
                 elif not vendas.existe(con, place_id):
                     raise vendas.VendaInvalida("venda_sem_valor")
             con.execute("UPDATE leads SET status=? WHERE place_id=?", (status, place_id))
@@ -171,10 +171,10 @@ def atualizar_lead(con, place_id: str, d: dict) -> bool:
                 detalhe={"de": lead["status"], "para": status},
             )
             if status == "sem interesse" and "proximo_contato" not in d:
-                hoje = date.today().isoformat()
+                hoje = relogio.agora().date().isoformat()
                 if not lead["proximo_contato"] or lead["proximo_contato"] <= hoje:
                     dias = cfg_prosp.dias_proximo_followup(con, max(1, cfg_prosp.contar_toques(con, place_id)))
-                    retorno = (date.today() + timedelta(days=dias)).isoformat()
+                    retorno = (relogio.agora().date() + timedelta(days=dias)).isoformat()
                     con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (retorno, place_id))
         if "observacao" in d:
             con.execute("UPDATE leads SET observacao=? WHERE place_id=?", (str(d["observacao"])[:2000], place_id))
@@ -201,7 +201,7 @@ def atualizar_lead(con, place_id: str, d: dict) -> bool:
                 con.execute(
                     "INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, destinatario) "
                     "VALUES (?,?,?,?,?,?,?,?)",
-                    (place_id, datetime.now().isoformat(" ", "seconds"), autor, texto,
+                    (place_id, relogio.agora().isoformat(" ", "seconds"), autor, texto,
                      str(m.get("versao", ""))[:40], origem, situacao, lead["destinatario"] or None),
                 )
     return True

@@ -718,6 +718,13 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
                 self.assertIn("4,7 no Google", pagina)
                 self.assertIn("Agende pelo WhatsApp", pagina)
                 self.assertEqual(pedir("GET", "/exemplo/nao-existe")[0], 404)
+                status, previsao = pedir("GET", "/api/leads/p1/followup")
+                self.assertEqual((status, json.loads(previsao)["motivo"]), (200, "vendido"))
+                self.assertEqual(pedir("GET", "/api/leads/nao-existe/followup")[0], 404)
+                status, painel = pedir("GET", "/api/followups")
+                self.assertEqual(status, 200)
+                self.assertEqual({k: json.loads(painel)[k] for k in ("proximos", "atencao", "ativo")},
+                                 {"proximos": [], "atencao": [], "ativo": False})
 
                 resposta = ('```json\n{"chamada": "Unhas <script>x</script> lindas", "cartoes": ['
                             '{"titulo": "Marque fácil", "texto": "Chame no WhatsApp."}, {"titulo": "B", "texto": "b"}, '

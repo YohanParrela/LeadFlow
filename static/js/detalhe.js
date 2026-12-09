@@ -104,6 +104,7 @@ function botoesMarcarEnvio(l, prox, conversa) {
             if (prox.isConnected) $("detStatus").value = $("detStatus").dataset.v = l.status;
           }
           carregarConversa(l, conversa);
+          carregarPrevisaoFollowup(l);
           atualizar();
           const acao = {rotulo:"Desfazer", fn: async () => {
             const x = await desfazerEnvio(chaveRegistrada);
@@ -112,6 +113,7 @@ function botoesMarcarEnvio(l, prox, conversa) {
             if (x.proximo_contato !== undefined) prox.value = l.proximo_contato = x.proximo_contato;
             if (prox.isConnected) $("detStatus").value = $("detStatus").dataset.v = x.status;
             carregarConversa(l, conversa);
+            carregarPrevisaoFollowup(l);
             avisoDesfeito(l.nome, x);
           }};
           aviso(d.proximo_contato ? `Envio registrado. Follow-up a partir de ${dataBr(d.proximo_contato)}.` :
@@ -127,6 +129,53 @@ function botoesMarcarEnvio(l, prox, conversa) {
   return acoes;
 }
 
+// caixa "Follow-up automático" do detalhe: o que o disparo fará com este lead e por quê
+let pedidoPrevisao = 0;
+window.carregarPrevisaoFollowup = async function carregarPrevisaoFollowup(l) {
+  const box = document.getElementById("detFu");
+  if (!box || detLead !== l) return;
+  const pedido = ++pedidoPrevisao;
+  let p;
+  try {
+    p = await api(`/api/leads/${encodeURIComponent(l.place_id)}/followup`);
+  } catch {
+    if (pedido === pedidoPrevisao) box.replaceChildren(el("span", {className:"sub", textContent:"Não foi possível carregar a previsão do follow-up."}));
+    return;
+  }
+  if (pedido !== pedidoPrevisao || detLead !== l) return;
+  const atencao = ["sem_modelo", "campo_faltando"].includes(p.motivo);
+  box.className = "fu-previsao " + (p.vai ? "vai" : atencao ? "atencao" : "nao");
+  const botoes = [];
+  if (p.vai) {
+    botoes.push(el("button", {type:"button", className:"btn suave", textContent:"Cancelar follow-up automático",
+      title:"O lead fica Sem retorno: nenhum follow-up automático sai até você escolher uma data",
+      onclick: async () => {
+        const antes = l.proximo_contato || "";
+        if (!await salvar(l.place_id, {proximo_contato: ""})) return;
+        l.proximo_contato = "";
+        if ($("detProx")) $("detProx").value = "";
+        aviso(`Follow-up automático de ${l.nome} cancelado.`, {acao: {rotulo:"Desfazer", fn: async () => {
+          if (!await salvar(l.place_id, {proximo_contato: antes})) return;
+          l.proximo_contato = antes;
+          if (detLead === l && $("detProx")) $("detProx").value = antes;
+          carregarPrevisaoFollowup(l);
+          atualizar();
+        }}, segundos: 10});
+        carregarPrevisaoFollowup(l);
+        atualizar();
+      }}));
+  } else if (atencao) {
+    botoes.push(el("button", {type:"button", className:"btn suave", textContent:"Abrir Biblioteca",
+      onclick: () => { $("detalhe").close(); irPara("biblioteca"); }}));
+  }
+  box.replaceChildren(...[
+    el("span", {textContent: p.texto}),
+    !p.ativo && el("span", {className:"sub", textContent:"O follow-up automático está desligado em Ajustes: nada sai sozinho até você ligar."}),
+    p.motivo === "sem_retorno" && el("span", {className:"sub", textContent:"Para voltar a receber, escolha uma data em Próximo contato."}),
+    botoes.length && el("div", {className:"botoes"}, ...botoes),
+  ].filter(Boolean));
+};
+
 // detalhes do lead
 let detLead = null, obsOriginal = "";
 function abrirDetalhe(l) {
@@ -137,6 +186,7 @@ function abrirDetalhe(l) {
     const antes = l.proximo_contato;
     l.proximo_contato = prox.value;
     if (!await salvar(l.place_id, {proximo_contato: prox.value})) { prox.value = l.proximo_contato = antes; return; }
+    carregarPrevisaoFollowup(l);
     atualizar();
   };
   const st = seletorStatus(l); st.id = "detStatus";
@@ -169,6 +219,9 @@ function abrirDetalhe(l) {
     el("label", {htmlFor:"detStatus", textContent:"Status"}), st,
     l.status === "vendido" ? linhaVenda(l) : "",
     el("label", {htmlFor:"detProx", textContent:"Próximo contato"}), prox,
+    el("label", {id:"detFuRot", textContent:"Follow-up automático"}),
+    el("div", {id:"detFu", className:"fu-previsao nao", role:"status"},
+      el("span", {className:"sub", textContent:"Calculando…"})),
     el("label", {htmlFor:"detObs", textContent:"Observação"}), obs,
     el("label", {htmlFor:"detConversa", textContent:"Conversa"}), conversa,
     botoesMarcarEnvio(l, prox, conversa),
@@ -183,6 +236,7 @@ function abrirDetalhe(l) {
   obsOriginal = obs.value;
   $("detalhe").showModal();
   carregarConversa(l, conversa);
+  carregarPrevisaoFollowup(l);
 }
 
 // a IA escreve a frase do topo e os 3 cartões do exemplo; o texto fica salvo no lead
@@ -228,6 +282,7 @@ async function carregarConversa(l, lista) {
         $("detProx").value = l.proximo_contato;
       }
       carregarConversa(l, lista);
+      carregarPrevisaoFollowup(l);
     }});
   lista.replaceChildren(...ms.map(m => el("li", {className:m.autor},
     el("span", {className:"sub"}, `${dataBr(m.quando.slice(0, 10))} ${m.quando.slice(11, 16)} · ${m.autor === "eu" ? "Você" : "Cliente"}${m.versao ? " (" + m.versao + ")" : ""}`, naoEnviei(m)),

@@ -145,7 +145,10 @@ class TesteAutomacao(BancoCampanhas):
         prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
         prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
         self.instante += timedelta(days=3)
-        self.assertTrue(self.reservar()["nada"])
+        # Sem modelo da situação "abordagem", o lead segue o retorno por dia em vez de ficar sem follow-up.
+        legado = self.reservar()
+        self.assertEqual(legado["texto"], "Retorno genérico")
+        self.confirmar(legado, "fu-legado")
         self.responder(telefone, "Quero a prévia", "cliente-a")
         prospeccao.confirmar_envio(self.con, "a", "Prévia enviada", "previa-a", etapa="previa_enviada")
         self.instante += timedelta(days=2)
@@ -160,6 +163,116 @@ class TesteAutomacao(BancoCampanhas):
         self.assertEqual(self.auto.revalidar_followup(self.con, retorno["item"]["id"], retorno["item"]["chave"],
                                                      self.instante), {"enviar": False})
         self.assertEqual(self.item(retorno)["estado"], "pulado")
+
+    def previsao(self, place_id="a"):
+        return automacao.previsao_lead(self.con, place_id, self.instante)
+
+    def enviar_followup(self, reserva, id_externo):
+        item = reserva["item"]
+        self.assertEqual(self.auto.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                         {"enviar": True})
+        self.confirmar(reserva, id_externo)
+
+    def test_situacao_com_varios_passos_envia_cada_um_no_seu_dia(self):
+        self.lead("a", 1)
+        for dias in (3, 7):
+            prospeccao.criar_modelo(self.con, f"Proposta {dias}d", "retorno", f"Proposta {dias}d para {{empresa}}",
+                                   contexto_retorno="proposta", dias_situacao=dias)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Proposta enviada", "proposta-a", etapa="proposta_enviada")
+        previsto = self.previsao()
+        self.assertEqual((previsto["estado"], previsto["data"], previsto["indice"], previsto["total"]),
+                         ("agendado", "2026-12-10", 1, 2))
+        self.assertIn("Vai receber o 1º follow-up de 2 em 10/12", previsto["texto"])
+        self.instante += timedelta(days=3)
+        self.assertEqual(self.previsao()["estado"], "pronto")
+        primeiro = self.reservar()
+        self.assertEqual((primeiro["texto"], primeiro["dias_retorno"]), ("Proposta 3d para A", 3))
+        self.enviar_followup(primeiro, "fu-3")
+        self.assertEqual(self.con.execute("SELECT proximo_contato FROM leads").fetchone()[0], "2026-12-14")
+        self.assertEqual(self.previsao()["data"], "2026-12-14")
+        self.instante += timedelta(days=3)
+        self.assertTrue(self.reservar()["nada"])
+        self.instante += timedelta(days=1)
+        segundo = self.reservar()
+        self.assertEqual(segundo["texto"], "Proposta 7d para A")
+        self.enviar_followup(segundo, "fu-7")
+        self.assertEqual(self.con.execute("SELECT proximo_contato FROM leads").fetchone()[0], "")
+        self.assertEqual(self.previsao()["estado"], "concluido")
+        self.instante += timedelta(days=10)
+        self.assertTrue(self.reservar()["nada"])
+
+    def test_mudanca_manual_de_status_encerra_o_followup_da_primeira_mensagem(self):
+        self.lead("a", 1)
+        self.modelo_contextual("abordagem")
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        repositorio.atualizar_lead(self.con, "a", {"status": "interessado"})
+        self.instante += timedelta(days=3)
+        self.assertTrue(self.reservar()["nada"])
+        previsto = self.previsao()
+        self.assertEqual((previsto["estado"], previsto["motivo"]), ("bloqueado", "status"))
+        self.assertIn("o status é Interessado", previsto["texto"])
+
+    def test_arquivar_o_modelo_da_situacao_devolve_o_lead_ao_retorno_por_dia(self):
+        self.lead("a", 1)
+        prospeccao.criar_modelo(self.con, "Por dia", "retorno", "Retorno de 5 dias", 5)
+        modelo = prospeccao.criar_modelo(self.con, "Abordagem", "retorno", "Retorno da abordagem",
+                                         contexto_retorno="abordagem")
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        prospeccao.editar_modelo(self.con, modelo, {"arquivado": 1})
+        self.instante += timedelta(days=3)
+        self.assertTrue(self.reservar()["nada"])
+        previsto = self.previsao()
+        self.assertEqual((previsto["sistema"], previsto["data"], previsto["passo"]), ("marcos", "2026-12-12", 5))
+        self.instante += timedelta(days=2)
+        self.assertEqual(self.reservar()["texto"], "Retorno de 5 dias")
+
+    def test_modelo_com_dado_faltando_aparece_como_problema_e_nao_conta_como_pronto(self):
+        self.lead("a", 1, cidade="")
+        prospeccao.criar_modelo(self.con, "Abordagem", "retorno", "Oi, aí em {cidade}?", contexto_retorno="abordagem")
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        self.instante += timedelta(days=3)
+        self.assertEqual(automacao.contar_elegiveis_followup(self.con, self.instante), 0)
+        self.assertTrue(self.reservar()["nada"])
+        painel = automacao.painel_followups(self.con, self.instante)
+        self.assertEqual(painel["proximos"], [])
+        self.assertEqual([(p["place_id"], p["motivo"], p["faltando"]) for p in painel["atencao"]],
+                         [("a", "campo_faltando", ["cidade"])])
+        self.assertIn("{cidade}", painel["atencao"][0]["texto"])
+
+    def test_previsao_bate_com_o_que_o_disparo_reserva_a_cada_dia(self):
+        telefones = {pid: self.lead(pid, n) for n, pid in enumerate(("a", "b", "c"), 1)}
+        prospeccao.criar_modelo(self.con, "Dia 4", "retorno", "Retorno 4d", 4)
+        prospeccao.criar_modelo(self.con, "Dia 9", "retorno", "Retorno 9d", 9)
+        for dias in (2, 6):
+            prospeccao.criar_modelo(self.con, f"Prévia {dias}d", "retorno", f"Prévia {dias}d",
+                                   contexto_retorno="previa", dias_situacao=dias)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7",
+                                            "auto_intervalo_min": 1, "auto_intervalo_max": 1})
+        for pid in telefones:
+            prospeccao.confirmar_envio(self.con, pid, "Olá!", f"abordagem-{pid}")
+        self.instante += timedelta(days=1)
+        self.responder(telefones["b"], "Quero ver", "cliente-b")
+        prospeccao.confirmar_envio(self.con, "b", "Prévia", "previa-b", etapa="previa_enviada")
+        n = 0
+        for _ in range(14):
+            self.instante += timedelta(days=1)
+            previstos = {pid for pid in telefones if self.previsao(pid)["estado"] == "pronto"}
+            reservados = set()
+            while not (reserva := self.reservar()).get("nada"):
+                reservados.add(reserva["telefone"])
+                if reserva.get("contexto_retorno"):
+                    self.enviar_followup(reserva, f"fu-{n}")
+                else:
+                    self.confirmar(reserva, f"fu-{n}")
+                n += 1
+                self.avancar(2)
+            with self.subTest(dia=self.instante.date().isoformat()):
+                self.assertEqual({telefones[pid] for pid in previstos}, reservados)
+        self.assertEqual(n, 6)  # a e c: dias 4 e 9; b: prévia nos dias 2 e 6
 
     def test_desfazer_marcacao_restaura_o_retorno_anterior(self):
         self.lead("a", 1)
@@ -929,3 +1042,83 @@ class TesteAutomacao(BancoCampanhas):
             "texto": reserva["texto"], "aberto_em": "2026-12-07 10:00:00", "campanha": "Campanha",
         }])
         self.assertEqual(self.item(reserva)["estado"], "incerto")
+
+
+class TesteClassificacaoIA(BancoCampanhas):
+    def setUp(self):
+        super().setUp()
+        self.auto = automacao
+        self.instante = datetime(2026, 12, 7, 10)
+        self.rng = random.Random(1)
+        self.enterContext(mock.patch.object(relogio, "agora", side_effect=lambda: self.instante))
+        with self.con:
+            automacao.gravar_estado(self.con, "conexao_estado", "open")
+
+    campanha = TesteAutomacao.campanha
+    avancar = TesteAutomacao.avancar
+    reservar = TesteAutomacao.reservar
+    confirmar = TesteAutomacao.confirmar
+    responder = TesteAutomacao.responder
+
+    def respondeu(self, texto="Quanto custa?"):
+        telefone = self.lead("a", 1)
+        self.campanha()
+        self.confirmar(self.reservar())
+        self.avancar()
+        return self.responder(telefone, texto, "resp-1")
+
+    def status(self):
+        return self.con.execute("SELECT status, proximo_contato FROM leads WHERE place_id='a'").fetchone()
+
+    def classificar(self, resposta, classe_ia):
+        from leadflow.ia import cliente as ia_cliente
+        from leadflow.http import automacao_api
+        with mock.patch.object(ia_cliente, "perguntar_ia", return_value=classe_ia) as pedido:
+            res = automacao_api.classificar_resposta(resposta["place_id"], resposta["mensagem_id"])
+        return res, pedido
+
+    def test_interessado_e_sem_interesse_mudam_status(self):
+        res, pedido = self.classificar(self.respondeu(), '```json\n{"classe": "interessado"}\n```')
+        self.assertEqual(res, "interessado")
+        self.assertEqual(self.status()["status"], "interessado")
+        conversa = pedido.call_args[0][0][1]["content"]
+        self.assertIn("Cliente: Quanto custa?", conversa)
+        evento = self.con.execute("SELECT detalhe FROM eventos WHERE tipo='status' ORDER BY id DESC").fetchone()
+        self.assertEqual(json.loads(evento[0])["origem"], "ia")
+
+    def test_sem_interesse_agenda_retorno_como_a_marcacao_manual(self):
+        self.classificar(self.respondeu("Não tenho interesse, obrigado"), '{"classe": "sem_interesse"}')
+        status, proximo = self.status()
+        self.assertEqual(status, "sem interesse")
+        self.assertGreater(proximo, self.instante.date().isoformat())
+
+    def test_neutro_ou_formato_errado_nao_muda_nada(self):
+        resposta = self.respondeu("Quem é?")
+        for classe in ('{"classe": "neutro"}', "talvez", '{"classe": "vendido"}'):
+            self.assertIsNone(self.classificar(resposta, classe)[0])
+        self.assertEqual(self.status()["status"], "respondeu")
+
+    def test_nao_muda_se_a_conversa_andou_ou_status_foi_alterado(self):
+        resposta = self.respondeu()
+        self.responder("5514999990001", "Pode mandar o exemplo", "resp-2")
+        self.assertIsNone(self.classificar(resposta, '{"classe": "sem_interesse"}')[0])
+        self.assertEqual(self.status()["status"], "respondeu")
+        repositorio.atualizar_lead(self.con, "a", {"status": "negociando"})
+        nova = self.con.execute("SELECT MAX(id) FROM mensagens WHERE autor='cliente'").fetchone()[0]
+        self.assertIsNone(self.classificar({"place_id": "a", "mensagem_id": nova}, '{"classe": "interessado"}')[0])
+        self.assertEqual(self.status()["status"], "negociando")
+
+    def test_falha_da_ia_nao_quebra_e_rota_so_classifica_quando_ligada(self):
+        from leadflow.ia import cliente as ia_cliente
+        from leadflow.http import automacao_api
+        resposta = self.respondeu()
+        with mock.patch.object(ia_cliente, "perguntar_ia", side_effect=OSError("sem rede")):
+            self.assertIsNone(automacao_api.classificar_resposta(resposta["place_id"], resposta["mensagem_id"]))
+        dados = {"telefone": "5514999990001", "texto": "Oi"}
+        with mock.patch.object(automacao_api, "iniciar_classificacao") as iniciar, \
+                mock.patch.object(config, "chave", return_value="x"):
+            automacao_api.HandlerAuto._executar_disparo(self.con, "/api/auto/resposta", dados | {"id_externo": "r3"})
+            iniciar.assert_not_called()
+            prospeccao.salvar_config(self.con, {"ia_classificar_respostas": True})
+            automacao_api.HandlerAuto._executar_disparo(self.con, "/api/auto/resposta", dados | {"id_externo": "r4"})
+            iniciar.assert_called_once()

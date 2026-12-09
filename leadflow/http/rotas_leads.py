@@ -7,9 +7,8 @@ import threading
 import urllib.error
 import urllib.parse
 from contextlib import closing
-from datetime import date
 
-from leadflow import config, db, vendas
+from leadflow import automacao, config, db, relogio, vendas
 from leadflow.ia import cliente as ia_cliente
 from leadflow.ia import prompts as ia_prompts
 from leadflow.leads import busca, classificacao, exemplo, hoje, repositorio
@@ -40,7 +39,7 @@ def get_leads(handler, url, q: dict) -> bool:
         return True
     if url.path == "/api/vendas":
         with closing(db.conectar()) as con:
-            handler.responder(200, vendas.resumo(con, date.today()))
+            handler.responder(200, vendas.resumo(con, relogio.agora().date()))
         return True
     if url.path == "/api/resumo":
         with closing(db.conectar()) as con:
@@ -51,6 +50,20 @@ def get_leads(handler, url, q: dict) -> bool:
         with closing(db.conectar()) as con:
             dados = hoje.painel_hoje(con)
         handler.responder(200, dados)
+        return True
+    if url.path == "/api/followups":
+        with closing(db.conectar()) as con:
+            dados = hoje.painel_followups(con)
+        handler.responder(200, dados)
+        return True
+    m = re.fullmatch(r"/api/leads/([^/]+)/followup", url.path)
+    if m:
+        with closing(db.conectar()) as con:
+            dados = automacao.previsao_lead(con, urllib.parse.unquote(m.group(1)), relogio.agora())
+        if dados is None:
+            handler.erro(404, "lead_inexistente", "Lead não encontrado.")
+        else:
+            handler.responder(200, dados)
         return True
     m = re.fullmatch(r"/api/leads/([^/]+)/mensagens", url.path)
     if m:
@@ -268,7 +281,7 @@ def post_leads(handler, url) -> bool:
                 if con.execute("SELECT 1 FROM leads WHERE place_id=?", (place_id,)).fetchone() is None:
                     handler.erro(404, "lead_inexistente", "Lead não encontrado.")
                     return True
-                vendas.gravar(con, place_id, d, date.today())
+                vendas.gravar(con, place_id, d, relogio.agora().date())
         except vendas.VendaInvalida as e:
             handler.erro_venda(e)
             return True

@@ -27,7 +27,7 @@ flowchart LR
     Leads --> DB["leadflow.db + migracoes"]
     Prosp --> DB
     Auto --> DB
-    DB --> SQLite[("leads.db (SQLite WAL v8)")]
+    DB --> SQLite[("leads.db (SQLite WAL v9)")]
 ```
 
 ---
@@ -57,7 +57,7 @@ LeadFlow/
 │   ├── config.py                 # Constantes globais, caminhos (PASTA, DADOS, DB), status, domínios e chave()
 │   ├── relogio.py                # Hook único de relógio: agora()
 │   ├── db.py                     # Conexão WAL, ESQUEMA_BASE, backups, uso_mes(), mover_dados_da_raiz()
-│   ├── migracoes.py              # VERSAO_BANCO = 7, ESQUEMA_V1..V7, migrar()
+│   ├── migracoes.py              # VERSAO_BANCO = 9, ESQUEMA_V1..V9, migrar()
 │   ├── vendas.py                 # Schema, validação e resumo de vendas (centavos)
 │   ├── servidor.py               # main(): backup, porta 8000 e porta 8001
 │   ├── leads/
@@ -79,6 +79,7 @@ LeadFlow/
 │   ├── automacao/
 │   │   ├── estado.py             # Estado do chip, janelas, incertos, pausas automáticas
 │   │   ├── respostas.py          # Webhook de resposta, descadastro, JID BR e enfileiramento PTT
+│   │   ├── followup.py           # Quem recebe follow-up, quando e por quê: reserva, revalidação e previsão da tela
 │   │   └── disparo.py            # reservar(), preparar_audio(), confirmar(), falhou(), resolver_incerto()
 │   └── http/
 │       ├── base.py               # ESTATICOS allowlist, LIMITE_JSON, ErroHTTP, BaseHandler
@@ -166,7 +167,7 @@ Ambas as portas usam `leadflow.http.base.ServidorLocal`, que no Windows desabili
 | Tipo de mudança | Destino correto |
 | --- | --- |
 | Nova constante global, status ou domínio de rede/plataforma | `leadflow/config.py` |
-| Nova tabela ou coluna no SQLite | Nova versão `ESQUEMA_V8+` em `leadflow/migracoes.py` + incrementar `VERSAO_BANCO` |
+| Nova tabela ou coluna no SQLite | Nova versão `ESQUEMA_V10+` em `leadflow/migracoes.py` + incrementar `VERSAO_BANCO` |
 | Regra de classificação de site, busca Google Maps ou painel Hoje | `leadflow/leads/` |
 | Novo prompt ou ajuste na API River | `leadflow/ia/prompts.py` ou `leadflow/ia/cliente.py` |
 | Regra de modelo, áudio, campanha ou fila manual | `leadflow/prospeccao/` |

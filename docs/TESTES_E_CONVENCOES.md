@@ -20,7 +20,7 @@ Get-ChildItem static\js -Recurse -Filter *.js | ForEach-Object { node --check $_
 
 ### Mapa da Suíte (`tests/`)
 - `tests/test_app.py`: classificação de sites, normalização WhatsApp, busca Google Maps (mockada), IA/prompts, painel Hoje, follow-up/prioridade e integração HTTP das portas `8000` e `8001`.
-- `tests/test_prospeccao.py`: migrações v1..v8, backup pré-migração, config, biblioteca de modelos, campanhas, revisão de sites, fila manual, desfazer envio e rotas HTTP.
+- `tests/test_prospeccao.py`: migrações v1..v9, backup pré-migração, config, biblioteca de modelos, campanhas, revisão de sites, fila manual, desfazer envio e rotas HTTP.
 - `tests/test_automacao.py`: reserva automática, prioridades (`audio > abordagem > followup`), janelas, limites, pausas por desconexão/erros/descadastros, fluxo PTT com SHA-256, follow-up por situação e por marcos, proteção contra confirmação tardia e `sem interesse` (30d), e validação do `n8n/disparo.json`.
 - `tests/test_vendas.py`: validação em centavos, contagem de meses de mensalidade, encerramento, migração v4 e rotas HTTP de vendas.
 - `tests/test_arquitetura.py`: guardrails automáticos que impedem deriva arquitetural:

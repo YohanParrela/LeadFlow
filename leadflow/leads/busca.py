@@ -5,9 +5,8 @@ import re
 import threading
 import urllib.error
 import urllib.request
-from datetime import datetime
 
-from leadflow import config, db
+from leadflow import config, db, relogio
 from leadflow.leads import classificacao
 from leadflow.prospeccao import config as cfg_prosp
 
@@ -93,7 +92,7 @@ def executar_busca(segmentos: list[str], uf: str, lista_cidades: list[str], refa
                                 "tipo,nota,avaliacoes,maps_url,problemas,criado_em,destinatario) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                 (l["place_id"], l["nome"], seg, cidade, uf, l["endereco"], l["telefone"], l["site_atual"],
                                  l["tipo"], l["nota"], l["avaliacoes"], l["maps_url"], l["problemas"],
-                                 datetime.now().isoformat(" ", "seconds"), destinatario),
+                                 relogio.agora().isoformat(" ", "seconds"), destinatario),
                             )
                             novos += cur.rowcount
                             if cur.rowcount and destinatario:
@@ -105,7 +104,7 @@ def executar_busca(segmentos: list[str], uf: str, lista_cidades: list[str], refa
                         break
                 con.execute(
                     "INSERT OR REPLACE INTO buscas VALUES (?,?,?,?,?)",
-                    (seg, cidade, uf, datetime.now().isoformat(" ", "seconds"), achados),
+                    (seg, cidade, uf, relogio.agora().isoformat(" ", "seconds"), achados),
                 )
                 con.commit()
                 progresso["feitas"] += 1

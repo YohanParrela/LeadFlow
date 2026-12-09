@@ -52,3 +52,16 @@ def separar_versoes(texto: str) -> list[str]:
         for p in re.split(r"^\s*-{3,}\s*$", texto, flags=re.M)
     )
     return [p for p in partes if p] or [texto]
+
+
+CLASSES_RESPOSTA = ("interessado", "sem_interesse", "neutro")
+
+
+def classe_resposta(resposta: str) -> str:
+    """Lê o JSON da classificação; qualquer formato inesperado vale como neutro (não muda nada)."""
+    m = re.search(r"\{.*?\}", resposta, re.S)
+    try:
+        classe = json.loads(m.group(0)).get("classe") if m else None
+    except (ValueError, AttributeError, RecursionError):
+        return "neutro"
+    return classe if classe in CLASSES_RESPOSTA else "neutro"

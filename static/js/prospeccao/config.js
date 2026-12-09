@@ -39,9 +39,10 @@ cartaoAuto.innerHTML = `
       <div class="horas"><input id="aMin" type="number" min="1" max="120" aria-label="Intervalo mínimo em minutos"> a <input id="aMax" type="number" min="1" max="120" aria-label="Intervalo máximo em minutos"></div></div>
   </div>
   <label class="marcar"><input type="checkbox" id="aPausar"> Pausar as campanhas automáticas se o chip desconectar</label>
+  <label class="marcar"><input type="checkbox" id="aIaClassificar"> Usar a IA para ler as respostas e marcar o lead como <b>Interessado</b> ou <b>Sem interesse</b> (precisa da chave RIVER_API_KEY)</label>
   <hr style="border:0;border-top:1px solid var(--linha);margin:18px 0 14px">
   <h3 style="margin:0 0 4px;font-size:15.5px;font-weight:700">Follow-up automático</h3>
-  <p class="sub" style="margin:0 0 10px">Para novos envios, usa o modelo da situação após <b>3 dias sem resposta</b>. Os retornos antigos seguem a configuração por dia ou o modelo padrão.</p>
+  <p class="sub" style="margin:0 0 10px">Quando existe modelo para a situação (primeira mensagem, áudio, prévia ou proposta), usa os prazos desses modelos (ex.: <b>3, 7 e 15 dias sem resposta</b>). Sem modelo para a situação, segue os retornos por dia ou o modelo padrão. Veja quem vai receber e quando na tela <b>Hoje</b>.</p>
   <div id="aFuSeq" class="sub" style="margin:0 0 10px"></div>
   <label class="marcar"><input type="checkbox" id="aFuAtivo"> Ligar follow-up automático pelo chip</label>
   <div class="marcar" style="margin-top:6px;flex-wrap:wrap"><label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" id="aFuSemInt"> Enviar também para leads <b>Sem interesse</b></label> a partir de <input id="aFuSemIntMin" type="number" min="0" max="365" aria-label="Dias mínimos para leads sem interesse" style="width:66px;padding:3px 6px"> dias (pula descadastrados e "Sem retorno")</div>
@@ -85,6 +86,7 @@ function mostrarCfgAuto() {
   $("aDias").value = cfgProsp.auto_dias; $("aLimite").value = cfgProsp.auto_limite_diario;
   $("aJanelas").value = cfgProsp.auto_janelas; $("aMin").value = cfgProsp.auto_intervalo_min; $("aMax").value = cfgProsp.auto_intervalo_max;
   $("aPausar").checked = !!cfgProsp.pausar_ao_desconectar;
+  $("aIaClassificar").checked = !!cfgProsp.ia_classificar_respostas;
   $("aFuAtivo").checked = !!cfgProsp.auto_followup_ativo;
   $("aFuSemInt").checked = cfgProsp.auto_followup_sem_interesse !== false;
   $("aFuSemIntMin").value = cfgProsp.auto_followup_sem_interesse_min_dias ?? 30;
@@ -98,6 +100,7 @@ $("aLimite").onchange = () => guardarCfg({auto_limite_diario:Number($("aLimite")
 $("aJanelas").onchange = () => guardarCfg({auto_janelas:$("aJanelas").value.replace(/\s+/g, "")});
 $("aMin").onchange = $("aMax").onchange = () => guardarCfg({auto_intervalo_min:Number($("aMin").value), auto_intervalo_max:Number($("aMax").value)});
 $("aPausar").onchange = () => guardarCfg({pausar_ao_desconectar:$("aPausar").checked});
+$("aIaClassificar").onchange = () => guardarCfg({ia_classificar_respostas:$("aIaClassificar").checked});
 $("aFuAtivo").onchange = () => {
   const modelo = $("aFuModelo").value ? Number($("aFuModelo").value) : null;
   if ($("aFuAtivo").checked && !temRetornoPorDia && !temRetornoContextual && !modelo) {

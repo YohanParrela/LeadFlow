@@ -275,7 +275,7 @@ def post_prospeccao(handler, url) -> bool:
                 if m[1] is None:
                     novo = modelos.criar_modelo(
                         con, d.get("nome"), d.get("etapa"), d.get("texto"), d.get("dias_retorno"),
-                        contexto_retorno=d.get("contexto_retorno"),
+                        contexto_retorno=d.get("contexto_retorno"), dias_situacao=d.get("dias_situacao"),
                     )
                     handler.responder(200, {"id": novo})
                     return True
