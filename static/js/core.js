@@ -9,7 +9,7 @@ const SEGMENTOS = ["dentista","advogado","clínica estética","academia","pet sh
   "despachante","arquiteto","engenheiro civil","estética automotiva","assistência técnica celular","móveis planejados"];
 const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
 const STATUS = {"novo":"Novo", "contatado":"Contatado", "respondeu":"Respondeu", "interessado":"Interessado",
-                "negociando":"Negociando", "vendido":"Vendido", "sem interesse":"Sem interesse"};
+                "negociando":"Negociando", "vendido":"Vendido", "sem interesse":"Sem interesse", "descartado":"Descartado"};
 const TIPOS = {sem_site:"Sem site", so_rede_social:"Só rede social", site_ruim:"Site ruim"};
 const MSG = `Olá, tudo bem? Me chamo Yohan Parrela, sou desenvolvedor de sites aqui de Bauru.
 
@@ -34,6 +34,7 @@ const ICO = {
   seta:'<path d="M5 12h14m-5-5 5 5-5 5"/>',
   alvo:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
   dinheiro:'<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9.5v5M18 9.5v5"/>',
+  lixeira:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   livro:'<path d="M4 19V5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h14"/><path d="M8 7h8"/>',
 };
 

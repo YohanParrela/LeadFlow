@@ -85,6 +85,7 @@ const ETAPAS_LEADS = [
   ["contatado", "Contatados"],
   ["sem interesse", "Sem interesse"],
   ["vendido", "Vendidos"],
+  ["descartado", "Descartados"],
 ];
 function marcarEtapas() {
   $("etapasLeads").querySelectorAll(".etapa-btn").forEach(b => b.setAttribute("aria-pressed", b.dataset.st === filtroStatus));
@@ -95,8 +96,8 @@ function montarEtapasLeads(r) {
   const st = r.status || {};
   const quentes = (st.respondeu || 0) + (st.interessado || 0) + (st.negociando || 0);
   const contagens = {"": r.total || 0, novo: st.novo || 0, quentes, contatado: st.contatado || 0,
-    "sem interesse": st["sem interesse"] || 0, vendido: st.vendido || 0};
-  $("etapasLeads").replaceChildren(...ETAPAS_LEADS.map(([valor, rotulo]) => {
+    "sem interesse": st["sem interesse"] || 0, vendido: st.vendido || 0, descartado: st.descartado || 0};
+  $("etapasLeads").replaceChildren(...ETAPAS_LEADS.filter(([valor]) => valor !== "descartado" || contagens.descartado || filtroStatus === "descartado").map(([valor, rotulo]) => {
     const b = el("button", {type:"button", className:"etapa-btn", onclick: () => {
       filtroStatus = valor;
       marcarEtapas();
@@ -152,6 +153,16 @@ function botaoZap(l) {
       pedirConfirmacao(l, msg.texto, msg.versao, msg.modelo_id, {trocarModelo: l.status !== "novo"});
     }}, ico("zap"), "WhatsApp");
 }
+function botaoDescartar(l) {
+  if (l.status === "descartado") return null;
+  return el("button", {type:"button", className:"btn icone", ariaLabel:"Descartar " + l.nome,
+    title:"Tirar da lista (descartar)", onclick: async () => {
+      if (!confirm(`Tirar "${l.nome}" da lista?
+
+Ele some das listas e não volta em novas buscas. Para recuperar, abra o filtro "Descartados" e mude o status.`)) return;
+      if (await salvar(l.place_id, {status: "descartado"})) { aviso("Lead descartado."); atualizar(); }
+    }}, ico("lixeira"));
+}
 const botaoIA = (l, rotulo = "IA") => el("button", {className:"btn ia", title:"Assistente de IA", onclick: () => abrirIA(l)}, ico("ia"), rotulo);
 
 function seletorStatus(l) {
@@ -191,7 +202,7 @@ function linha(l) {
     el("td", {className:"t-prio c"}, el("span", {className:"prio " + nivel(l.prioridade), title:"Prioridade de 0 a 100", style:`--p:${l.prioridade}%`}, String(l.prioridade), el("i", {ariaHidden:"true"}))),
     el("td", {className:"t-st"}, seletorStatus(l)),
     el("td", {className:"t-quando quando" + atraso, textContent:quando(d), title: atraso === " atrasado" ? "Retorno atrasado" : ""}),
-    el("td", {className:"t-acoes"}, el("div", {className:"acoes"}, botaoZap(l), botaoIA(l),
+    el("td", {className:"t-acoes"}, el("div", {className:"acoes"}, botaoZap(l), botaoIA(l), botaoDescartar(l),
       el("button", {className:"btn icone", ariaLabel:"Detalhes de " + l.nome, title:"Detalhes", onclick: () => abrirDetalhe(l)}, ico("mais")))));
 }
 

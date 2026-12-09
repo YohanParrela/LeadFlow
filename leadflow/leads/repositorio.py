@@ -33,6 +33,8 @@ def filtrar_leads(con, q: dict, *, limite: int | None = 2000) -> list[dict]:
         ) AS descadastrado FROM leads WHERE 1=1
     """
     args = []
+    if q.get("status") != "descartado":  # descartados só aparecem quando pedidos de propósito
+        sql += " AND status<>'descartado'"
     for campo in ("status", "uf", "cidade", "segmento", "tipo"):
         valor = q.get(campo)
         if valor:
@@ -108,9 +110,13 @@ def resultado_versoes(con) -> dict:
 def resumo(con) -> dict:
     contar = lambda campo: {
         r[0]: r[1]
-        for r in con.execute(f"SELECT {campo}, COUNT(*) FROM leads GROUP BY {campo} ORDER BY COUNT(*) DESC, {campo}")
+        for r in con.execute(
+            f"SELECT {campo}, COUNT(*) FROM leads WHERE status<>'descartado' "
+            f"GROUP BY {campo} ORDER BY COUNT(*) DESC, {campo}"
+        )
     }
     porstatus = contar("status")
+    descartados = con.execute("SELECT COUNT(*) FROM leads WHERE status='descartado'").fetchone()[0]
     hoje_iso = relogio.agora().date().isoformat()
     hoje = con.execute("SELECT COUNT(*) FROM leads WHERE " + config.PARA_HOJE, (hoje_iso,)).fetchone()[0]
     hoje_sem_interesse = con.execute(
@@ -120,7 +126,7 @@ def resumo(con) -> dict:
     ganho = vendas.resumo(con, relogio.agora().date())
     return {
         "total": sum(porstatus.values()),
-        "status": porstatus,
+        "status": porstatus | ({"descartado": descartados} if descartados else {}),
         "tipo": contar("tipo"),
         "segmento": contar("segmento"),
         "cidade": contar("cidade"),
@@ -176,6 +182,9 @@ def atualizar_lead(con, place_id: str, d: dict) -> bool:
                     dias = cfg_prosp.dias_proximo_followup(con, max(1, cfg_prosp.contar_toques(con, place_id)))
                     retorno = (relogio.agora().date() + timedelta(days=dias)).isoformat()
                     con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (retorno, place_id))
+        if status == "descartado" and lead["status"] != "descartado":
+            con.execute("UPDATE leads SET proximo_contato='' WHERE place_id=?", (place_id,))
+            d = {k: v for k, v in d.items() if k != "proximo_contato"}  # descartar encerra qualquer retorno
         if "observacao" in d:
             con.execute("UPDATE leads SET observacao=? WHERE place_id=?", (str(d["observacao"])[:2000], place_id))
         if "proximo_contato" in d:

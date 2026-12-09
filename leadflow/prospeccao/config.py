@@ -8,7 +8,7 @@ from leadflow import relogio
 
 DIAS_FOLLOWUP = 3
 # lead com site próprio ainda não revisado (f = fila, l = leads); o disparo automático pula
-AGUARDA_REVISAO = "l.tipo='site_ruim' AND l.site_decisao=''"
+AGUARDA_REVISAO = "l.tipo='site_ruim' AND l.site_decisao='' AND l.status<>'descartado'"
 
 CONFIG_PADRAO = {
     "limite_global": 30,

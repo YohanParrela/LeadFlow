@@ -865,6 +865,20 @@ class TesteAutomacaoHTTP(BancoCampanhas):
         self.assertEqual(status, 200)
         self.assertTrue(leads[0]["descadastrado"])
 
+    def test_descartar_lead_tira_da_lista_e_da_fila_e_pode_voltar(self):
+        self.lead("a", 1)
+        navegador = self.servidor_navegador()
+        self.assertEqual(self.pedir(navegador, "POST", "/api/leads/a", {"proximo_contato": "2026-12-09"})[0], 200)
+        self.assertEqual(self.pedir(navegador, "POST", "/api/leads/a", {"status": "descartado"})[0], 200)
+        self.assertEqual(self.pedir(navegador, "GET", "/api/leads")[1], [])
+        self.assertEqual(self.pedir(navegador, "GET", "/api/leads?status=descartado")[1][0]["proximo_contato"], "")
+        resumo = self.pedir(navegador, "GET", "/api/resumo")[1]
+        self.assertEqual((resumo["total"], resumo["hoje"], resumo["status"]), (0, 0, {"descartado": 1}))
+        with closing(db.conectar()) as con:
+            self.assertEqual(prospeccao.fila.motivo_bloqueio(con, "a"), "status")
+        self.assertEqual(self.pedir(navegador, "POST", "/api/leads/a", {"status": "novo"})[0], 200)
+        self.assertEqual(len(self.pedir(navegador, "GET", "/api/leads")[1]), 1)
+
     def test_followup_contextual_pelas_rotas_http(self):
         telefone = self.lead("a", 1)
         navegador, auto = self.servidor_navegador(), self.servidor_auto()

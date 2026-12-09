@@ -58,7 +58,7 @@ def painel_hoje(con) -> dict:
     auto = automacao.estado_automacao(con, agora_inst)
     followup_elegiveis = automacao.contar_elegiveis_followup(con, agora_inst)
     sites_revisar_total = con.execute(
-        "SELECT COUNT(*) FROM leads WHERE tipo='site_ruim' AND site_decisao='' AND status<>'vendido'"
+        "SELECT COUNT(*) FROM leads WHERE tipo='site_ruim' AND site_decisao='' AND status NOT IN ('vendido','descartado')"
     ).fetchone()[0]
     campanhas_auto = con.execute("""
         SELECT id, nome, estado, pausa_motivo FROM campanhas

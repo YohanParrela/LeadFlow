@@ -42,7 +42,9 @@ pontos = min(log10(avaliacoes + 1) / log10(301), 1) * 40
 
 ## 2. Ciclo de Vida do Lead (`config.STATUS`)
 
-Valores válidos: `novo`, `contatado`, `respondeu`, `interessado`, `negociando`, `vendido`, `sem interesse`.
+Valores válidos: `novo`, `contatado`, `respondeu`, `interessado`, `negociando`, `vendido`, `sem interesse`, `descartado`.
+
+**Descartado** = lead tirado da lista (ex.: o Instagram já mostra um site no Linktree). Não é apagado, para a próxima busca não trazê-lo de volta (`INSERT OR IGNORE`). Ele some de `/api/leads` (só aparece com `status=descartado`), dos totais de `/api/resumo` e das revisões de site; o descarte zera `proximo_contato`; sai da fila por `motivo_bloqueio` = `status` (só `novo` entra) e nenhum follow-up cobre esse status. Voltar o status para `novo` recupera o lead.
 Leads quentes (`STATUS_QUENTES`): `negociando`, `interessado`, `respondeu`.
 
 Transições automáticas importantes:

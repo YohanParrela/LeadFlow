@@ -37,7 +37,7 @@ def todos_sites_para_revisar(con: sqlite3.Connection, normalizar: Callable) -> l
     """)}
     linhas = [dict(r) for r in con.execute("""
         SELECT place_id, nome, cidade, segmento, telefone, tipo, nota, avaliacoes, site_atual, problemas
-        FROM leads WHERE tipo='site_ruim' AND site_decisao='' AND status<>'vendido'
+        FROM leads WHERE tipo='site_ruim' AND site_decisao='' AND status NOT IN ('vendido','descartado')
     """)]
     for r in linhas:
         r["prioridade"] = fila.prioridade(r, bool(normalizar(r["telefone"])))

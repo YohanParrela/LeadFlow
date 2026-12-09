@@ -29,7 +29,7 @@ NAVEGADOR = {
     "Accept-Language": "pt-BR,pt;q=0.9",
 }
 
-STATUS = ("novo", "contatado", "respondeu", "interessado", "negociando", "vendido", "sem interesse")
+STATUS = ("novo", "contatado", "respondeu", "interessado", "negociando", "vendido", "sem interesse", "descartado")
 STATUS_QUENTES = ("negociando", "interessado", "respondeu")
 SITUACAO = {
     "sem_site": "não tem site",
