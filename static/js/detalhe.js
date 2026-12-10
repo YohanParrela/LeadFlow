@@ -164,7 +164,7 @@ window.carregarPrevisaoFollowup = async function carregarPrevisaoFollowup(l) {
         carregarPrevisaoFollowup(l);
         atualizar();
       }}));
-  } else if (atencao) {
+  } else if (atencao || ["sem_cadencia", "sem_marco_frio"].includes(p.motivo)) {
     botoes.push(el("button", {type:"button", className:"btn suave", textContent:"Abrir Biblioteca",
       onclick: () => { $("detalhe").close(); irPara("biblioteca"); }}));
   }

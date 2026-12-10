@@ -181,6 +181,7 @@ garante isso.
 - Uma resposta registrada ou um novo envio (que não seja o próprio follow-up) encerra a situação anterior. Quando uma resposta ou um avanço chega durante uma reserva de abordagem/áudio, a confirmação tardia preserva o andamento da conversa.
 - O follow-up usa um modelo ativo do passo. Versões que usam um dado que o lead não tem (`{cidade}` vazio, por exemplo) ficam de fora; se nenhuma serve, o lead aparece em "deviam receber, mas não vão" na tela Hoje (`campo_faltando`) e não conta como pronto.
 - Se a situação ficar sem nenhum modelo ativo (arquivado), o lead volta para os retornos por dia/modelo padrão quando eles o cobrem; se não cobrem, aparece como `sem_modelo` na tela Hoje.
+- **Situação em andamento** = aberta (nenhuma resposta nem envio novo depois dela), com modelo ativo e com o lead num status que ela atende. Só enquanto está em andamento ela tira o lead dos retornos por dia/modelo padrão. Por isso: quem ficou **Sem interesse** (por resposta ou marcando na mão) volta a receber o retorno frio de `auto_followup_sem_interesse_min_dias`; e uma mensagem manual sua depois da primeira mensagem encerra a situação e o lead segue os retornos por dia (`followup._numeros_em_situacao`).
 - A reserva só é liberada uma vez, após conferir de novo que o mesmo passo continua devido e que o texto continua valendo, imediatamente antes do envio.
 - Reserva incerta exige resolução manual. Uma reserva cancelada antes da liberação, uma falha conhecida antes de enviar ou a confirmação manual de que o envio incerto não saiu permitem nova reserva do mesmo passo quando a situação continuar devida. Número sem WhatsApp trava a situação.
 - `Sem retorno` (cancelar na tela Hoje ou no detalhe do lead), descadastro, status fora do permitido, nota/avaliações mínimas, limites e pausas do chip impedem o envio.
@@ -193,13 +194,13 @@ Para envios anteriores ao follow-up por situação, e para situações sem model
 - Ex.: modelos cadastrados para `3`, `5`, `7`, `15`, `30` dias.
 - Conta dias a partir de `data_primeira_abordagem(con, place_id, destinatario)`.
 - Elegíveis: `status='contatado'` (sem nenhuma mensagem recebida do cliente) ou `status='sem interesse'` (quando `auto_followup_sem_interesse=True`).
-- Vale para quem não tem situação aberta com modelo ativo. Os toques contam as mensagens enviadas para o mesmo número, mesmo em outro lead.
+- Vale para quem não tem situação em andamento (ver acima). Os toques contam as mensagens enviadas para o mesmo número, mesmo em outro lead.
 - **Travas obrigatórias:**
   - `proximo_contato <> ''` e `proximo_contato <= hoje` ("Sem retorno" e adiamentos bloqueiam o envio).
   - `destinatarios.contato <> 'negada'` e `atende_minimo(lead, config)`.
   - Nunca dispara duas vezes no mesmo dia (`ultimo_contato >= hoje`).
   - Para `status == 'sem interesse'`, só considera marcos `>= auto_followup_sem_interesse_min_dias` (padrão **30 dias**).
-  - Escolhe o **maior** marco vencido (`max(devidos)`), evitando spam de marcos atrasados, e exige intervalo mínimo `gap_min = min(2, marco - max_enviado)` dias desde o último contato.
+  - Escolhe o **maior** marco vencido (`max(devidos)`), evitando spam de marcos atrasados, e exige intervalo mínimo `gap_min = min(2, marco - max_enviado)` dias desde o último contato. A previsão da tela mostra esse mesmo marco (o maior já vencido na data prevista). Para Sem interesse sem nenhum marco `>=` o mínimo, a tela explica o motivo (`sem_marco_frio`) em vez de dizer que acabou.
 - Ao confirmar envio, `confirmar_envio()` agenda o próximo marco automaticamente (ou limpa `proximo_contato = ''` após o último marco).
 
 ### Modo 2 — Fallback (modelo único `auto_followup_modelo_id`)

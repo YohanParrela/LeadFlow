@@ -274,6 +274,104 @@ class TesteAutomacao(BancoCampanhas):
                 self.assertEqual({telefones[pid] for pid in previstos}, reservados)
         self.assertEqual(n, 6)  # a e c: dias 4 e 9; b: prévia nos dias 2 e 6
 
+    def acompanhar_dias(self, dias, pids=("a",)):
+        """Dia a dia, o que a tela diz que sai hoje é o que o disparo reserva. Devolve os textos enviados."""
+        enviados = []
+        for _ in range(dias):
+            self.instante += timedelta(days=1)
+            previstos = {pid for pid in pids if self.previsao(pid)["estado"] == "pronto"}
+            reservados = set()
+            while not (reserva := self.reservar()).get("nada"):
+                reservados.add(self.item(reserva)["place_id"])
+                if reserva.get("contexto_retorno"):
+                    self.enviar_followup(reserva, f"fu-{len(enviados)}")
+                else:
+                    self.confirmar(reserva, f"fu-{len(enviados)}")
+                enviados.append((self.instante.date().isoformat(), reserva["texto"]))
+                self.avancar(2)
+            with self.subTest(dia=self.instante.date().isoformat()):
+                self.assertEqual(previstos, reservados)
+        return enviados
+
+    def test_sem_interesse_depois_da_primeira_mensagem_recebe_o_retorno_frio(self):
+        telefone = self.lead("a", 1)
+        self.modelo_contextual("abordagem")
+        prospeccao.criar_modelo(self.con, "Dia 30", "retorno", "Retorno 30d", 30)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        self.instante += timedelta(days=1)
+        self.responder(telefone, "Não tenho interesse", "cliente-a")
+        repositorio.atualizar_lead(self.con, "a", {"status": "sem interesse"})
+        previsto = self.previsao()
+        self.assertEqual((previsto["sistema"], previsto["passo"], previsto["data"]), ("marcos", 30, "2027-01-06"))
+        self.assertEqual(self.acompanhar_dias(32), [("2027-01-06", "Retorno 30d")])
+
+    def test_sem_interesse_marcado_na_mao_sai_da_situacao_e_recebe_o_retorno_frio(self):
+        self.lead("a", 1)
+        self.modelo_contextual("abordagem")
+        prospeccao.criar_modelo(self.con, "Dia 30", "retorno", "Retorno 30d", 30)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        repositorio.atualizar_lead(self.con, "a", {"status": "sem interesse"})
+        self.assertEqual(self.previsao()["sistema"], "marcos")
+        self.assertEqual(self.acompanhar_dias(32), [("2027-01-06", "Retorno 30d")])
+
+    def test_mensagem_manual_encerra_a_situacao_e_o_lead_segue_o_retorno_por_dia(self):
+        self.lead("a", 1)
+        self.modelo_contextual("abordagem")
+        prospeccao.criar_modelo(self.con, "Dia 10", "retorno", "Retorno 10d", 10)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        self.instante += timedelta(days=1)
+        prospeccao.confirmar_envio(self.con, "a", "Oi de novo", "manual-a")
+        previsto = self.previsao()
+        self.assertEqual((previsto["sistema"], previsto["passo"], previsto["data"]), ("marcos", 10, "2026-12-17"))
+        self.assertNotIn("respondeu", previsto["texto"])
+        self.assertEqual(self.acompanhar_dias(12), [("2026-12-17", "Retorno 10d")])
+
+    def test_sem_retorno_por_dia_a_mensagem_manual_explica_o_que_falta(self):
+        self.lead("a", 1)
+        self.modelo_contextual("abordagem")
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        self.instante += timedelta(days=1)
+        prospeccao.confirmar_envio(self.con, "a", "Oi de novo", "manual-a")
+        previsto = self.previsao()
+        self.assertEqual(previsto["motivo"], "sem_cadencia")
+        self.assertIn("Crie um retorno por dia", previsto["texto"])
+
+    def test_previsao_de_marcos_atrasados_mostra_o_marco_que_vai_sair(self):
+        self.lead("a", 1)
+        prospeccao.criar_modelo(self.con, "Dia 3", "retorno", "Retorno 3d", 3)
+        prospeccao.criar_modelo(self.con, "Dia 7", "retorno", "Retorno 7d", 7)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        repositorio.atualizar_lead(self.con, "a", {"proximo_contato": "2026-12-16"})
+        previsto = self.previsao()
+        self.assertEqual((previsto["passo"], previsto["data"]), (7, "2026-12-16"))
+        self.assertEqual(self.acompanhar_dias(10), [("2026-12-16", "Retorno 7d")])
+
+    def test_sem_interesse_sem_retorno_longo_explica_o_minimo(self):
+        self.lead("a", 1)
+        prospeccao.criar_modelo(self.con, "Dia 3", "retorno", "Retorno 3d", 3)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        repositorio.atualizar_lead(self.con, "a", {"status": "sem interesse"})
+        previsto = self.previsao()
+        self.assertEqual(previsto["motivo"], "sem_marco_frio")
+        self.assertIn("a partir de 30 dias", previsto["texto"])
+
+    def test_lead_descartado_nao_recebe_e_a_tela_diz_por_que(self):
+        self.lead("a", 1)
+        self.modelo_contextual("abordagem")
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        repositorio.atualizar_lead(self.con, "a", {"status": "descartado"})
+        previsto = self.previsao()
+        self.assertEqual((previsto["motivo"], previsto["texto"]),
+                         ("descartado", "Descartado: não recebe follow-up automático."))
+        self.assertEqual(self.acompanhar_dias(5), [])
+
     def test_desfazer_marcacao_restaura_o_retorno_anterior(self):
         self.lead("a", 1)
         self.modelo_contextual("abordagem")

@@ -6,8 +6,10 @@ Três cadências convivem, nesta ordem de preferência:
 - marcos por dia (modelos de Retorno com `dias_retorno`), contados da 1ª abordagem;
 - modelo padrão (`auto_followup_modelo_id`), para quem não configurou nenhuma das duas.
 
-Uma situação só segue a cadência por situação quando existe modelo ativo para ela; sem modelo, o lead
-volta para os marcos por dia ou para o modelo padrão, em vez de ficar sem follow-up nenhum.
+Uma situação só segue a cadência por situação enquanto está em andamento: tem modelo ativo, o lead está
+num status que ela atende e nenhuma mensagem nova (sua ou do cliente) a encerrou. Fora disso o lead volta
+para os marcos por dia ou para o modelo padrão (inclusive o retorno frio de quem ficou Sem interesse), em vez
+de ficar sem follow-up nenhum.
 
 A mesma avaliação decide a reserva do disparo (`disparo.reservar`), a revalidação antes do envio e a
 previsão mostrada na tela (`previsao_lead`, `painel_followups`), para nunca divergirem.
@@ -40,7 +42,7 @@ ENVIO_SITUACAO = {
 }
 NOME_STATUS = {
     "novo": "Novo", "contatado": "Contatado", "respondeu": "Respondeu", "interessado": "Interessado",
-    "negociando": "Negociando", "vendido": "Vendido", "sem interesse": "Sem interesse",
+    "negociando": "Negociando", "vendido": "Vendido", "sem interesse": "Sem interesse", "descartado": "Descartado",
 }
 # Bloqueios que significam "devia receber, mas não vai": aparecem em destaque na tela.
 BLOQUEIOS_ATENCAO = ("sem_modelo", "campo_faltando")
@@ -110,6 +112,20 @@ def _situacoes_abertas(con, *, place_id=None, origem_id=None, ignorar_item=None)
     """, {"item": ignorar_item, "origem": origem_id, "place": place_id}).fetchall()
 
 
+def _em_andamento(sit, por_contexto: dict) -> bool:
+    """A situação ainda manda no follow-up: tem modelo ativo e o lead está num status que ela atende."""
+    contexto = sit["contexto_followup"]
+    return bool(por_contexto.get(contexto)) and sit["status"] in STATUS_POR_SITUACAO[contexto]
+
+
+def _numeros_em_situacao(con, por_contexto: dict | None = None) -> set[str]:
+    """Números cuja situação está em andamento: deles cuida só o follow-up por situação."""
+    por_contexto = modelos.modelos_retorno_contextuais(con) if por_contexto is None else por_contexto
+    if not por_contexto:
+        return set()
+    return {s["destinatario"] for s in _situacoes_abertas(con) if _em_andamento(s, por_contexto)}
+
+
 def _avaliar_situacao(sit, por_contexto: dict, hoje: date, config: dict) -> dict:
     contexto = sit["contexto_followup"]
     info = {"sistema": "situacao", "situacao": contexto, "origem_id": sit["origem_id"],
@@ -154,14 +170,12 @@ def _avaliar_situacao(sit, por_contexto: dict, hoje: date, config: dict) -> dict
 
 # ---------------------------------------------------------------- marcos por dia / modelo padrão
 
-def _contextos_com_modelo_sql() -> str:
-    return "SELECT contexto_retorno FROM modelos WHERE contexto_retorno IS NOT NULL AND arquivado=0"
-
-
-def _base_legado(con, hoje_iso: str, incluir_frio: bool, *, place_id=None, so_prontos=True):
+def _base_legado(con, hoje_iso: str, incluir_frio: bool, *, place_id=None, so_prontos=True, em_situacao=None):
+    """Leads que os marcos por dia / modelo padrão acompanham (fora de uma situação em andamento)."""
+    em_situacao = _numeros_em_situacao(con) if em_situacao is None else em_situacao
     status_sql = "('contatado', 'sem interesse')" if incluir_frio else "('contatado')"
     filtro_pronto = "AND l.proximo_contato<>'' AND l.proximo_contato<=:hoje" if so_prontos else ""
-    return con.execute(f"""
+    linhas = con.execute(f"""
         SELECT l.place_id, l.nome, l.segmento, l.cidade, l.nota, l.avaliacoes, l.destinatario,
                l.status, l.ultimo_contato, l.proximo_contato, COUNT(m.id) AS toques
         FROM leads l
@@ -172,11 +186,6 @@ def _base_legado(con, hoje_iso: str, incluir_frio: bool, *, place_id=None, so_pr
           AND l.destinatario<>''
           AND (:place IS NULL OR l.place_id=:place)
           {filtro_pronto}
-          AND NOT EXISTS (
-              SELECT 1 FROM mensagens mc WHERE mc.destinatario=l.destinatario
-                AND mc.contexto_followup IS NOT NULL AND mc.situacao='enviada'
-                AND mc.contexto_followup IN ({_contextos_com_modelo_sql()})
-          )
           AND COALESCE(d.contato, 'desconhecida')<>'negada'
           AND (
               (l.status='contatado' AND NOT EXISTS (
@@ -194,6 +203,7 @@ def _base_legado(con, hoje_iso: str, incluir_frio: bool, *, place_id=None, so_pr
         HAVING COUNT(m.id) >= 1 OR l.ultimo_contato<>''
         ORDER BY CASE l.status WHEN 'contatado' THEN 0 ELSE 1 END, l.proximo_contato, l.ultimo_contato, l.place_id
     """, {"hoje": hoje_iso, "place": place_id}).fetchall()
+    return [lead for lead in linhas if lead["destinatario"] not in em_situacao]
 
 
 def _modelo_padrao(con, config):
@@ -207,11 +217,11 @@ def _modelo_padrao(con, config):
     return dict(modelo) if modelo is not None else None
 
 
-def _candidatos_legados(con, hoje: date, config: dict) -> list[tuple]:
+def _candidatos_legados(con, hoje: date, config: dict, em_situacao=None) -> list[tuple]:
     """(lead, marco_ou_none, opcoes) prontos hoje pelos marcos por dia ou pelo modelo padrão."""
     incluir_frio = bool(config.get("auto_followup_sem_interesse", True))
     hoje_iso = hoje.isoformat()
-    base = _base_legado(con, hoje_iso, incluir_frio)
+    base = _base_legado(con, hoje_iso, incluir_frio, em_situacao=em_situacao)
     min_dias_frio = int(config.get("auto_followup_sem_interesse_min_dias") or 0)
     agendados = modelos.modelos_retorno_agendados(con)
     prontos = []
@@ -265,7 +275,7 @@ def _candidatos_legados(con, hoje: date, config: dict) -> list[tuple]:
     return prontos
 
 
-def _prever_legado(con, lead, hoje: date, config: dict, prontos_legado: dict) -> dict:
+def _prever_legado(con, lead, hoje: date, config: dict, prontos_legado: dict, em_situacao=None) -> dict:
     """Mesmas regras de `_candidatos_legados`, para dizer quando (ou por que não) o retorno sai."""
     if lead["place_id"] in prontos_legado:
         marco, opcoes = prontos_legado[lead["place_id"]]
@@ -283,7 +293,8 @@ def _prever_legado(con, lead, hoje: date, config: dict, prontos_legado: dict) ->
         return info | {"estado": "bloqueado", "motivo": "status_legado"}
     if not lead["proximo_contato"]:
         return info | {"estado": "bloqueado", "motivo": "sem_retorno"}
-    base = _base_legado(con, hoje.isoformat(), incluir_frio, place_id=lead["place_id"], so_prontos=False)
+    base = _base_legado(con, hoje.isoformat(), incluir_frio, place_id=lead["place_id"], so_prontos=False,
+                        em_situacao=em_situacao)
     if not base:
         # Fora da base: descadastrado, cliente respondeu ou um envio em andamento.
         contato = con.execute("SELECT contato FROM destinatarios WHERE telefone=?", (lead["destinatario"],)).fetchone()
@@ -311,11 +322,19 @@ def _prever_legado(con, lead, hoje: date, config: dict, prontos_legado: dict) ->
         marcos = sorted({m["dias_retorno"] for m in agendados})
         restantes = [d for d in marcos if d > max_enviado and d >= min_marco]
         if not restantes:
+            if lead["status"] == "sem interesse" and not any(d >= min_marco for d in marcos):
+                return info | {"estado": "bloqueado", "motivo": "sem_marco_frio", "minimo": min_marco}
             return info | {"estado": "concluido", "motivo": "concluido", "total": len(marcos)}
-        marco = restantes[0]
-        alvo = max(inicio + timedelta(days=marco), proximo or hoje)
-        if ultimo is not None:
-            alvo = max(alvo, ultimo + timedelta(days=max(1, min(2, marco - max_enviado))))
+        alvo = max(inicio + timedelta(days=restantes[0]), proximo or hoje)
+        while True:
+            # Como no envio: no dia previsto sai o maior marco já vencido (atrasados não viram rajada).
+            marco = max(d for d in restantes if inicio + timedelta(days=d) <= alvo)
+            novo_alvo = alvo
+            if ultimo is not None:
+                novo_alvo = max(alvo, ultimo + timedelta(days=max(1, min(2, marco - max_enviado))))
+            if novo_alvo == alvo:
+                break
+            alvo = novo_alvo
         do_marco = [m for m in agendados if m["dias_retorno"] == marco]
         info |= {"passo": marco, "desde": inicio.isoformat(), "data": alvo.isoformat(),
                  "modelos": [m["nome"] for m in do_marco]}
@@ -401,7 +420,10 @@ def _frase(p: dict, config: dict) -> str:
         "travado": "Não vai receber: o último follow-up automático não pôde sair (número sem WhatsApp).",
         "fora_do_minimo": "Não vai receber: está abaixo da nota ou das avaliações mínimas do disparo.",
         "respondeu": "Não vai receber: o cliente já respondeu. Continue a conversa por você.",
-        "sem_cadencia": "Não vai receber: não há modelo de follow-up configurado na Biblioteca.",
+        "sem_cadencia": "Não vai receber: nenhum follow-up automático cobre este caso. Crie um retorno por dia "
+                        "ou escolha o modelo padrão na Biblioteca.",
+        "sem_marco_frio": f"Não vai receber: para quem está Sem interesse o retorno só sai a partir de "
+                          f"{p.get('minimo', 0)} dias, e nenhum retorno por dia da Biblioteca chega a isso.",
         "nunca_abordado": "Ainda não recebeu a primeira mensagem.",
     }
     return frases.get(motivo, "Não vai receber follow-up automático.")
@@ -415,17 +437,19 @@ class _Avaliador:
         self.hoje = instante.date()
         self.config = cfg_prosp.ler_config(con)
         self.por_contexto = modelos.modelos_retorno_contextuais(con)
-        self.prontos_legado = {lead["place_id"]: (marco, opcoes)
-                               for lead, marco, opcoes in _candidatos_legados(con, self.hoje, self.config)}
+        self.em_situacao = _numeros_em_situacao(con, self.por_contexto)
+        self.prontos_legado = {lead["place_id"]: (marco, opcoes) for lead, marco, opcoes
+                               in _candidatos_legados(con, self.hoje, self.config, self.em_situacao)}
 
     def avaliar(self, lead) -> dict:
         sits = _situacoes_abertas(self.con, place_id=lead["place_id"])
         situacao = _avaliar_situacao(sits[0], self.por_contexto, self.hoje, self.config) if sits else None
-        if situacao is not None and situacao.get("motivo") != "sem_modelo":
+        if situacao is not None and _em_andamento(sits[0], self.por_contexto):
             p = situacao
         else:
-            p = _prever_legado(self.con, lead, self.hoje, self.config, self.prontos_legado)
-            # Sem modelo para a situação e sem cadência antiga que cubra o lead: avisa o que falta.
+            p = _prever_legado(self.con, lead, self.hoje, self.config, self.prontos_legado, self.em_situacao)
+            # A situação não cobre mais o lead (sem modelo ou outro status) e a cadência por dia também não:
+            # o motivo da situação explica melhor o que falta.
             if situacao is not None and p["estado"] not in ("pronto", "agendado"):
                 p = situacao
         resultado = {k: v for k, v in p.items() if k not in ("lead", "opcoes")}
@@ -447,9 +471,9 @@ def previsao_lead(con, place_id: str, instante: datetime) -> dict | None:
     if lead is None:
         return None
     avaliador = _Avaliador(con, instante)
-    if lead["status"] == "vendido":
-        resultado = {"place_id": place_id, "estado": "bloqueado", "motivo": "vendido", "vai": False,
-                     "texto": "Vendido: não recebe follow-up automático."}
+    if lead["status"] in ("vendido", "descartado"):
+        resultado = {"place_id": place_id, "estado": "bloqueado", "motivo": lead["status"], "vai": False,
+                     "texto": f"{NOME_STATUS[lead['status']]}: não recebe follow-up automático."}
     elif lead["status"] == "novo" or not lead["destinatario"]:
         motivo = "nunca_abordado" if lead["destinatario"] else "sem_whatsapp"
         texto = ("Ainda não recebeu a primeira mensagem." if lead["destinatario"]
