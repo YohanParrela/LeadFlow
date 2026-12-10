@@ -1,12 +1,39 @@
 /* LeadFlow: núcleo compartilhado do frontend (constantes, DOM, formatação, API, navegação e config). */
 
-const SEGMENTOS = ["dentista","advogado","clínica estética","academia","pet shop","clínica veterinária","oficina mecânica",
+const SEGMENTOS = [
+  // Segmentos originais (não renomeie: o histórico de buscas já feitas usa o texto exato)
+  "dentista","advogado","clínica estética","academia","pet shop","clínica veterinária","oficina mecânica",
   "salão de beleza","barbearia","nutricionista","psicólogo","fisioterapeuta","contador","imobiliária","restaurante",
-  "hamburgueria","pizzaria","padaria","confeitaria","escola de idiomas","autoescola","clínica médica","dermatologista",
-  "ortopedista","pediatra","esteticista","manicure","estúdio de tatuagem","loja de roupas","floricultura","marcenaria",
-  "vidraçaria","serralheria","eletricista","encanador","dedetizadora","lava jato","borracharia","auto elétrica",
-  "chaveiro","gráfica","fotógrafo","buffet","espaço de eventos","personal trainer","estúdio de pilates","ótica",
-  "despachante","arquiteto","engenheiro civil","estética automotiva","assistência técnica celular","móveis planejados"];
+  "hamburgueria","pizzaria","padaria","confeitaria","escola de idiomas","autoescola","clínica médica",
+  "dermatologista","ortopedista","pediatra","esteticista","manicure","estúdio de tatuagem","loja de roupas",
+  "floricultura","marcenaria","vidraçaria","serralheria","eletricista","encanador","dedetizadora","lava jato",
+  "borracharia","auto elétrica","chaveiro","gráfica","fotógrafo","buffet","espaço de eventos","personal trainer",
+  "estúdio de pilates","ótica","despachante","arquiteto","engenheiro civil","estética automotiva",
+  "assistência técnica celular","móveis planejados",
+  // Beleza e bem-estar
+  "design de sobrancelhas","extensão de cílios","depilação","micropigmentação","podólogo","massoterapeuta","spa",
+  // Saúde
+  "fonoaudiólogo","ortodontista","acupuntura","quiropraxia","laboratório de prótese dentária","terapeuta ocupacional",
+  // Pets
+  "banho e tosa","adestrador","hotel para cães","agropecuária",
+  // Casa e reformas
+  "pintor","gesseiro","instalação de ar condicionado","desentupidora","paisagismo","piscinas","energia solar",
+  "calhas","toldos","portão automático","câmeras de segurança","marmoraria","material de construção","tapeçaria",
+  "limpeza de estofados","lavanderia","conserto de eletrodomésticos",
+  // Automotivo
+  "funilaria","auto peças","alinhamento e balanceamento","som automotivo","insulfilm","oficina de motos","guincho",
+  // Comida e bebida
+  "açaí","sorveteria","marmitaria","doceria","lanchonete","pastelaria","cafeteria","churrascaria","açougue",
+  "hortifruti","distribuidora de bebidas","adega","revenda de gás","distribuidora de água",
+  // Educação e esporte
+  "reforço escolar","escola de música","escola de dança","escola de natação","artes marciais","crossfit","creche",
+  "curso profissionalizante",
+  // Eventos
+  "decoração de festas","aluguel de brinquedos","cerimonialista","aluguel de trajes","bolos personalizados","dj",
+  // Outros serviços e comércio
+  "costureira","sapateiro","relojoaria","bicicletaria","papelaria","assistência técnica de informática",
+  "corretor de seguros","fretes e mudanças","transporte escolar","loja de móveis"
+];
 const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
 const STATUS = {"novo":"Novo", "contatado":"Contatado", "respondeu":"Respondeu", "interessado":"Interessado",
                 "negociando":"Negociando", "vendido":"Vendido", "sem interesse":"Sem interesse", "descartado":"Descartado"};

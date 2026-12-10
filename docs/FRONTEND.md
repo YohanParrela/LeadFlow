@@ -79,3 +79,9 @@ Definida em um único lugar (`core.js`). Aceita tanto:
 Na tela **Prospecção**, abra **Biblioteca de mensagens e áudios**. Os quatro modelos ficam no
 topo da Biblioteca, em **Follow-ups por situação · 3 dias**. Nos detalhes de um lead com WhatsApp,
 os botões de prévia e proposta registram um envio feito manualmente.
+
+## Segmentos de busca (`SEGMENTOS` em `core.js`)
+
+- Lista agrupada por comentários (beleza, saúde, pets, casa, automotivo, comida, educação, eventos, outros). O diálogo **Nova busca** mostra todos como checkboxes roláveis, com o campo de filtro.
+- Sempre em minúsculas e sem repetição (guardrail em `tests/test_arquitetura.py`).
+- **Nunca renomeie nem remova um segmento existente:** `buscas` e `leads.segmento` guardam o texto exato, e renomear faz a busca "já feita" ser refeita (gastando consultas) e divide os leads em dois grupos. Só acrescente.

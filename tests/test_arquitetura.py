@@ -52,6 +52,18 @@ class TesteArquitetura(unittest.TestCase):
         referenciados = set(re.findall(r'(?:href|src)="/static/([^"]+)"', html))
         self.assertEqual(referenciados, set(ESTATICOS), "index.html e ESTATICOS devem referenciar os mesmos assets.")
 
+    def test_segmentos_de_busca_sem_repeticao_e_normalizados(self):
+        js = (RAIZ / "static" / "js" / "core.js").read_text(encoding="utf-8")
+        bloco = re.search(r"const SEGMENTOS = \[(.*?)\];", js, re.S)
+        self.assertIsNotNone(bloco, "core.js deve definir const SEGMENTOS = [...]")
+        segmentos = re.findall(r'"([^"]+)"', bloco.group(1))
+        self.assertEqual(len(segmentos), len(set(segmentos)), "Segmento repetido em SEGMENTOS.")
+        for s in segmentos:
+            # A busca grava o texto exato em buscas/leads; o campo "Outros" normaliza para minúsculas.
+            self.assertEqual(s, s.strip().lower(), f"Segmento fora do padrão: {s!r}")
+        for original in ("dentista", "advogado", "móveis planejados"):
+            self.assertIn(original, segmentos, "Não remova/renomeie segmentos antigos: o histórico de buscas usa o texto.")
+
     def test_docs_e_ponteiros_multi_ia_consistentes(self):
         agents = (RAIZ / "AGENTS.md").read_text(encoding="utf-8")
         referenciados = set(re.findall(r"docs/([A-Z0-9_]+\.md)", agents))
