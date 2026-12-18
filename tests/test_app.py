@@ -437,13 +437,13 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             self.assertTrue(automacao.eh_descadastro("Favor me remover da lista"))
             self.assertFalse(automacao.eh_descadastro("Agora não tenho interesse"))
             con.execute("INSERT INTO leads (place_id, nome, segmento, cidade, tipo, nota, avaliacoes, telefone, destinatario, status) "
-                        "VALUES ('e', 'Empresa E', 'barbearia', 'Bauru', 'sem_site', 4.8, 80, '(14) 91005-6585', '5514910056585', 'contatado')")
+                        "VALUES ('e', 'Empresa E', 'barbearia', 'Bauru', 'sem_site', 4.8, 80, '(14) 91000-0000', '5514910000000', 'contatado')")
             con.commit()
-            res_91 = automacao.registrar_resposta(con, "551410056585@s.whatsapp.net", "Opa, agora tenho interesse!",
+            res_91 = automacao.registrar_resposta(con, "551410000000@s.whatsapp.net", "Opa, agora tenho interesse!",
                                                   "wamid-91", normalizar=whatsapp, instante=t1)
             self.assertEqual((res_91["encontrado"], res_91["place_id"], res_91["status"], res_91["descadastro"]),
                              (True, "e", "respondeu", False))
-            opt_91 = automacao.registrar_resposta(con, "551410056585@s.whatsapp.net", "Pode me tirar da lista, por favor",
+            opt_91 = automacao.registrar_resposta(con, "551410000000@s.whatsapp.net", "Pode me tirar da lista, por favor",
                                                   "wamid-91-opt", normalizar=whatsapp, instante=t1)
             self.assertEqual((opt_91["descadastro"], opt_91["status"]), (True, "sem interesse"))
             self.assertEqual(con.execute("SELECT status, proximo_contato FROM leads WHERE place_id='e'").fetchone()[:],
