@@ -19,6 +19,14 @@ Outras ajudas:
 
 Tudo roda no seu computador. Os dados ficam na pasta `dados/` do projeto (banco `leads.db`, áudios e backups).
 
+## Sobre o projeto
+
+**Tecnologias:** Python (só a biblioteca padrão, com servidor HTTP próprio), SQLite e Google Places API. Interface em HTML, CSS e JavaScript. A automação opcional usa n8n, Evolution API e Docker.
+
+**Testes:** testes automatizados com `unittest` (`python -m unittest discover -v`).
+
+**Como construí:** usei inteligência artificial na implementação do código. Fiquei responsável pela definição dos requisitos, pelos testes e pela publicação.
+
 ## Como deixar funcionando
 
 ### 1. Instale o Python
