@@ -147,6 +147,8 @@ def _avaliar_situacao(sit, por_contexto: dict, hoje: date, config: dict) -> dict
         alvo = proximo
     if ultimo_contato is not None and ultimo_contato >= alvo:
         alvo = ultimo_contato + timedelta(days=1)  # nunca dois toques no mesmo dia
+    if ultimo and ultimo_contato is not None:  # passo anterior saiu atrasado: mantém a distância entre os dois
+        alvo = max(alvo, ultimo_contato + timedelta(days=passo - ultimo))
     info |= {"passo": passo, "indice": len(passos) - len(restantes) + 1, "total": len(passos),
              "data": alvo.isoformat(), "modelos": [m["nome"] for m in do_passo]}
     if sit["contato_dest"] == "negada":

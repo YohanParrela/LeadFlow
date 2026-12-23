@@ -138,7 +138,7 @@ Regras da revisão de site (`site_ruim`):
    - `connecting` por `>= 5 min` → pausa campanhas automáticas (se `pausar_ao_desconectar`) e retorna `desconectado`.
    - `!= "open"` → `desconectado`.
 3. Carrega campanhas `modo='automatico' AND estado='ativa'`, ordenadas por menor quantidade de envios hoje (rodízio justo) e `c.id`. Verifica se há campanha ativa ou `auto_followup_ativo` configurado (`sem_campanha`).
-4. Checa janela (`auto_dias` e `auto_janelas`, `inicio <= hora < fim` → `fora_da_janela`). As respostas da IA têm horário próprio (`estado.ia_pode_responder`): nos mesmos dias, do início da primeira janela até `ia_ate` (padrão 20:00), sem pausa de almoço.
+4. Checa janela (`auto_dias` e `auto_janelas`, `inicio <= hora < fim` → `fora_da_janela`). Feriado nacional de data fixa (`estado.FERIADOS`) também fica fora da janela. As respostas da IA têm horário próprio (`estado.ia_pode_responder`): nos mesmos dias, do início da primeira janela até `ia_ate` (padrão 20:00), sem pausa de almoço.
 5. Checa intervalo sorteado (`proximo_envio_em > instante` → `intervalo`).
 6. Checa concorrência: se existir item `tipo='audio'` aberto → `envio_em_andamento`.
 7. **Prioridade 1 — Áudio PTT (`_reservar_audio`):**
@@ -146,7 +146,7 @@ Regras da revisão de site (`site_ruim`):
    - Se já houver outro item aberto (`abertos`), espera (`envio_em_andamento`).
    - Seleciona o primeiro `fila.tipo='audio', estado='pendente'` com campanha ativa, áudio não arquivado, `destinatarios.contato <> 'negada'`, `destinatarios.audio = 'aceito'`, lead não vendido e sem item `aberto`/`incerto` para o telefone.
 8. **Limite diário do chip (`_envios_do_chip_hoje` >= `auto_limite_diario`):**
-   - Conta `fila` com `automatico=1, tipo<>'audio', estado IN ('aberto','incerto','enviado')` do dia **+** eventos órfãos de campanhas excluídas (`campanha_id IS NULL AND tipo IN ('abordado','retorno')` com `reserva_em` no dia).
+   - Conta `fila` com `automatico=1, tipo<>'audio', estado IN ('aberto','incerto','enviado')` do dia **+** eventos órfãos de campanhas excluídas (`campanha_id IS NULL AND tipo IN ('abordado','retorno')` com `reserva_em` no dia e sem item correspondente na `fila`).
    - Áudios **não** consomem esse limite.
 9. **Prioridade 2 — Abordagem de campanha (`_reserva_campanha`):**
    - Filtra campanhas com saldo (`_limite_fila` respeita `campanha.limite_diario` e `config.limite_global`).
@@ -196,7 +196,7 @@ garante isso.
 
 - Situações: primeira mensagem (`abordagem`), áudio confirmado (`audio`), prévia marcada (`previa`) e proposta marcada (`proposta`).
 - **Vários follow-ups por situação:** cada modelo da situação tem `dias_situacao` (em quantos dias depois do envio que abriu a situação ele sai; vazio = 3). Ex.: modelos de proposta com 3, 7 e 15 dias mandam três follow-ups. O próximo passo é o menor prazo maior que o último já enviado; depois do último, `proximo_contato` fica vazio e a sequência acaba.
-- **Data prevista** = o maior entre: envio de origem + passo, `proximo_contato` (adiar empurra a data) e o dia seguinte ao `ultimo_contato` (nunca dois toques no mesmo dia).
+- **Data prevista** = o maior entre: envio de origem + passo, `proximo_contato` (adiar empurra a data) e o dia seguinte ao `ultimo_contato` (nunca dois toques no mesmo dia). Se o passo anterior saiu atrasado, o próximo mantém a distância entre os dois (do dia 3 para o dia 7: 4 dias).
 - **Só abre a situação quem tem modelo:** a primeira mensagem e o áudio só registram `contexto_followup` quando existe modelo ativo daquela situação. Sem modelo, o envio segue a cadência por dia ou o modelo padrão. Prévia e proposta são sempre registradas.
 - **Status permitido por situação:** primeira mensagem → só `contatado` (mudar o status na mão, ex.: para Interessado depois de uma ligação, encerra a espera); áudio → `contatado` ou `respondeu`; prévia e proposta → `contatado`, `respondeu`, `interessado` ou `negociando`.
 - Uma resposta registrada ou um novo envio (que não seja o próprio follow-up) encerra a situação anterior. Quando uma resposta ou um avanço chega durante uma reserva de abordagem/áudio, a confirmação tardia preserva o andamento da conversa.

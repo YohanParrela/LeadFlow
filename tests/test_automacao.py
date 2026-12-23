@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from leadflow import automacao, config, db, prospeccao, relogio
+from leadflow.automacao import estado
 from leadflow.http import automacao_api
 from leadflow.leads import classificacao, repositorio
 from leadflow.prospeccao import audios
@@ -164,6 +165,39 @@ class TesteAutomacao(BancoCampanhas):
         self.assertEqual(self.auto.revalidar_followup(self.con, retorno["item"]["id"], retorno["item"]["chave"],
                                                      self.instante), {"enviar": False})
         self.assertEqual(self.item(retorno)["estado"], "pulado")
+
+    def test_feriado_nacional_nao_dispara_mas_a_ia_responde(self):
+        self.lead("a", 1)
+        self.campanha()
+        self.instante = datetime(2026, 12, 25, 10)
+        self.assertEqual(self.reservar()["motivo"], "fora_da_janela")
+        self.assertTrue(estado.ia_pode_responder(prospeccao.ler_config(self.con), self.instante))
+        self.instante = datetime(2026, 12, 28, 10)
+        self.assertEqual(self.item(self.reservar())["place_id"], "a")
+
+    def test_retorno_atrasado_mantem_a_distancia_do_proximo(self):
+        self.lead("a", 1)
+        for dia in (3, 7):
+            prospeccao.criar_modelo(self.con, f"Dia {dia}", "retorno", f"Retorno do dia {dia}",
+                                    contexto_retorno="abordagem", dias_situacao=dia)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        self.instante += timedelta(days=8)
+        self.enviar_followup(self.reservar(), "fu-3")
+        for _ in range(3):
+            self.instante += timedelta(days=1)
+            self.assertTrue(self.reservar().get("nada"))
+        self.instante += timedelta(days=1)
+        self.assertEqual(self.reservar()["texto"], "Retorno do dia 7")
+
+    def test_retorno_conta_uma_vez_no_limite_do_chip(self):
+        self.lead("a", 1)
+        self.modelo_contextual("abordagem")
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        prospeccao.confirmar_envio(self.con, "a", "Olá!", "abordagem-a")
+        self.instante += timedelta(days=3)
+        self.enviar_followup(self.reservar(), "fu-1")
+        self.assertEqual(estado._envios_do_chip_hoje(self.con, self.instante), 1)
 
     def previsao(self, place_id="a"):
         return automacao.previsao_lead(self.con, place_id, self.instante)

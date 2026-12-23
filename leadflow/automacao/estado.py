@@ -21,9 +21,13 @@ def gravar_estado(con, chave: str, valor) -> None:
         """, (chave, json.dumps(valor, ensure_ascii=False)))
 
 
+# shortcut: só feriados nacionais de data fixa; incluir Carnaval, Sexta-feira Santa e Corpus Christi se incomodarem
+FERIADOS = {"01-01", "04-21", "05-01", "09-07", "10-12", "11-02", "11-15", "11-20", "12-25"}
+
+
 def dentro_da_janela(config: dict, instante: datetime) -> bool:
     hora = instante.strftime("%H:%M")
-    return instante.isoweekday() in cfg_prosp.dias_config(config["auto_dias"]) and any(
+    return instante.strftime("%m-%d") not in FERIADOS and instante.isoweekday() in cfg_prosp.dias_config(config["auto_dias"]) and any(
         inicio <= hora < fim for inicio, fim in cfg_prosp.janelas_config(config["auto_janelas"])
     )
 
@@ -75,8 +79,10 @@ def _envios_do_chip_hoje(con, instante: datetime) -> int:
             (SELECT COUNT(*) FROM fila
              WHERE automatico=1 AND tipo<>'audio' AND rascunho_id IS NULL AND estado IN ('aberto', 'incerto', 'enviado')
                AND aberto_em>=? AND aberto_em<?)
-            + (SELECT COUNT(*) FROM eventos WHERE campanha_id IS NULL AND tipo IN ('abordado', 'retorno')
-               AND json_extract(detalhe, '$.reserva_em')>=? AND json_extract(detalhe, '$.reserva_em')<?)
+            + (SELECT COUNT(*) FROM eventos e WHERE campanha_id IS NULL AND tipo IN ('abordado', 'retorno')
+               AND json_extract(detalhe, '$.reserva_em')>=? AND json_extract(detalhe, '$.reserva_em')<?
+               AND NOT EXISTS (SELECT 1 FROM fila f WHERE f.destinatario=e.destinatario
+                               AND f.aberto_em=json_extract(e.detalhe, '$.reserva_em')))
     """, (inicio, fim, inicio, fim)).fetchone()[0]
 
 
