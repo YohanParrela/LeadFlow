@@ -182,6 +182,8 @@ function abrirDetalhe(l) {
     textContent: l.tipo === "site_ruim" ? "Abrir site atual" : "Abrir rede social"}));
   links.push(el("a", {href:"/exemplo/" + encodeURIComponent(l.place_id), target:"_blank", rel:"noopener",
     title:"Site de demonstração com os dados desta empresa, para tirar print e mandar", textContent:"Exemplo grátis"}));
+  if (l.previa) links.push(el("a", {href:l.previa, target:"_blank", rel:"noopener",
+    title:"Página pública com o nome desta empresa: copie o link e mande para o cliente", textContent:"Prévia com link"}));
   links.push(botaoExemplo(l));
   const conversa = el("ul", {className:"conversa", id:"detConversa"});
   const avisoFila = !fila ? ""

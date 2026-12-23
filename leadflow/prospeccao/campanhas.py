@@ -40,7 +40,7 @@ def todos_sites_para_revisar(con: sqlite3.Connection, normalizar: Callable) -> l
         FROM leads WHERE tipo='site_ruim' AND site_decisao='' AND status NOT IN {('vendido', *config.FORA_DA_LISTA)}
     """)]
     for r in linhas:
-        r["prioridade"] = fila.prioridade(r, bool(normalizar(r["telefone"])))
+        r["prioridade"] = fila.prioridade(r, normalizar(r["telefone"]))
         r["em_campanha"] = r["place_id"] in em_campanha
     linhas.sort(key=lambda r: (0 if r["em_campanha"] else 1, -r["prioridade"], r["nome"] or ""))
     return linhas

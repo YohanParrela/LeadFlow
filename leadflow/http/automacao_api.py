@@ -60,7 +60,7 @@ class HandlerAuto(BaseHandler):
         except erros.EnvioInvalido as e:
             if str(e) == "lead_inexistente":
                 return self.erro(404, "lead_inexistente", "Lead não encontrado.")
-            return self.erro(409, "sem_celular", "Esse lead não tem um celular válido.")
+            return self.erro(409, "sem_celular", "Esse lead não tem um telefone válido.")
         except ValueError as e:
             return self.erro(400, "auto_invalido", str(e))
         return self.responder(200, dados)
@@ -157,7 +157,7 @@ def continuar_conversa(place_id: str, mensagem_id: int) -> int | None:
             if decisao:
                 break
         d = automacao.conversa.interpretar(decisao, plano["ja_insistiu"], plano["ja_apresentou"],
-                                             plano["ja_disse"], plano["ja_explicou"], plano["cumprimentou"])
+                                             plano["ja_disse"], plano["ja_explicou"], plano["cumprimentou"], plano["previa"])
     classe, acao = d.pop("classe"), d["acao"]
     with closing(db.conectar()) as con:
         if classe:

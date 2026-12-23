@@ -191,10 +191,11 @@ class TesteMigracao(BancoTemporario):
             self.assertEqual(con.execute("PRAGMA foreign_keys").fetchone()[0], 1)
             self.assertEqual([tuple(r) for r in con.execute(
                 "SELECT place_id, destinatario FROM leads ORDER BY place_id")],
-                [("a", "5514999990000"), ("b", "5514999990000"), ("c", "")])
+                [("a", "5514999990000"), ("b", "5514999990000"), ("c", "551433334444")])
             self.assertEqual([tuple(r) for r in con.execute(
-                "SELECT telefone, primeira_abordagem_em, contato, audio FROM destinatarios")],
-                [("5514999990000", "2026-12-01", "desconhecida", "nao_pedido")])
+                "SELECT telefone, primeira_abordagem_em, contato, audio FROM destinatarios ORDER BY telefone DESC")],
+                [("5514999990000", "2026-12-01", "desconhecida", "nao_pedido"),
+                 ("551433334444", None, "desconhecida", "nao_pedido")])
             self.assertEqual([tuple(r) for r in con.execute(
                 "SELECT id, texto, origem, situacao FROM mensagens ORDER BY id")],
                 [(2, "Primeira", "legado", "nao_confirmada"), (5, "Segunda", "legado", "nao_confirmada")])
@@ -289,7 +290,7 @@ class TesteMigracao(BancoTemporario):
         for _ in range(3):
             with closing(db.conectar()) as con:
                 self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], migracoes.VERSAO_BANCO)
-                self.assertEqual(con.execute("SELECT COUNT(*) FROM destinatarios").fetchone()[0], 1)
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM destinatarios").fetchone()[0], 2)
 
     def test_migracao_v8_preserva_mensagens_e_modelos_legados(self):
         with mock.patch.object(migracoes, "VERSAO_BANCO", 7), closing(db.conectar()) as con, con:

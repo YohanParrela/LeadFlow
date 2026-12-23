@@ -9,6 +9,7 @@ from datetime import datetime
 
 from leadflow.automacao import estado as est
 from leadflow.automacao import respostas
+from leadflow.prospeccao import previa
 from leadflow.prospeccao.erros import ConflitoProspeccao
 
 MAX_RESPOSTAS_IA = 4
@@ -20,6 +21,9 @@ PALAVRAS_CUMPRIMENTO = set("oi ola opa bom boa dia tarde noite tudo bem e vc voc
 # Fixo porque a IA já respondeu, a quem perguntou se era robô, que quem falava era o profissional.
 SOU_ROBO = ("Sou um assistente virtual e respondo as primeiras mensagens por aqui. "
             "Prefere falar direto com o responsável pelos sites?")
+# Fixo porque leva o link, que a IA é proibida de escrever.
+PREVIA = ("Fiz esta prévia do site de vocês: {link}\n\n"
+          "É um primeiro rascunho: as fotos e os textos certos entram depois. O que achou?")
 # situação lida pela IA: (o que fazer, classe usada para atualizar o status do lead)
 SITUACOES = {
     "dono": ("responder", None),
@@ -123,11 +127,11 @@ def preparar(con, place_id: str, mensagem_id: int) -> dict | None:
             "ja_apresentou": "dono" in ja_enviou, "ja_insistiu": "insistir" in ja_enviou,
             "ja_disse": bool(ja_enviou & {"dono", "quem_e"}) or any(
                 m["autor"] == "eu" and re.search(r"\bfaço sites\b", m["texto"], re.I) for m in historico), "ja_explicou": "explicar" in ja_enviou,
-            "cumprimentou": not ja_enviou and _so_cumprimento(abertura)}
+            "previa": previa.link(dict(lead)), "cumprimentou": not ja_enviou and _so_cumprimento(abertura)}
 
 
 def interpretar(decisao: dict | None, ja_insistiu: bool = False, ja_apresentou: bool = False,
-                ja_disse: bool = False, ja_explicou: bool = False, cumprimentou: bool = False) -> dict:
+                ja_disse: bool = False, ja_explicou: bool = False, cumprimentou: bool = False, link_previa: str = "") -> dict:
     """Aplica as regras fixas ao que a IA devolveu: {acao, situacao, classe, texto, resumo}."""
     d = decisao or {}
     situacao = d.get("situacao") if d.get("situacao") in SITUACOES else "outro"
@@ -144,11 +148,13 @@ def interpretar(decisao: dict | None, ja_insistiu: bool = False, ja_apresentou: 
     elif situacao == "dono" and ja_disse:  # a mensagem anterior já trouxe nome e serviço
         texto = re.sub(r"^[^.!?]*\bfaço sites\b[^.!?]*[.!]\s*", "", texto, flags=re.I)
     acao, classe = SITUACOES[situacao]
+    if situacao == "pediu_exemplo" and link_previa:
+        acao, texto = "responder", PREVIA.format(link=link_previa)
     if not decisao:
         resumo = "A IA não conseguiu ler essa resposta."
     elif situacao == "dono" and ja_apresentou or situacao == "explicar" and ja_explicou:  # cada uma sai uma vez só
         acao, situacao = "chamar", "outro"
-    elif acao == "responder" and not texto_permitido(texto):
+    elif acao == "responder" and situacao != "pediu_exemplo" and not texto_permitido(texto):
         acao, resumo = "chamar", "A sugestão da IA saiu das regras e foi descartada. " + resumo
     return {"acao": acao, "situacao": situacao, "classe": classe, "resumo": resumo.strip(),
             "texto": texto.strip() if acao == "responder" else None}
@@ -208,7 +214,7 @@ def descartar(con, rascunho_id: int, instante: datetime) -> None:
 def reservar_resposta(con, instante: datetime) -> dict | None:
     """Próxima resposta aprovada, dentro da transação de `disparo.reservar`."""
     itens = con.execute("""
-        SELECT f.id, f.destinatario, f.texto, r.mensagem_id, l.status, l.destinatario AS atual
+        SELECT f.id, f.destinatario, f.texto, r.mensagem_id, r.situacao, l.status, l.destinatario AS atual
         FROM fila f JOIN rascunhos r ON r.id=f.rascunho_id JOIN leads l ON l.place_id=f.place_id
         WHERE f.estado='pendente' AND NOT EXISTS (
             SELECT 1 FROM fila o WHERE o.destinatario=f.destinatario AND o.estado IN ('aberto', 'incerto'))
@@ -216,7 +222,8 @@ def reservar_resposta(con, instante: datetime) -> dict | None:
     """).fetchall()
     for item in itens:
         # Se a conversa andou depois da aprovação, o texto pode não fazer mais sentido.
-        if (item["status"] not in ("respondeu", "sem interesse") or item["atual"] != item["destinatario"]
+        esperados = ("interessado",) if item["situacao"] == "pediu_exemplo" else ("respondeu", "sem interesse")
+        if (item["status"] not in esperados or item["atual"] != item["destinatario"]
                 or _contato_negado(con, item["destinatario"])
                 or con.execute("""
                     SELECT 1 FROM mensagens WHERE destinatario=? AND id>? AND situacao IN ('enviada','recebida') LIMIT 1

@@ -9,7 +9,7 @@ from typing import Callable
 
 from leadflow import relogio
 from leadflow.prospeccao import config as cfg_prosp
-from leadflow.prospeccao import modelos
+from leadflow.prospeccao import modelos, previa
 from leadflow.prospeccao.erros import (
     CampanhaInexistente,
     ConflitoProspeccao,
@@ -22,7 +22,7 @@ MOTIVOS_PULAR = ("numero_errado", "fora_do_perfil", "depois")
 TEXTOS_BLOQUEIO_FILA = {
     "descadastrado": "Esse número pediu para não receber mensagens.",
     "ja_abordado": "Esse número já recebeu uma primeira mensagem.",
-    "sem_celular": "Esse lead não tem um celular válido.",
+    "sem_celular": "Esse lead não tem um telefone válido.",
     "status": "O status do lead mudou e ele saiu da fila.",
     "lead_inexistente": "Lead não encontrado.",
     "numero_alterado": "O celular desse lead mudou.",
@@ -65,12 +65,12 @@ def abordagens_hoje(con: sqlite3.Connection, campanha_id: int | None = None, *, 
     return con.execute(sql, parametros).fetchone()[0]
 
 
-def prioridade(lead, tem_whatsapp: bool) -> int:
+def prioridade(lead, zap: str | None) -> int:
     """0 a 100: empresa ativa, bem avaliada e fácil de contatar vem primeiro."""
     pontos = min(math.log10((lead["avaliacoes"] or 0) + 1) / math.log10(301), 1) * 40
     nota = lead["nota"] or 0
     pontos += 15 if nota >= 4.5 else 8 if nota >= 4 else 0
-    pontos += 25 if tem_whatsapp else 0
+    pontos += 25 if zap and len(zap) == 13 else 0  # telefone fixo nem sempre tem WhatsApp
     pontos += {"so_rede_social": 20, "site_ruim": 15, "sem_site": 10}.get(lead["tipo"], 0)
     return round(pontos)
 
@@ -79,7 +79,7 @@ def ficha_lead(lead, normalizar: Callable) -> dict:
     zap = normalizar(lead["telefone"])
     ficha = dict(lead)
     ficha["descadastrado"] = bool(ficha.get("descadastrado", ficha.get("contato") == "negada"))
-    return ficha | {"whatsapp": zap, "prioridade": prioridade(lead, bool(zap))}
+    return ficha | {"whatsapp": zap, "prioridade": prioridade(lead, zap), "previa": previa.link(ficha)}
 
 
 def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: str,

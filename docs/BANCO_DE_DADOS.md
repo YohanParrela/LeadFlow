@@ -1,4 +1,4 @@
-# Banco de Dados (SQLite v10)
+# Banco de Dados (SQLite v11)
 
 O LeadFlow armazena todo o estado persistente em um único arquivo SQLite local (`dados/leads.db`, ignorado no Git). Áudios ficam em `dados/audios/` e backups em `dados/backups/`. Na inicialização, `db.mover_dados_da_raiz()` move `leads.db` (com `-wal`/`-shm`), `audios/` e `backups/` da raiz antiga para `dados/`, sem sobrescrever nada que já exista lá.
 
@@ -17,7 +17,7 @@ Na inicialização (`leadflow/servidor.py`), `db.fazer_backup(manter=7)` cria `d
 
 ---
 
-## 2. Diagrama Entidade-Relacionamento (v10)
+## 2. Diagrama Entidade-Relacionamento (v11)
 
 ```mermaid
 erDiagram
@@ -195,21 +195,22 @@ passo duas vezes; o maior passo com `estado='enviado'` diz em que ponto da sequ�
 | `8` | Modelos por situação, referência do envio de origem e checagem de follow-up antes do disparo. Registros antigos conservam a cadência anterior. |
 | `9` | `modelos.dias_situacao` (vários follow-ups por situação); reservas por situação já existentes recebem o passo 3; `idx_fila_followup_origem` vira `idx_fila_followup_origem_passo (followup_origem_id, dias_retorno)`. |
 | `10` | Tabela `rascunhos` (respostas sugeridas pela IA) e `fila.rascunho_id` com índice único parcial `idx_fila_rascunho`: cada rascunho aprovado gera no máximo um envio. |
+| `11` | Só dados: preenche `leads.destinatario` dos leads com telefone fixo e cria o `destinatarios` correspondente, mantendo bloqueado quem já foi abordado. |
 
 ---
 
-## 5. Como Adicionar uma Nova Migração (v11+) com Segurança
+## 5. Como Adicionar uma Nova Migração (v12+) com Segurança
 
-1. **Nunca edite `ESQUEMA_V1`..`ESQUEMA_V10`** nem funções de migrações já publicadas.
-2. Crie `ESQUEMA_V11 = """..."""` em `leadflow/migracoes.py` e incremente `VERSAO_BANCO = 11`.
+1. **Nunca edite `ESQUEMA_V1`..`ESQUEMA_V10`, `_migrar_v11`** nem funções de migrações já publicadas.
+2. Crie `ESQUEMA_V12 = """..."""` em `leadflow/migracoes.py` e incremente `VERSAO_BANCO = 12`.
 3. Em `migrar()`, adicione um bloco idêntico aos existentes:
    ```python
-   if versao < 11 <= VERSAO_BANCO:
+   if versao < 12 <= VERSAO_BANCO:
        with con:
            con.execute("BEGIN IMMEDIATE")
-           if con.execute("PRAGMA user_version").fetchone()[0] < 11:
-               _aplicar_esquema(con, ESQUEMA_V11)
-               con.execute("PRAGMA user_version=11")
+           if con.execute("PRAGMA user_version").fetchone()[0] < 12:
+               _aplicar_esquema(con, ESQUEMA_V12)
+               con.execute("PRAGMA user_version=12")
    ```
 4. **Atenção:** `_aplicar_esquema()` divide por `;` e executa instrução a instrução dentro da transação `BEGIN IMMEDIATE` (porque `con.executescript()` faria `COMMIT` implícito antes de rodar). Nunca coloque `;` dentro de literais SQL em `ESQUEMA_V*`.
 5. Sempre adicione teste em `tests/test_prospeccao.py` (ou teste do domínio) migrando a partir de um banco da versão anterior e verificando preservação de dados.

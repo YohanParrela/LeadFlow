@@ -22,7 +22,7 @@ def _reserva_campanha(con, campanha, instante: datetime, config: dict, rng: rand
         if fila._destinatario_em_envio(con, item, automatico=True):
             continue
         lead = con.execute(
-            "SELECT nome, segmento, cidade, nota, avaliacoes, tipo, site_decisao FROM leads WHERE place_id=?",
+            "SELECT nome, telefone, segmento, cidade, nota, avaliacoes, tipo, site_decisao FROM leads WHERE place_id=?",
             (item["place_id"],),
         ).fetchone()
         # pula empresas abaixo do mínimo configurado (ex.: nota > 4,5 e >= 50 avaliações), sem bloquear definitivo
@@ -148,7 +148,7 @@ def reservar(con, instante: datetime, rng: random.Random, *, contextual: bool = 
         """, est._limites_do_dia(instante) * 2).fetchall()
         config = cfg_prosp.ler_config(con)
         # Quem respondeu está esperando: a resposta aprovada não depende de campanha, intervalo nem limite de frios.
-        if config["ia_conversa"] and est.dentro_da_janela(config, instante) and not con.execute(
+        if config["ia_conversa"] and est.ia_pode_responder(config, instante) and not con.execute(
                 "SELECT 1 FROM fila WHERE automatico=1 AND estado='aberto' LIMIT 1").fetchone():
             resposta = conversa.reservar_resposta(con, instante)
             if resposta is not None:

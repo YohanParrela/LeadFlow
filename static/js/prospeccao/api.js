@@ -14,11 +14,11 @@ const CONTEXTOS_RETORNO = {
   proposta: "Proposta enviada",
 };
 const DIAS_RETORNO_PRESETS = [3, 5, 7, 15, 30];
-const VARIAVEIS = ["empresa", "nome", "segmento", "cidade", "nota", "avaliacoes"];
+const VARIAVEIS = ["empresa", "nome", "segmento", "cidade", "nota", "avaliacoes", "previa"];
 const FORA = {
   descadastrado: ["descadastrado", "descadastrados"],
   ja_abordado: ["já abordado", "já abordados"],
-  sem_celular: ["sem celular", "sem celular"],
+  sem_celular: ["sem telefone", "sem telefone"],
   repetido: ["telefone repetido", "telefones repetidos"],
   em_outra_campanha: ["em outra campanha", "em outra campanha"],
   status: ["fora do status Novo", "fora do status Novo"],
@@ -51,7 +51,7 @@ function preencher(texto, l) {
   const nota = l?.nota == null ? null : (Number.isInteger(l.nota) ? l.nota.toFixed(1) : String(l.nota)).replace(".", ",");
   const valores = {
     empresa: l?.nome, nome: l?.nome, segmento: (l?.segmento || "").toLowerCase(),
-    cidade: l?.cidade, nota, avaliacoes: l?.avaliacoes,
+    cidade: l?.cidade, nota, avaliacoes: l?.avaliacoes, previa: l?.previa,
   };
   const faltando = [], desconhecidas = [];
   const pronto = texto.replace(/\{([^{}]*)\}/g, (campo, v) => {

@@ -15,7 +15,8 @@ from leadflow.ia.prompts import prompt_conversa
 from tests.test_automacao import TesteClassificacaoIA
 from tests.test_prospeccao import BancoCampanhas, BancoTemporario
 
-CHAVES = {"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "42", "RIVER_API_KEY": "r"}
+PREVIA = "https://exemplo.test/previa/"
+CHAVES = {"LEADFLOW_PREVIA": PREVIA, "TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "42", "RIVER_API_KEY": "r"}
 
 
 def ia(situacao, texto="", resumo=""):
@@ -418,6 +419,60 @@ class TesteConversa(BancoCampanhas):
         self.assertFalse(self.propria("Oi", "cel-1"))
         self.assertFalse(self.propria("Oi", "cel-2", telefone="5511988887777"))
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM mensagens WHERE canal='whatsapp_manual'").fetchone()[0], 0)
+
+    def test_quem_aceita_ver_recebe_o_link_e_vira_interessado(self):
+        self.sozinha()
+        self.continuar(self.respondeu("Pode mandar"), ia("pediu_exemplo", "Vou montar", "Quer ver a prévia."))
+        self.assertEqual(self.status()["status"], "interessado")
+        reserva = self.reservar()
+        self.assertIn(PREVIA + "#", reserva["texto"])
+        self.assertNotIn("Vou montar", reserva["texto"])
+        self.confirmar(reserva, "ia-1")
+        r = self.responder("5514999990001", "Gostei", "r2")
+        self.assertIn("com você", conversa.preparar(self.con, "a", r["mensagem_id"])["chamar"])
+
+    def test_sem_endereco_da_previa_chama_o_usuario(self):
+        self.sozinha()
+        with mock.patch.dict(CHAVES, {"LEADFLOW_PREVIA": ""}):
+            self.continuar(self.respondeu("Pode mandar"), ia("pediu_exemplo"))
+        self.assertNotIn("item", self.reservar())
+        self.assertTrue(self.na_tela()["com_voce"])
+
+    def test_interessado_por_outro_motivo_nao_solta_resposta_velha(self):
+        id = self.continuar(self.respondeu("Sou eu"), ia("dono", "Imagina..."))
+        conversa.aprovar(self.con, id, self.instante)
+        with self.con:
+            self.con.execute("UPDATE leads SET status='interessado'")
+        self.assertNotIn("item", self.reservar())
+
+    def test_ia_responde_depois_do_horario_de_envio_ate_a_hora_marcada(self):
+        prospeccao.salvar_config(self.con, {"auto_janelas": "09:00-12:00,14:00-17:00", "ia_ate": "20:00"})
+        self.sozinha()
+        r = self.respondeu("Sou eu")
+        self.continuar(r, ia("dono", "Imagina..."))
+        for hora, sai in ((8, False), (20, False), (19, True)):
+            self.instante = datetime(2026, 12, 7, hora)
+            self.assertEqual("item" in self.reservar(), sai, hora)
+        for ruim in ("20h", "24:00", 20):
+            with self.assertRaises(ValueError):
+                prospeccao.salvar_config(self.con, {"ia_ate": ruim})
+
+    def test_fixo_recebe_resposta_e_descadastro(self):
+        self.lead("a", 1)
+        with self.con:
+            self.con.execute("UPDATE leads SET telefone='(14) 3333-4444', destinatario='551433334444' WHERE place_id='a'")
+            self.con.execute("INSERT OR IGNORE INTO destinatarios (telefone) VALUES ('551433334444')")
+        self.assertTrue(self.responder("551433334444@s.whatsapp.net", "sair", "r9")["descadastro"])
+        self.assertEqual(self.con.execute("SELECT contato FROM destinatarios WHERE telefone='551433334444'").fetchone()[0], "negada")
+
+    def test_resposta_automatica_nao_conta_no_modelo(self):
+        r = self.respondeu("Agradecemos seu contato")
+        with self.con:
+            self.con.execute("UPDATE eventos SET quando=(SELECT quando FROM mensagens WHERE autor='eu') WHERE tipo='respondeu'")
+        self.assertEqual(prospeccao.listar_modelos(self.con)[0]["respostas"], 0)
+        self.avancar()
+        self.responder("5514999990001", "Oi, sou eu", "r2")
+        self.assertEqual(prospeccao.listar_modelos(self.con)[0]["respostas"], 1)
         for ruim in ({"id_externo": None}, {"texto": ""}, {"tipo": "x"}):
             with self.assertRaises(ValueError):
                 self.propria("Oi", "cel-3", **ruim)

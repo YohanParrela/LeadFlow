@@ -58,7 +58,7 @@ Definida em um único lugar (`core.js`). Aceita tanto:
 
 | Onde fica | Chaves | Uso |
 | --- | --- | --- |
-| Banco (`GET/POST /api/config`) | `vendedor`, `abrir_em`, `min_nota`, `min_avaliacoes`, `limite_global`, `modelo_whatsapp_id`, `cadencia_followup`, `auto_*`, `pausar_ao_desconectar`, `ia_classificar_respostas`, `ia_conversa`, `ia_sozinha` | Persiste no `leads.db` entre navegadores/reinícios. (`vendedor` antigo no `localStorage` é migrado automaticamente no primeiro `carregarConfig()`.) |
+| Banco (`GET/POST /api/config`) | `vendedor`, `abrir_em`, `min_nota`, `min_avaliacoes`, `limite_global`, `modelo_whatsapp_id`, `cadencia_followup`, `auto_*`, `pausar_ao_desconectar`, `ia_classificar_respostas`, `ia_conversa`, `ia_sozinha`, `ia_ate` | Persiste no `leads.db` entre navegadores/reinícios. (`vendedor` antigo no `localStorage` é migrado automaticamente no primeiro `carregarConfig()`.) |
 | `localStorage` (só neste navegador) | `msgRetorno`, `msgRetornoFrio` | Fallbacks locais de follow-up (quando não há modelo na Biblioteca). A antiga `msgFixa` é movida para a Biblioteca na primeira abertura. |
 | `localStorage` | `notaAlta`, `minAvaliacoes`, `soWhatsapp`, `esconderAbordados`, `esconderSemInteresse` | Preferências visuais de filtros/exibição. |
 | `localStorage` | `siteExemplo:<place_id>` | Se o usuário marcou "Já tenho um site exemplo pronto" e o link dele. |

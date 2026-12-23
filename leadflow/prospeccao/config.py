@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from leadflow import relogio
 
 DIAS_FOLLOWUP = 3
+# resposta mais rápida que isso é o robô de saudação do WhatsApp da empresa, não uma pessoa
+SEGUNDOS_RESPOSTA_AUTOMATICA = 15
 # lead com site próprio ainda não revisado (f = fila, l = leads); o disparo automático pula
 AGUARDA_REVISAO = "l.tipo='site_ruim' AND l.site_decisao='' AND l.status NOT IN ('descartado','arquivado')"
 # place_id de quem já demonstrou interesse; o evento guarda isso mesmo depois de arquivar ou mudar o status
@@ -39,6 +41,7 @@ CONFIG_PADRAO = {
     "ia_classificar_respostas": False,
     "ia_conversa": False,
     "ia_sozinha": False,
+    "ia_ate": "20:00",
 }
 
 
@@ -128,6 +131,9 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
                 raise ValueError("O intervalo do chip deve ser um número inteiro entre 1 e 120 minutos.")
         elif chave == "auto_janelas":
             janelas_config(valor)
+        elif chave == "ia_ate":
+            if not isinstance(valor, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", valor):
+                raise ValueError("Informe até que horas a IA responde, como 20:00.")
         elif chave == "auto_dias":
             dias_config(valor)
         elif chave == "cadencia_followup":

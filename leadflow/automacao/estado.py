@@ -28,6 +28,14 @@ def dentro_da_janela(config: dict, instante: datetime) -> bool:
     )
 
 
+def ia_pode_responder(config: dict, instante: datetime) -> bool:
+    """Quem escreveu está esperando: a IA vai da primeira janela até `ia_ate`, sem parar no almoço."""
+    inicio = min(janela[0] for janela in cfg_prosp.janelas_config(config["auto_janelas"]))
+    return dentro_da_janela(config, instante) or (
+        instante.isoweekday() in cfg_prosp.dias_config(config["auto_dias"])
+        and inicio <= instante.strftime("%H:%M") < config["ia_ate"])
+
+
 def sortear_proximo_envio(config: dict, instante: datetime, rng: random.Random) -> datetime:
     return instante + timedelta(minutes=rng.uniform(config["auto_intervalo_min"], config["auto_intervalo_max"]))
 

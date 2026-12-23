@@ -265,7 +265,7 @@ function previaModelo() {
 }
 
 for (const v of VARIAVEIS) $("mDlg").querySelector(".vars").append(el("button", {type:"button", textContent:`{${v}}`,
-  title: v === "empresa" || v === "nome" ? "Nome da empresa no Google" : "",
+  title: v === "previa" ? "Link da prévia do site com o nome da empresa" : v === "empresa" || v === "nome" ? "Nome da empresa no Google" : "",
   onclick: () => { const t = $("mTexto"); t.setRangeText(`{${v}}`, t.selectionStart, t.selectionEnd, "end"); t.focus(); previaModelo(); }}));
 $("mTexto").oninput = previaModelo;
 $("mDlg").addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.ctrlKey) { ev.preventDefault(); $("mForm").requestSubmit(); } });

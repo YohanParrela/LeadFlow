@@ -84,12 +84,12 @@ def texto_do_site(url: str) -> str:
 
 
 def whatsapp(telefone: str | None) -> str | None:
-    """Número para wa.me (55 + DDD + 9xxxxxxxx) ou None se não for celular."""
+    """Número para wa.me (55 + DDD + número) ou None. O fixo também pode ter WhatsApp; o disparo confere antes."""
     d = re.sub(r"\D", "", telefone or "")
     if d.startswith("55") and len(d) in (12, 13):
         d = d[2:]
     d = d.lstrip("0")
-    if len(d) == 11 and d[2] == "9":
+    if len(d) == 11 and d[2] == "9" or len(d) == 10 and d[2] in "2345":
         return "55" + d
     return None
 

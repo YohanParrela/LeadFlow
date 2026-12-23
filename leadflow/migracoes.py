@@ -4,7 +4,7 @@ from typing import Callable
 
 from leadflow import vendas
 
-VERSAO_BANCO = 10
+VERSAO_BANCO = 11
 
 ESQUEMA_V1 = """
 ALTER TABLE leads ADD COLUMN destinatario TEXT DEFAULT '';
@@ -254,6 +254,19 @@ def _migrar_v1(con: sqlite3.Connection, normalizar: Callable[[str], str | None])
     """)
 
 
+def _migrar_v11(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> None:
+    """Telefone fixo passou a valer como WhatsApp: preenche os leads que estavam sem número."""
+    for place_id, telefone, contato in con.execute(
+            "SELECT place_id, telefone, NULLIF(ultimo_contato, '') FROM leads WHERE COALESCE(destinatario, '')=''").fetchall():
+        numero = normalizar(telefone)
+        if numero:
+            con.execute("UPDATE leads SET destinatario=? WHERE place_id=?", (numero, place_id))
+            con.execute("""
+                INSERT INTO destinatarios (telefone, primeira_abordagem_em) VALUES (?, ?) ON CONFLICT(telefone)
+                DO UPDATE SET primeira_abordagem_em=COALESCE(primeira_abordagem_em, excluded.primeira_abordagem_em)
+            """, (numero, contato))
+
+
 def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> None:
     versao = con.execute("PRAGMA user_version").fetchone()[0]
     if versao < 1 <= VERSAO_BANCO:
@@ -322,3 +335,9 @@ def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> 
             if con.execute("PRAGMA user_version").fetchone()[0] < 10:
                 _aplicar_esquema(con, ESQUEMA_V10)
                 con.execute("PRAGMA user_version=10")
+    if versao < 11 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 11:
+                _migrar_v11(con, normalizar)
+                con.execute("PRAGMA user_version=11")

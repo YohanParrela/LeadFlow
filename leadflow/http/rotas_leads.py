@@ -256,7 +256,7 @@ def post_leads(handler, url) -> bool:
             if str(e) == "lead_inexistente":
                 handler.erro(404, "lead_inexistente", "Lead não encontrado.")
             else:
-                handler.erro(409, "sem_celular", "Esse lead não tem um celular válido.")
+                handler.erro(409, "sem_celular", "Esse lead não tem um telefone válido.")
             return True
         resposta = {"ok": resultado["ok"], "proximo_contato": resultado["proximo_contato"]}
         if resultado["aviso"]:

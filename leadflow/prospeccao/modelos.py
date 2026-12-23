@@ -6,9 +6,11 @@ from collections.abc import Mapping
 from datetime import date
 
 from leadflow import relogio
+from leadflow.prospeccao import config as cfg_prosp
+from leadflow.prospeccao import previa
 from leadflow.prospeccao.erros import NomeModeloEmUso
 
-VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
+VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes", "previa")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
 CONTEXTOS_RETORNO = ("abordagem", "audio", "previa", "proposta")
 DIAS_SITUACAO_PADRAO = 3  # passo de um modelo por situação sem dias definidos
@@ -133,7 +135,7 @@ def escolher_versao(texto: str, rng: random.Random) -> str:
 def versao_enviada(con: sqlite3.Connection, modelo_id: int | None, place_id: str, texto: str) -> str:
     """Qual versão do modelo gerou este texto, para comparar os resultados ('' se foi editado)."""
     modelo = con.execute("SELECT texto FROM modelos WHERE id=?", (modelo_id,)).fetchone()
-    lead = con.execute("SELECT nome, segmento, cidade, nota, avaliacoes FROM leads WHERE place_id=?", (place_id,)).fetchone()
+    lead = con.execute("SELECT nome, telefone, segmento, cidade, nota, avaliacoes FROM leads WHERE place_id=?", (place_id,)).fetchone()
     if modelo is None or lead is None:
         return ""
     return next((v[:200] for v in versoes_modelo(modelo[0]) if renderizar(v, lead)[0].strip() == texto.strip()), "")
@@ -150,6 +152,7 @@ def renderizar(texto: str, lead: Mapping) -> tuple[str, list[str]]:
         "cidade": lead.get("cidade"),
         "nota": str(nota).replace(".", ",") if nota is not None else None,
         "avaliacoes": lead.get("avaliacoes"),
+        "previa": previa.link(lead),
     }
     faltando = []
 
@@ -178,14 +181,14 @@ def listar_modelos(con: sqlite3.Connection, etapa: str | None = None, arquivados
                mo.dias_situacao, COUNT(m.modelo_id) AS usos,
                COUNT(DISTINCT CASE WHEN EXISTS (
                    SELECT 1 FROM eventos e WHERE e.tipo='respondeu'
-                   AND e.destinatario=COALESCE(f.destinatario, l.destinatario) AND e.quando>m.quando
+                   AND e.destinatario=COALESCE(f.destinatario, l.destinatario) AND e.quando>datetime(m.quando, ?)
                ) THEN COALESCE(f.destinatario, l.destinatario) END) AS respostas
         FROM modelos mo LEFT JOIN mensagens m ON m.modelo_id=mo.id AND m.situacao='enviada'
                         LEFT JOIN leads l ON l.place_id=m.place_id
                         LEFT JOIN fila f ON f.campanha_id=m.campanha_id AND f.chave=m.chave
         WHERE mo.arquivado=? AND (? IS NULL OR mo.etapa=?) AND (? IS NULL OR mo.dias_retorno=?)
         GROUP BY mo.id ORDER BY mo.dias_retorno IS NULL, mo.dias_retorno, mo.nome, mo.id
-    """, (int(arquivados), etapa, etapa, dias_retorno, dias_retorno))
+    """, (f"+{cfg_prosp.SEGUNDOS_RESPOSTA_AUTOMATICA} seconds", int(arquivados), etapa, etapa, dias_retorno, dias_retorno))
     return [{chave: valor for chave, valor in m.items()
              if chave not in ("contexto_retorno", "dias_situacao") or valor is not None}
             for m in map(dict, modelos)]

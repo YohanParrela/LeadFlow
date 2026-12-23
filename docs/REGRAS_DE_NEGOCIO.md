@@ -23,7 +23,8 @@ Este é o documento mais importante para evitar regressões graves (duplicidade 
 
 ### Normalização de WhatsApp (`classificacao.whatsapp`)
 - Remove não-dígitos; remove prefixo `55` se tiver 12 ou 13 dígitos; remove zeros à esquerda.
-- Só retorna `"55" + d` se `len(d) == 11` e `d[2] == "9"` (celular brasileiro). Telefones fixos ou inválidos retornam `None` (armazenado como `destinatario = ''`).
+- Retorna `"55" + d` para celular (`len(d) == 11` e `d[2] == "9"`) e para fixo (`len(d) == 10` e `d[2]` de 2 a 5), porque muita empresa usa WhatsApp no fixo. O resto retorna `None` (armazenado como `destinatario = ''`).
+- No disparo automático, a Evolution confere se o número tem WhatsApp antes de enviar; fixo sem WhatsApp é marcado como sem WhatsApp. Só celular ganha os pontos de WhatsApp na prioridade.
 
 ### Fórmula de Prioridade (0 a 100)
 ```text
@@ -60,7 +61,7 @@ Transições automáticas importantes:
   - **IA que continua a conversa (opcional, `ia_conversa`, padrão desligado, exige `RIVER_API_KEY`; no modo com aprovação, também `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`):** substitui a classificação acima quando está ligada. Espera 20 segundos para juntar mensagens seguidas, lê a conversa e devolve uma situação; a ação de cada situação é fixa em `conversa.SITUACOES`:
     - `dono`, `atendente`, `quem_e`, `explicar`, `robo`, `insistir` e `recusa`: guarda um rascunho (`rascunhos.estado='aguardando'`) e pede aprovação no Telegram, ou aprova sozinha com `ia_sozinha` (**Enviar**, **Corrigir** ou **Eu respondo**). `recusa` também marca `sem interesse`. "É caro", "não dá retorno" e "já tentei" vão para o usuário como `outro`. A IA não oferece ligação.
     - `insistir`: no primeiro "não" ou objeção do dono ("já tenho Instagram", "já tenho site", "sem tempo", "vou pensar"), oferece mandar a prévia sem compromisso e o status continua `respondeu`. É **uma vez por número**: se uma insistência já saiu, o código troca por `recusa` com texto fixo (`conversa.ENCERRAMENTO`). Toda `recusa` usa esse texto fixo. Pedido para parar é descadastro, nunca insistência.
-    - `preco`, `pediu_exemplo` e `fechar`: marca `interessado`, chama o usuário e não escreve mais nessa conversa. `outro` (reclamação, dúvida, caso incerto) também chama.
+    - `preco`, `pediu_exemplo` e `fechar`: marca `interessado`, chama o usuário e não escreve mais nessa conversa. Exceção: com `LEADFLOW_PREVIA` configurada, `pediu_exemplo` responde uma vez com o texto fixo `conversa.PREVIA` e o link da prévia; a resposta seguinte do cliente vai para o usuário. `outro` (reclamação, dúvida, caso incerto) também chama.
     - `automatica` (robô da empresa): não faz nada.
     - `dono`: só depois que a pessoa confirma ser o responsável; cumprimento ou "qual o assunto?" é `quem_e`, que diz o que o usuário faz e pergunta se fala com o responsável. A mensagem diz o nome e que o usuário faz sites, mostra uma cena imaginada ("Imagina…") de um cliente do segmento que desiste por causa da situação online, com a nota real quando houver, e oferece montar uma prévia do site. Sai **uma vez por número**: depois dela, nova leitura `dono` vai para o usuário.
     - `explicar`: quem não entendeu a apresentação ("mas você faz o quê?") recebe uma explicação direta, **uma vez por número**; depois disso a dúvida vai para o usuário. O código troca `quem_e` por `explicar` depois que uma `dono` ou `quem_e` saiu, e o contrário antes disso.
@@ -135,7 +136,7 @@ Regras da revisão de site (`site_ruim`):
    - `connecting` por `>= 5 min` → pausa campanhas automáticas (se `pausar_ao_desconectar`) e retorna `desconectado`.
    - `!= "open"` → `desconectado`.
 3. Carrega campanhas `modo='automatico' AND estado='ativa'`, ordenadas por menor quantidade de envios hoje (rodízio justo) e `c.id`. Verifica se há campanha ativa ou `auto_followup_ativo` configurado (`sem_campanha`).
-4. Checa janela (`auto_dias` e `auto_janelas`, `inicio <= hora < fim` → `fora_da_janela`).
+4. Checa janela (`auto_dias` e `auto_janelas`, `inicio <= hora < fim` → `fora_da_janela`). As respostas da IA têm horário próprio (`estado.ia_pode_responder`): nos mesmos dias, do início da primeira janela até `ia_ate` (padrão 20:00), sem pausa de almoço.
 5. Checa intervalo sorteado (`proximo_envio_em > instante` → `intervalo`).
 6. Checa concorrência: se existir item `tipo='audio'` aberto → `envio_em_andamento`.
 7. **Prioridade 1 — Áudio PTT (`_reservar_audio`):**
@@ -249,5 +250,7 @@ Para envios anteriores ao follow-up por situação, e para situações sem model
 - `acao == 'exemplo'` persiste o JSON validado em `leads.exemplo` para que abrir `/exemplo/<place_id>` várias vezes não faça novas chamadas pagas à API River.
 - **Teste de mensagens (`repositorio.resultado_versoes`):** um modelo com versões separadas por `---` sorteia uma por lead. Ao confirmar uma abordagem da fila, `modelos.versao_enviada` grava em `mensagens.versao` o texto da versão (sem preencher as variáveis; vazio se o texto foi editado). A tabela da Biblioteca mostra, por versão: enviadas, pessoas que responderam (resposta da Evolution em até 15 s é tratada como automática e não conta) e interessados (status ou evento `interessado`, `negociando` ou `vendido`, que sobrevive ao arquivamento). Envios antigos, sem versão gravada, aparecem como "Outra".
 - Se a primeira mensagem já traz "faço sites", a IA da conversa trata como "Já disse o que faz: sim" e não se apresenta de novo. Se o cliente só cumprimentar ("bom dia", "como posso ajudar?"), sai o texto fixo `conversa.CONFIRMAR_DONO`.
+- **Prévia do site (`prospeccao/previa.py`):** a variável `{previa}` vira um link para a página estática de `LEADFLOW_PREVIA`, com nome, segmento, cidade, telefone e nota depois do `#`. O navegador não envia essa parte ao servidor, e o painel nunca é exposto. Sem `LEADFLOW_PREVIA`, a variável fica vazia. A página precisa dizer que não é o site oficial.
+- O cartão do modelo na Biblioteca também ignora a resposta automática (até 15 s, `config.SEGUNDOS_RESPOSTA_AUTOMATICA`).
 - `separar_versoes()` divide respostas com marcador `===` (para `mensagem`, `followup`, `resposta`).
 - **No frontend (`static/js/ia.js`):** chamadas concorrentes são protegidas contra race condition por contador sequencial `iaPedido` e `AbortController` (`iaControle`) — respostas antigas de outro lead ou clique anterior são canceladas/descartadas.

@@ -96,7 +96,7 @@ document.body.insertAdjacentHTML("beforeend", `
 <dialog id="cDlg" aria-labelledby="cTitulo"><form class="corpo" id="cForm" novalidate>
   <button class="btn icone fechar" type="button" data-fecha data-ico="x" aria-label="Fechar"></button>
   <h2 id="cTitulo">Nova campanha</h2>
-  <span class="sub">Entram só leads com status Novo e celular, que nunca receberam uma primeira mensagem.</span>
+  <span class="sub">Entram só leads com status Novo e telefone, que nunca receberam uma primeira mensagem.</span>
   <label for="cNome">Nome</label>
   <input id="cNome" maxlength="80" placeholder="Ex.: Barbearias de Bauru">
   <label for="cModo">Envio</label>

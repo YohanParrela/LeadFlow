@@ -184,7 +184,7 @@ def _post_fila(handler, item_id: int | None, acao: str) -> None:
     except erros.EnvioInvalido as e:
         if str(e) == "lead_inexistente":
             return handler.erro(404, "lead_inexistente", "Lead não encontrado.")
-        return handler.erro(409, "sem_celular", "Esse lead não tem um celular válido.")
+        return handler.erro(409, "sem_celular", "Esse lead não tem um telefone válido.")
     except ValueError as e:
         return handler.erro(400, "fila_invalida", str(e))
     handler.responder(200, dados)

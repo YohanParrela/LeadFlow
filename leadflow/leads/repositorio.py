@@ -8,9 +8,6 @@ from leadflow.prospeccao import fila
 from leadflow.prospeccao.erros import ConflitoProspeccao
 
 
-SEGUNDOS_RESPOSTA_AUTOMATICA = 15
-
-
 class ProximoContatoInvalido(ValueError):
     """O próximo contato exige uma data no formato AAAA-MM-DD ou uma string vazia."""
 
@@ -27,7 +24,7 @@ def _validar_proximo_contato(valor):
 
 
 def prioridade(lead) -> int:
-    return fila.prioridade(lead, bool(classificacao.whatsapp(lead["telefone"])))
+    return fila.prioridade(lead, classificacao.whatsapp(lead["telefone"]))
 
 
 def filtrar_leads(con, q: dict, *, limite: int | None = 2000) -> list[dict]:
@@ -89,7 +86,7 @@ def filtrar_leads(con, q: dict, *, limite: int | None = 2000) -> list[dict]:
 
 def _resposta_automatica(enviada: str, recebida: str) -> bool:
     espera = datetime.fromisoformat(recebida) - datetime.fromisoformat(enviada)
-    return espera <= timedelta(seconds=SEGUNDOS_RESPOSTA_AUTOMATICA)
+    return espera <= timedelta(seconds=cfg_prosp.SEGUNDOS_RESPOSTA_AUTOMATICA)
 
 
 def resultado_versoes(con) -> dict:

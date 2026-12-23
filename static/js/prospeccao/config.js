@@ -52,7 +52,9 @@ cartaoIa.append(
     el("option", {value:"classificar", textContent:"IA marca Interessado ou Sem interesse"}),
     el("option", {value:"conversa", textContent:"IA sugere a resposta e pede minha aprovação no Telegram"}),
     el("option", {value:"sozinha", textContent:"IA responde sozinha, só em conversas novas"})),
-  el("span", {className:"sub", textContent:"A IA precisa da chave RIVER_API_KEY. Sozinha, ela manda até 4 mensagens por conversa, só no horário do chip, e para quando você escreve pelo celular. O que ela não souber responder aparece na tela Hoje. A aprovação no Telegram precisa também de TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID."}));
+  el("label", {htmlFor:"aIaAte", textContent:"A IA responde até"}),
+  el("input", {id:"aIaAte", type:"time", style:"width:130px"}),
+  el("span", {className:"sub", textContent:"A IA precisa da chave RIVER_API_KEY. Sozinha, ela manda até 4 mensagens por conversa, dos dias e horários de envio até a hora marcada acima, e para quando você escreve pelo celular. O que ela não souber responder aparece na tela Hoje. A aprovação no Telegram precisa também de TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID."}));
 
 let temRetornoPorDia = false, temRetornoContextual = false;
 async function carregarModelosFollowupAuto() {
@@ -82,6 +84,7 @@ function mostrarCfgAuto() {
   $("aJanelas").value = cfgProsp.auto_janelas; $("aMin").value = cfgProsp.auto_intervalo_min; $("aMax").value = cfgProsp.auto_intervalo_max;
   $("aPausar").checked = !!cfgProsp.pausar_ao_desconectar;
   $("aIa").value = cfgProsp.ia_conversa ? (cfgProsp.ia_sozinha ? "sozinha" : "conversa") : cfgProsp.ia_classificar_respostas ? "classificar" : "nada";
+  $("aIaAte").value = cfgProsp.ia_ate;
   $("aFuAtivo").checked = !!cfgProsp.auto_followup_ativo;
   $("aFuSemInt").checked = cfgProsp.auto_followup_sem_interesse !== false;
   $("aFuSemIntMin").value = cfgProsp.auto_followup_sem_interesse_min_dias ?? 30;
@@ -96,6 +99,7 @@ $("aJanelas").onchange = () => guardarCfg({auto_janelas:$("aJanelas").value.repl
 $("aMin").onchange = $("aMax").onchange = () => guardarCfg({auto_intervalo_min:Number($("aMin").value), auto_intervalo_max:Number($("aMax").value)});
 $("aPausar").onchange = () => guardarCfg({pausar_ao_desconectar:$("aPausar").checked});
 $("aIa").onchange = () => guardarCfg({ia_classificar_respostas:$("aIa").value !== "nada", ia_conversa:["conversa", "sozinha"].includes($("aIa").value), ia_sozinha:$("aIa").value === "sozinha"});
+$("aIaAte").onchange = () => $("aIaAte").value ? guardarCfg({ia_ate:$("aIaAte").value}) : mostrarCfg();
 $("aFuAtivo").onchange = () => {
   const modelo = $("aFuModelo").value ? Number($("aFuModelo").value) : null;
   if ($("aFuAtivo").checked && !temRetornoPorDia && !temRetornoContextual && !modelo) {

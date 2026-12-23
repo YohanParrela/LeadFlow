@@ -176,7 +176,7 @@ def _base_legado(con, hoje_iso: str, incluir_frio: bool, *, place_id=None, so_pr
     status_sql = "('contatado', 'sem interesse')" if incluir_frio else "('contatado')"
     filtro_pronto = "AND l.proximo_contato<>'' AND l.proximo_contato<=:hoje" if so_prontos else ""
     linhas = con.execute(f"""
-        SELECT l.place_id, l.nome, l.segmento, l.cidade, l.nota, l.avaliacoes, l.destinatario,
+        SELECT l.place_id, l.nome, l.telefone, l.segmento, l.cidade, l.nota, l.avaliacoes, l.destinatario,
                l.status, l.ultimo_contato, l.proximo_contato, COUNT(m.id) AS toques
         FROM leads l
         LEFT JOIN destinatarios d ON d.telefone=l.destinatario

@@ -323,6 +323,18 @@ kbd { font:600 11px/1 inherit; padding:3px 6px; border:1px solid currentColor; b
   .tarefa-meta { grid-column:1 / -1; }
 }
 
+/* janela média: cada lead em duas linhas, porque as seis colunas não cabem */
+@media (min-width:761px) and (max-width:1480px) {
+  #telaLeads table, #telaLeads tbody, #telaLeads tr.grupo, #telaLeads tr.vazio-tr, #telaLeads tr.grupo th, #telaLeads .vazio { display:block; }
+  #telaLeads thead { display:none; }
+  #telaLeads tbody tr:not(.grupo):not(.vazio-tr) { display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; align-items:center; gap:10px 16px;
+    grid-template-areas:"emp prio tipo st" "emp quando acoes acoes"; padding:14px 16px; border-bottom:1px solid var(--linha); }
+  #telaLeads tbody tr:not(.grupo):not(.vazio-tr) td { padding:0; border:0; }
+  #telaLeads .emp { min-width:0; }
+  #telaLeads .t-emp { grid-area:emp; } #telaLeads .t-tipo { grid-area:tipo; } #telaLeads .t-prio { grid-area:prio; }
+  #telaLeads .t-st { grid-area:st; justify-self:end; } #telaLeads .t-quando { grid-area:quando; } #telaLeads .t-acoes { grid-area:acoes; justify-self:end; }
+}
+
 /* celular: cartões no lugar da tabela e navegação embaixo */
 @media (max-width:760px) {
   #avisos { inset:auto 12px 84px 12px; }

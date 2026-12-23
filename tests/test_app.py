@@ -45,7 +45,7 @@ class Testes(unittest.TestCase):
         self.assertEqual(whatsapp("(11) 98765-4321"), "5511987654321")
         self.assertEqual(whatsapp("+55 21 99876-5432"), "5521998765432")
         self.assertEqual(whatsapp("011 98765-4321"), "5511987654321")
-        self.assertIsNone(whatsapp("(11) 3333-4444"))  # fixo
+        self.assertEqual(whatsapp("(11) 3333-4444"), "551133334444")  # fixo também pode ter WhatsApp
         self.assertIsNone(whatsapp(""))
         self.assertIsNone(whatsapp(None))
 
