@@ -8,14 +8,12 @@ from leadflow import relogio
 
 DIAS_FOLLOWUP = 3
 # lead com site próprio ainda não revisado (f = fila, l = leads); o disparo automático pula
-AGUARDA_REVISAO = "l.tipo='site_ruim' AND l.site_decisao='' AND l.status<>'descartado'"
+AGUARDA_REVISAO = "l.tipo='site_ruim' AND l.site_decisao='' AND l.status NOT IN ('descartado','arquivado')"
 
 CONFIG_PADRAO = {
     "limite_global": 30,
-    "horario_inicio": "08:00",
-    "horario_fim": "18:00",
-    "dias_uteis": "1-6",
     "abrir_em": "desktop",
+    "modelo_whatsapp_id": None,
     "vendedor": "",
     "auto_dias": "1-5",
     "auto_janelas": "09:00-12:00,14:00-17:00",
@@ -33,6 +31,8 @@ CONFIG_PADRAO = {
     "auto_followup_max_toques": 2,
     "auto_followup_dias": 3,
     "ia_classificar_respostas": False,
+    "ia_conversa": False,
+    "ia_sozinha": False,
 }
 
 
@@ -145,20 +145,29 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
         elif chave == "auto_followup_modelo_id":
             if valor is not None and (type(valor) is not int or not 1 <= valor < 2**63):
                 raise ValueError("Escolha uma mensagem de retorno ativa.")
+        elif chave == "modelo_whatsapp_id":
+            if valor is not None and (type(valor) is not int or not 1 <= valor < 2**63):
+                raise ValueError("Escolha uma mensagem de primeira abordagem ativa.")
         elif chave in ("pausar_ao_desconectar", "auto_followup_ativo", "auto_followup_sem_interesse",
-                       "ia_classificar_respostas"):
+                       "ia_classificar_respostas", "ia_conversa", "ia_sozinha"):
             if type(valor) is not bool:
                 raise ValueError("Informe verdadeiro ou falso para essa opção.")
         elif chave == "abrir_em":
             if valor not in ("desktop", "web"):
                 raise ValueError("Escolha abrir o WhatsApp no Desktop ou na Web.")
         elif not isinstance(valor, str):
-            raise ValueError("Horário, dias de trabalho e perfil devem ser textos.")
+            raise ValueError("O perfil deve ser um texto.")
     with con:
         con.execute("BEGIN IMMEDIATE")
-        config = ler_config(con) | alteracoes
+        antes = ler_config(con)
+        config = antes | alteracoes
         if config["auto_intervalo_min"] > config["auto_intervalo_max"]:
             raise ValueError("O intervalo mínimo do chip deve ser menor ou igual ao máximo.")
+        zap_id = alteracoes.get("modelo_whatsapp_id")
+        if zap_id is not None and not con.execute(
+            "SELECT 1 FROM modelos WHERE id=? AND etapa='abordagem' AND arquivado=0", (zap_id,)
+        ).fetchone():
+            raise ValueError("Escolha uma mensagem de primeira abordagem ativa da Biblioteca.")
         mod_id = alteracoes.get("auto_followup_modelo_id")
         if mod_id is not None and not con.execute(
             "SELECT 1 FROM modelos WHERE id=? AND etapa='retorno' AND arquivado=0 AND contexto_retorno IS NULL", (mod_id,)
@@ -181,6 +190,16 @@ def salvar_config(con: sqlite3.Connection, dados: dict) -> dict:
             "INSERT INTO config (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
             ((chave, json.dumps(valor, ensure_ascii=False)) for chave, valor in alteracoes.items()),
         )
+        if config["ia_conversa"] and not antes["ia_conversa"]:
+            # A IA só entra em conversas começadas daqui em diante (`conversa.preparar`).
+            con.execute("INSERT INTO config (chave, valor) VALUES ('ia_desde', ?) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
+                        (json.dumps(relogio.agora().isoformat(" ", "seconds")),))
+        if alteracoes.get("ia_conversa") is False or alteracoes.get("ia_sozinha") is False:
+            # Desligar vale para o que ainda não saiu; religar depois não pode soltar resposta velha.
+            con.execute("""
+                UPDATE fila SET estado='pulado', motivo='ia_desligada', finalizado_em=?
+                WHERE rascunho_id IS NOT NULL AND estado='pendente'
+            """, (relogio.agora().isoformat(" ", "seconds"),))
         if alteracoes.get("auto_followup_ativo") is True:
             con.execute("DELETE FROM config WHERE chave='auto_followup_pausa'")
         return ler_config(con)

@@ -8,7 +8,7 @@ const R = {
 
 function diasTrabalho(texto) {
   const dias = new Set();
-  for (const parte of String(texto || "1-6").split(",")) {
+  for (const parte of String(texto).split(",")) {
     const [a, b = a] = parte.split("-").map(Number);
     for (let d = a; d <= b; d++) dias.add(d % 7);  // 1 = segunda ... 7 = domingo; getDay() usa 0 para domingo
   }
@@ -17,9 +17,10 @@ function diasTrabalho(texto) {
 
 function avisoHorario() {
   const agora = new Date(), hm = agora.toTimeString().slice(0, 5);
-  const fora = !diasTrabalho(cfgProsp.dias_uteis).has(agora.getDay()) || hm < cfgProsp.horario_inicio || hm >= cfgProsp.horario_fim;
-  const dias = {"1-5":"de segunda a sexta", "1-6":"de segunda a sábado", "1-7":"todos os dias"}[cfgProsp.dias_uteis] || "nos dias configurados";
-  $("rHorario").textContent = `Fora do horário comercial (${dias}, das ${cfgProsp.horario_inicio} às ${cfgProsp.horario_fim}). Você pode enviar, mas a mensagem pode chegar numa hora ruim.`;
+  const janelas = cfgProsp.auto_janelas.split(",").map(j => j.split("-"));
+  const fora = !diasTrabalho(cfgProsp.auto_dias).has(agora.getDay()) || !janelas.some(([ini, fim]) => hm >= ini && hm < fim);
+  const dias = {"1-5":"de segunda a sexta", "1-6":"de segunda a sábado", "1-7":"todos os dias"}[cfgProsp.auto_dias] || "nos dias configurados";
+  $("rHorario").textContent = `Fora do horário de envio (${dias}, ${janelas.map(j => j.join(" às ")).join(" e ")}). Você pode enviar, mas a mensagem pode chegar numa hora ruim.`;
   $("rHorario").hidden = !fora;
 }
 

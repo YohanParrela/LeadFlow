@@ -24,12 +24,12 @@ function abrirIA(l) {
   cancelarIA();
   leadIA = l; iaVersao = "";
   $("iaTitulo").textContent = l.nome;
-  $("iaSub").textContent = `${cap(l.segmento)}, ${l.cidade} - ${l.uf}. ${TIPOS[l.tipo] || ""}` + (l.toques ? ` · ${l.toques} ${l.toques === 1 ? "toque" : "toques"}` : "");
+  $("iaSub").textContent = `${cap(l.segmento)}, ${l.cidade} - ${l.uf}. ${TIPOS[l.tipo] || ""}` + (l.toques ? ` · ${plural(l.toques, "mensagem enviada", "mensagens enviadas")}` : "");
   $("iaAnalise").hidden = l.tipo !== "site_ruim";
   const ehNovo = l.status === "novo";
   $("iaMsg").classList.toggle("primario", ehNovo);
   $("iaFollowup").classList.toggle("primario", !ehNovo);
-  $("iaFollowup").textContent = l.status === "sem interesse" ? "Escrever reabordagem" : "Escrever follow-up";
+  $("iaFollowup").textContent = l.status === "sem interesse" ? "Escrever follow-up de reabordagem" : "Escrever follow-up";
   $("iaCliente").value = ""; $("iaTexto").value = ""; $("iaStatus").className = ""; $("iaVersoes").replaceChildren();
   $("iaStatus").textContent = $("vendedor").value.trim() ? "" : "Dica: preencha \"Seu perfil para a IA\" em Configurações para a mensagem se apresentar com seu nome.";
   $("iaZap").hidden = !l.whatsapp;

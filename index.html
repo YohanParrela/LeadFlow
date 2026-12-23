@@ -36,7 +36,6 @@
     </div>
     <div class="acoes-topo">
       <button class="btn primario" id="btnFazerDia" data-ico="seta">Fazer um por um</button>
-      <button class="btn" id="btnNovaBuscaHoje" data-ico="busca">Nova busca</button>
     </div>
   </header>
 
@@ -59,7 +58,7 @@
     </div>
     <div class="acoes-topo">
       <button class="btn primario" id="novaBusca" data-ico="busca">Nova busca</button>
-      <button class="btn" id="fila" data-ico="seta" title="Abre o lead novo de maior prioridade com WhatsApp; ao enviar ou pular, vem o próximo"><span class="longo">Próximo novo</span><span class="curto">Próximo</span></button>
+      <button class="btn" id="arquivarTodos" title="Tirar todos os leads da lista e começar do zero" hidden>Arquivar todos</button>
       <button class="btn" id="exportar" data-ico="baixar" aria-label="Exportar CSV"><span class="txt">CSV</span></button>
     </div>
   </header>
@@ -95,26 +94,12 @@
 
 <section id="telaConfig" hidden>
   <h1>Configurações</h1>
-  <p class="lead-sub">O perfil fica salvo no LeadFlow. A mensagem fixa fica salva neste navegador.</p>
   <div class="cartao">
     <h2>Seu perfil para a IA</h2>
-    <label for="vendedor">Seu nome, cidade e o que você oferece. Se quiser, preço e prazo. A IA usa isso para se apresentar e responder sobre valores.</label>
+    <label for="vendedor">Seu nome, cidade e o que você oferece. A IA usa isso para se apresentar.</label>
     <textarea id="vendedor" placeholder="Ex.: Sou o Lucas, faço sites para pequenos negócios aqui em Bauru. Site com botão de WhatsApp e agendamento, a partir de R$ 600, pronto em 7 dias."></textarea>
   </div>
-  <div class="cartao">
-    <h2>Mensagem fixa do WhatsApp (sem IA)</h2>
-    <label for="msg">Usada na primeira abordagem de leads <b>Novos</b>. Para follow-ups, o botão WhatsApp usa automaticamente um modelo da etapa <b>Retorno</b> na <button type="button" class="link" onclick="irPara('biblioteca')">Biblioteca de mensagens</button> (com suporte a variações <code>---</code>). Variáveis: <code>{nome}</code>, <code>{segmento}</code>, <code>{cidade}</code>, <code>{nota}</code>, <code>{avaliacoes}</code>.</label>
-    <textarea id="msg"></textarea>
-  </div>
-  <div class="cartao">
-    <h2>O que está funcionando</h2>
-    <p class="sub">Para cada primeira mensagem que você confirmou ter enviado: quantos leads receberam e quantos responderam (mensagem do cliente colada no assistente) ou foram para Negociando ou Vendido. Abrir o WhatsApp ou copiar sem confirmar não conta.</p>
-    <div id="versoes"></div>
-  </div>
-  <div class="cartao">
-    <h2>Uso das integrações</h2>
-    <p class="uso sub"></p>
-  </div>
+  <p class="uso sub"></p>
 </section>
 
 <!-- preenchidas por /static/js/prospeccao/templates.js e /static/js/vendas.js -->
@@ -156,7 +141,7 @@
   <h2 id="confTitulo">Você enviou a mensagem?</h2>
   <span class="sub" id="confSub"></span>
   <div id="confModeloBox" hidden>
-    <label for="confModelo">Trocar modelo de retorno (reabre no WhatsApp se quiser)</label>
+    <label for="confModelo">Trocar a mensagem (reabre no WhatsApp se quiser)</label>
     <div style="display:flex;gap:8px;align-items:center">
       <select id="confModelo"></select>
       <button type="button" class="btn" id="confReabrir">Reabrir WhatsApp</button>

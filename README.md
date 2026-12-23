@@ -6,13 +6,13 @@ Ferramenta para quem faz sites e procura clientes. Ela busca no Google Maps empr
 - têm **só Instagram, Facebook, WhatsApp ou Linktree**;
 - têm um **site ruim** (fora do ar, sem HTTPS, que não funciona no celular, desatualizado ou feito em plataforma grátis).
 
-Essas empresas aparecem numa lista organizada por segmento e por prioridade. Na lista dá para chamar a empresa no WhatsApp com a sua mensagem fixa ou uma escrita pela IA, marcar o andamento da negociação (novo, contatado, negociando, vendido) e agendar o próximo contato.
+Essas empresas aparecem numa lista organizada por segmento e por prioridade. Na lista dá para chamar a empresa no WhatsApp com a sua mensagem da Biblioteca ou uma escrita pela IA, marcar o andamento da negociação (novo, contatado, negociando, vendido) e agendar o próximo contato.
 
 Outras ajudas:
 
 - **Próximo lead:** abre um lead novo por vez, do mais promissor para o menos, para você mandar a mensagem ou pular.
 - **Conversa:** o que você manda pelo LeadFlow e as respostas que cola no assistente ficam guardadas em cada lead. A IA lê essa conversa para sugerir a próxima resposta.
-- **O que está funcionando:** em Configurações, cada tipo de primeira mensagem mostra quantas empresas receberam e quantas responderam.
+- **Qual mensagem responde mais:** na Biblioteca, cada tipo de primeira mensagem mostra quantas empresas receberam e quantas responderam.
 - **Nota acima de 4,5:** a lista, a fila e o CSV vêm só com essas empresas, com as estrelas ao lado do nome. Desmarque a opção para ver todas. A tela "Para hoje" mostra os retornos com qualquer nota.
 - **Vendas:** ao marcar um lead como Vendido, o app pergunta o valor do site e a mensalidade (se tiver). O cartão **Ganho este mês** e a tela **Vendas** mostram quanto entrou no mês, o total e as mensalidades ativas. A mensalidade conta todo mês, a partir do mês seguinte à venda, até você clicar em **Encerrar mensalidade**.
 - **Exemplo grátis:** nos detalhes do lead, abre um site de demonstração com o nome, a nota, o telefone e o mapa da empresa. Tire um print e mande. Com a IA ligada, "Textos do exemplo com IA" escreve a frase de destaque e os cartões para aquele segmento.
@@ -73,7 +73,7 @@ Para fechar o app, aperte **Ctrl+C** no terminal.
 
 ## IA (para escrever as mensagens)
 
-O botão **WhatsApp** abre a conversa com a sua mensagem fixa, que você edita em Configurações. O botão **IA** abre o assistente, que escreve a primeira mensagem em 3 versões para você escolher, analisa o site ruim e sugere respostas para o cliente. Sem a chave, o resto do app funciona e o botão WhatsApp continua usando a mensagem fixa. Ele usa a API da River, que é compatível com a da OpenAI.
+O botão **WhatsApp** abre a conversa com a mensagem marcada como **No botão WhatsApp** em **Prospecção → Biblioteca**. O botão **IA** abre o assistente, que escreve a primeira mensagem em 3 versões para você escolher, analisa o site ruim e sugere respostas para o cliente. Sem a chave, o resto do app funciona e o botão WhatsApp continua usando a mensagem da Biblioteca. Ele usa a API da River, que é compatível com a da OpenAI.
 
 A IA segue um roteiro de vendas (diagnóstico antes do preço, uma pergunta por mensagem, quebra de objeções). Se você já montou um site exemplo para a empresa, marque **Já tenho um site exemplo pronto** no assistente, cole o link público (ou deixe vazio para só oferecer o print) e clique de novo no botão de escrever. A escolha fica salva neste navegador, por empresa.
 
@@ -83,7 +83,7 @@ Para ativar, guarde a chave:
 setx RIVER_API_KEY "SUA_CHAVE_AQUI"
 ```
 
-Depois preencha **"Seu perfil para a IA"** na barra lateral: seu nome, cidade, o que você oferece e, se quiser, preço e prazo. Cada clique no botão é uma chamada paga à API. Leia o texto antes de enviar.
+Depois preencha **"Seu perfil para a IA"** em Configurações: seu nome, cidade, o que você oferece e, se quiser, preço e prazo. Cada clique no botão é uma chamada paga à API. Leia o texto antes de enviar.
 
 ## Disparo automático (opcional)
 
@@ -154,7 +154,7 @@ Para a Evolution avisar o n8n quando um cliente responder (colocando o lead auto
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/webhook/set/leadflow -Headers @{apikey="SUA_EVOLUTION_API_KEY"} -ContentType "application/json" -Body '{"webhook":{"enabled":true,"url":"http://n8n:5678/webhook/leadflow-respostas","byEvents":false,"base64":false,"events":["MESSAGES_UPSERT"]}}'
 ```
 
-Para ativar o **follow-up automático** (opcional, desligado por padrão), crie uma mensagem da etapa **Retorno** em **Prospecção → Biblioteca de mensagens** e ligue em **Configurações → Envio automático (chip)**. Ele só envia para leads em **Contatado** que ainda não responderam e respeita o limite diário do chip.
+Para ativar o **follow-up automático** (opcional, desligado por padrão), crie os follow-ups em **Prospecção → Biblioteca** (ex.: 3, 7 e 15 dias) e ligue em **Configurações → Follow-up**. Ele só envia para leads em **Contatado** que ainda não responderam e respeita o limite diário do chip.
 
 **Nunca use "Retry" numa execução que falhou nem ligue "Retry On Fail" no nó de envio:** repetir pode mandar a mesma mensagem duas vezes. Se o envio der erro sem a certeza de que a mensagem não saiu (tempo esgotado, rede caída), o fluxo não devolve o lead para a fila. Depois de 10 minutos ele aparece em **Não sei se saiu** para você conferir no celular do chip.
 
@@ -172,7 +172,7 @@ O sistema mostra que usa a Evolution API (condição da licença dela) em Config
 
 ### Áudio nas campanhas automáticas
 
-Em **Prospecção → Biblioteca de mensagens e áudios** ou ao criar/editar uma campanha, clique em
+Em **Prospecção → Biblioteca** ou ao criar/editar uma campanha, clique em
 **Anexar áudio** e selecione o áudio na campanha. Use OGG, OPUS, MP3, M4A ou WAV de até 10 MB.
 O LeadFlow salva o arquivo na pasta `dados/audios/`.
 
@@ -185,6 +185,17 @@ Para testar, reimporte `disparo.json`, ative o fluxo atualizado e use uma campan
 de teste que você controla. Responda à primeira mensagem e confira a mensagem de voz após o intervalo configurado.
 Se o arquivo sumir ou mudar após o cadastro, restaure o original na pasta `dados/audios/` e clique em **Iniciar**
 para liberar o envio pendente.
+
+### IA que continua a conversa (com a sua aprovação)
+
+Quando alguém responde, a IA lê a conversa e sugere a próxima mensagem no seu Telegram, com os botões **Enviar**, **Corrigir** e **Eu respondo**. Nada sai sem o seu toque. Se a pessoa pergunta preço, quer fechar, pede o exemplo, reclama ou manda áudio, a IA só avisa você e para.
+
+1. No Telegram, crie um bot com o **@BotFather** e mande "oi" para ele.
+2. Guarde `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` (o número da sua conta) do mesmo jeito que a `RIVER_API_KEY` e reinicie o LeadFlow.
+3. Preencha **"Seu perfil para a IA"** com seu nome e o que você faz.
+4. Em **Configurações > Seu perfil para a IA**, escolha **IA sugere a resposta e pede minha aprovação no Telegram**.
+
+Use um bot só para isso. Se você responder direto no celular do chip, toque também em **Eu respondo**: o LeadFlow não vê o que é digitado no celular.
 
 ## Bom saber
 

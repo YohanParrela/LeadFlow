@@ -5,6 +5,7 @@ from leadflow import config, relogio, vendas
 from leadflow.leads import classificacao
 from leadflow.prospeccao import config as cfg_prosp
 from leadflow.prospeccao import fila
+from leadflow.prospeccao.erros import ConflitoProspeccao
 
 
 class ProximoContatoInvalido(ValueError):
@@ -33,8 +34,8 @@ def filtrar_leads(con, q: dict, *, limite: int | None = 2000) -> list[dict]:
         ) AS descadastrado FROM leads WHERE 1=1
     """
     args = []
-    if q.get("status") != "descartado":  # descartados só aparecem quando pedidos de propósito
-        sql += " AND status<>'descartado'"
+    if q.get("status") not in config.FORA_DA_LISTA:
+        sql += f" AND status NOT IN {config.FORA_DA_LISTA}"
     for campo in ("status", "uf", "cidade", "segmento", "tipo"):
         valor = q.get(campo)
         if valor:
@@ -111,12 +112,14 @@ def resumo(con) -> dict:
     contar = lambda campo: {
         r[0]: r[1]
         for r in con.execute(
-            f"SELECT {campo}, COUNT(*) FROM leads WHERE status<>'descartado' "
+            f"SELECT {campo}, COUNT(*) FROM leads WHERE status NOT IN {config.FORA_DA_LISTA} "
             f"GROUP BY {campo} ORDER BY COUNT(*) DESC, {campo}"
         )
     }
     porstatus = contar("status")
-    descartados = con.execute("SELECT COUNT(*) FROM leads WHERE status='descartado'").fetchone()[0]
+    fora = dict(con.execute(
+        f"SELECT status, COUNT(*) FROM leads WHERE status IN {config.FORA_DA_LISTA} GROUP BY status"
+    ).fetchall())
     hoje_iso = relogio.agora().date().isoformat()
     hoje = con.execute("SELECT COUNT(*) FROM leads WHERE " + config.PARA_HOJE, (hoje_iso,)).fetchone()[0]
     hoje_sem_interesse = con.execute(
@@ -126,7 +129,7 @@ def resumo(con) -> dict:
     ganho = vendas.resumo(con, relogio.agora().date())
     return {
         "total": sum(porstatus.values()),
-        "status": porstatus | ({"descartado": descartados} if descartados else {}),
+        "status": porstatus | fora,
         "tipo": contar("tipo"),
         "segmento": contar("segmento"),
         "cidade": contar("cidade"),
@@ -150,6 +153,27 @@ def mensagens_do_lead(con, place_id: str, limite: int = 50) -> list[dict]:
         (place_id, limite),
     )
     return [dict(r) for r in rs]
+
+
+def arquivar_todos(con) -> int:
+    """Recomeça do zero sem apagar nada: tira da lista todos os leads, menos os vendidos e os descartados."""
+    fora = ("vendido", *config.FORA_DA_LISTA)
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        if con.execute("SELECT 1 FROM fila WHERE estado='aberto' LIMIT 1").fetchone():
+            raise ConflitoProspeccao("item_aberto", "Há um envio em andamento. Espere terminar ou resolva em Campanhas.")
+        quando = relogio.agora().isoformat(" ", "seconds")
+        for lead in con.execute(f"SELECT place_id, status, destinatario FROM leads WHERE status NOT IN {fora}").fetchall():
+            cfg_prosp.registrar_evento(con, "status", lead["place_id"], lead["destinatario"] or None,
+                                       detalhe={"de": lead["status"], "para": "arquivado", "origem": "arquivar_todos"})
+        total = con.execute(
+            f"UPDATE leads SET status='arquivado', proximo_contato='' WHERE status NOT IN {fora}").rowcount
+        con.execute("UPDATE campanhas SET estado='encerrada', pausa_motivo='', atualizada_em=? WHERE estado<>'encerrada'",
+                    (quando,))
+        con.execute("UPDATE fila SET estado='bloqueado', motivo='encerrada', finalizado_em=? WHERE estado='pendente'",
+                    (quando,))
+        con.execute("DELETE FROM buscas")  # senão as mesmas cidades seriam puladas como "já feitas"
+    return total
 
 
 def atualizar_lead(con, place_id: str, d: dict) -> bool:
@@ -182,9 +206,9 @@ def atualizar_lead(con, place_id: str, d: dict) -> bool:
                     dias = cfg_prosp.dias_proximo_followup(con, max(1, cfg_prosp.contar_toques(con, place_id)))
                     retorno = (relogio.agora().date() + timedelta(days=dias)).isoformat()
                     con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (retorno, place_id))
-        if status == "descartado" and lead["status"] != "descartado":
+        if status in config.FORA_DA_LISTA and lead["status"] != status:
             con.execute("UPDATE leads SET proximo_contato='' WHERE place_id=?", (place_id,))
-            d = {k: v for k, v in d.items() if k != "proximo_contato"}  # descartar encerra qualquer retorno
+            d = {k: v for k, v in d.items() if k != "proximo_contato"}  # sair da lista encerra qualquer retorno
         if "observacao" in d:
             con.execute("UPDATE leads SET observacao=? WHERE place_id=?", (str(d["observacao"])[:2000], place_id))
         if "proximo_contato" in d:

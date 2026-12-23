@@ -86,6 +86,7 @@ const ETAPAS_LEADS = [
   ["sem interesse", "Sem interesse"],
   ["vendido", "Vendidos"],
   ["descartado", "Descartados"],
+  ["arquivado", "Arquivados"],
 ];
 function marcarEtapas() {
   $("etapasLeads").querySelectorAll(".etapa-btn").forEach(b => b.setAttribute("aria-pressed", b.dataset.st === filtroStatus));
@@ -96,8 +97,9 @@ function montarEtapasLeads(r) {
   const st = r.status || {};
   const quentes = (st.respondeu || 0) + (st.interessado || 0) + (st.negociando || 0);
   const contagens = {"": r.total || 0, novo: st.novo || 0, quentes, contatado: st.contatado || 0,
-    "sem interesse": st["sem interesse"] || 0, vendido: st.vendido || 0, descartado: st.descartado || 0};
-  $("etapasLeads").replaceChildren(...ETAPAS_LEADS.filter(([valor]) => valor !== "descartado" || contagens.descartado || filtroStatus === "descartado").map(([valor, rotulo]) => {
+    "sem interesse": st["sem interesse"] || 0, vendido: st.vendido || 0, descartado: st.descartado || 0, arquivado: st.arquivado || 0};
+  $("arquivarTodos").hidden = !(contagens[""] - contagens.vendido);
+  $("etapasLeads").replaceChildren(...ETAPAS_LEADS.filter(([valor]) => !["descartado", "arquivado"].includes(valor) || contagens[valor] || filtroStatus === valor).map(([valor, rotulo]) => {
     const b = el("button", {type:"button", className:"etapa-btn", onclick: () => {
       filtroStatus = valor;
       marcarEtapas();
@@ -130,10 +132,7 @@ async function carregarResumo() {
 // filtros e ações por linha
 function filtros() {
   const q = new URLSearchParams();
-  if ($("fNota").checked) {
-    if (minNotaCfg > 0 && minNotaCfg !== 4.5) q.set("min_nota", String(minNotaCfg));
-    else q.set("nota_alta", "1");
-  }
+  if ($("fNota").checked) q.set("min_nota", String(minNotaCfg || 4.5));
   if ($("fAval").checked) q.set("min_avaliacoes", String(minAvalCfg > 0 ? minAvalCfg : 50));
   if ($("fZap").checked) q.set("com_whatsapp", "1");
   if (filtroStatus) q.set("status", filtroStatus);
@@ -148,9 +147,14 @@ function botaoZap(l) {
     onclick: () => {
       if (jaAbordado(l) && !confirm(AVISO_REPETIDO)) return;
       if (!confirmarMinimo(l)) return;
-      const msg = window.mensagemParaLead ? window.mensagemParaLead(l) : {texto: textoFixo(l), versao: "Mensagem fixa", modelo_id: null};
+      const msg = window.mensagemParaLead(l);
+      if (!msg) {
+        aviso("Crie uma mensagem de Primeira mensagem na Biblioteca para usar este botão.",
+          {erro: true, acao: {rotulo: "Abrir Biblioteca", fn: () => { $("detalhe").close(); irPara("biblioteca"); }}});
+        return;
+      }
       if (!abrirWhatsApp(l, msg.texto)) return;
-      pedirConfirmacao(l, msg.texto, msg.versao, msg.modelo_id, {trocarModelo: l.status !== "novo"});
+      pedirConfirmacao(l, msg.texto, msg.versao, msg.modelo_id, {trocarModelo: true});
     }}, ico("zap"), "WhatsApp");
 }
 function botaoDescartar(l) {
@@ -246,4 +250,15 @@ $("fNota").onchange = () => { localStorage.setItem("notaAlta", $("fNota").checke
 $("fAval").onchange = () => { localStorage.setItem("minAvaliacoes", $("fAval").checked ? "1" : "0"); carregarLeads(); };
 $("fZap").onchange = () => { localStorage.setItem("soWhatsapp", $("fZap").checked ? "1" : "0"); carregarLeads(); };
 $("fAbordados").onchange = () => { localStorage.setItem("esconderAbordados", $("fAbordados").checked ? "1" : "0"); carregarLeads(); };
+$("arquivarTodos").onclick = async () => {
+  if (!confirm(`Arquivar todos os leads e começar do zero?
+
+Os leads saem das listas (menos os vendidos) e todas as campanhas são encerradas. Nada é apagado: eles ficam no filtro "Arquivados", e quem já recebeu mensagem não é abordado de novo.`)) return;
+  try {
+    const r = await api("/api/arquivar-leads", {});
+    aviso(`${r.arquivados} lead(s) arquivado(s).`);
+    window.definirFiltroStatus("");
+    atualizar();
+  } catch (e) { aviso(e.message, {erro: true}); }
+};
 $("exportar").onclick = () => location.href = "/api/export.csv?" + filtros();

@@ -42,7 +42,7 @@ ENVIO_SITUACAO = {
 }
 NOME_STATUS = {
     "novo": "Novo", "contatado": "Contatado", "respondeu": "Respondeu", "interessado": "Interessado",
-    "negociando": "Negociando", "vendido": "Vendido", "sem interesse": "Sem interesse", "descartado": "Descartado",
+    "negociando": "Negociando", "vendido": "Vendido", "sem interesse": "Sem interesse", "descartado": "Descartado", "arquivado": "Arquivado",
 }
 # Bloqueios que significam "devia receber, mas não vai": aparecem em destaque na tela.
 BLOQUEIOS_ATENCAO = ("sem_modelo", "campo_faltando")
@@ -402,7 +402,7 @@ def _frase(p: dict, config: dict) -> str:
                     f"{ENVIO_SITUACAO[p['situacao']]} {_br(p['desde'])}, se não responder antes.")
         if p["sistema"] == "marcos":
             desde = f" (contado da 1ª mensagem, em {_br(p['desde'])})" if p.get("desde") else ""
-            return f"Vai receber o retorno de {p['passo']} dias {quando}{desde}, se não responder antes."
+            return f"Vai receber o follow-up de {p['passo']} dias {quando}{desde}, se não responder antes."
         return f"Vai receber o retorno padrão {quando}, se não responder antes."
     if estado == "concluido":
         return "Já recebeu todos os follow-ups automáticos. Daqui para frente, só se você mandar."
@@ -420,8 +420,8 @@ def _frase(p: dict, config: dict) -> str:
         "travado": "Não vai receber: o último follow-up automático não pôde sair (número sem WhatsApp).",
         "fora_do_minimo": "Não vai receber: está abaixo da nota ou das avaliações mínimas do disparo.",
         "respondeu": "Não vai receber: o cliente já respondeu. Continue a conversa por você.",
-        "sem_cadencia": "Não vai receber: nenhum follow-up automático cobre este caso. Crie um retorno por dia "
-                        "ou escolha o modelo padrão na Biblioteca.",
+        "sem_cadencia": "Não vai receber: nenhum follow-up automático cobre este caso. Crie um follow-up "
+                        "da primeira mensagem na Biblioteca.",
         "sem_marco_frio": f"Não vai receber: para quem está Sem interesse o retorno só sai a partir de "
                           f"{p.get('minimo', 0)} dias, e nenhum retorno por dia da Biblioteca chega a isso.",
         "nunca_abordado": "Ainda não recebeu a primeira mensagem.",
@@ -471,7 +471,7 @@ def previsao_lead(con, place_id: str, instante: datetime) -> dict | None:
     if lead is None:
         return None
     avaliador = _Avaliador(con, instante)
-    if lead["status"] in ("vendido", "descartado"):
+    if lead["status"] in ("vendido", "descartado", "arquivado"):
         resultado = {"place_id": place_id, "estado": "bloqueado", "motivo": lead["status"], "vai": False,
                      "texto": f"{NOME_STATUS[lead['status']]}: não recebe follow-up automático."}
     elif lead["status"] == "novo" or not lead["destinatario"]:

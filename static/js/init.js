@@ -1,9 +1,8 @@
 /* LeadFlow: inicialização determinística após o carregamento de todos os módulos JS. */
 
-carregarConfig();
-api("/api/config").then(c => { cfgProsp = c; mostrarCfg(); }).catch(() => mostrarCfg());
+carregarConfig().then(c => { if (c) cfgProsp = c; mostrarCfg(); if (c) return migrarMensagemFixa(); }).catch(() => {});
 carregarCidades();
 carregarResumo();
 acompanhar();
-window.recarregarModelosRetorno?.();
+window.recarregarMensagens();
 if (tela === "hoje") window.carregarHoje?.();

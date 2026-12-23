@@ -1,14 +1,14 @@
 /* LeadFlow: constantes e utilitários compartilhados do módulo Prospecção. */
 
 const ETAPAS = {
-  abordagem: "Primeira abordagem",
+  abordagem: "Primeira mensagem",
   pedido_audio: "Pedido de áudio",
   pos_audio: "Depois do áudio",
-  retorno: "Retorno",
+  retorno: "Follow-up",
   outra: "Outra",
 };
 const CONTEXTOS_RETORNO = {
-  abordagem: "Primeira abordagem",
+  abordagem: "Primeira mensagem (só leads novos)",
   audio: "Áudio enviado",
   previa: "Prévia enviada",
   proposta: "Proposta enviada",
@@ -43,7 +43,7 @@ const CONEXAO = {open: ["Conectado", "ok"], connecting: ["Conectando…", "medio
 // a fila recusou o item por uma regra: ele sai da fila e vem o próximo
 const BLOQUEIOS = ["descadastrado", "ja_abordado", "sem_celular", "status", "lead_inexistente", "numero_alterado", "item_finalizado"];
 
-let cfgProsp = {limite_global: 30, horario_inicio: "08:00", horario_fim: "18:00", dias_uteis: "1-6", abrir_em: "desktop"};
+let cfgProsp = {limite_global: 30, auto_dias: "1-5", auto_janelas: "09:00-12:00,14:00-17:00", abrir_em: "desktop"};
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 // mesmo preenchimento do servidor (leadflow.prospeccao.modelos.renderizar), só para as prévias

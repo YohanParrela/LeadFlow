@@ -327,7 +327,7 @@ class TesteMigracao(BancoTemporario):
                 INSERT INTO modelos (nome, etapa, texto, contexto_retorno, criado_em, atualizado_em)
                 VALUES ('Proposta', 'retorno', 'Viu a proposta?', 'proposta', '', '')
             """)
-        with closing(db.conectar()) as con:
+        with mock.patch.object(migracoes, "VERSAO_BANCO", 9), closing(db.conectar()) as con:
             self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 9)
             self.assertEqual(con.execute("SELECT dias_retorno FROM fila").fetchone()[0], 3)
             self.assertIsNone(con.execute("SELECT dias_situacao FROM modelos").fetchone()[0])
@@ -1266,3 +1266,16 @@ class TesteExcluirCampanha(BancoCampanhas):
         self.assertEqual(erro.exception.codigo, "item_aberto")
         prospeccao.desistir_item(self.con, item)
         self.assertTrue(prospeccao.excluir_campanha(self.con, campanha))
+
+
+class MensagemDoBotaoWhatsApp(BancoCampanhas):
+    def test_precisa_ser_primeira_mensagem_ativa(self):
+        abordagem = prospeccao.criar_modelo(self.con, "Oi", "abordagem", "Oi, {empresa}!")
+        retorno = prospeccao.criar_modelo(self.con, "Volta", "retorno", "Viu?", 3)
+        self.assertIsNone(prospeccao.ler_config(self.con)["modelo_whatsapp_id"])
+        config = prospeccao.salvar_config(self.con, {"modelo_whatsapp_id": abordagem})
+        self.assertEqual(config["modelo_whatsapp_id"], abordagem)
+        for invalido in (retorno, 999, True, "1"):
+            with self.assertRaises(ValueError):
+                prospeccao.salvar_config(self.con, {"modelo_whatsapp_id": invalido})
+        self.assertEqual(prospeccao.ler_config(self.con)["modelo_whatsapp_id"], abordagem)

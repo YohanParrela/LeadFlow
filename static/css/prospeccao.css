@@ -5,10 +5,10 @@
 .abas-sub button:hover { color:var(--tinta); }
 .abas-sub button[aria-selected=true] { background:var(--papel); color:var(--tinta); box-shadow:0 1px 2px rgba(15,23,42,.08); }
 
-/* sequência de retornos por dia (Biblioteca e Configurações) */
-.seq-ret { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:16px; padding:12px 16px;
-           background:var(--papel); border-radius:var(--r-cartao); box-shadow:var(--sombra); font-size:13.5px; }
-.seq-ret > span { color:var(--suave); font-weight:600; margin-right:4px; }
+/* follow-ups (Biblioteca): uma linha por envio que abre a contagem */
+.fu-painel { max-width:none; }
+.seq-ret { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:12px; font-size:13.5px; }
+.seq-ret > span { color:var(--suave); font-weight:600; min-width:130px; }
 .seq-chip { display:inline-flex; align-items:center; gap:5px; padding:5px 12px; border-radius:999px; font-size:13px;
             font-weight:600; cursor:pointer; border:1px dashed var(--campo); background:var(--lateral); color:var(--suave); transition:all .15s; }
 .seq-chip:hover { border-color:var(--azul); color:var(--azul); }

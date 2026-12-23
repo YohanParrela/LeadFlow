@@ -86,12 +86,13 @@ flowchart TD
 
 Webhook `POST /webhook/leadflow-respostas` configurado na Evolution para o evento `MESSAGES_UPSERT`.
 
-1. **Filtro (`É mensagem de cliente?`):** aceita apenas `event == 'messages.upsert'` (ou ausente), `fromMe !== true`, não-grupo (`!endsWith('@g.us')`) e não-status (`!== 'status@broadcast'`). Caso contrário responde `200 { ok: true, ignorado: true }`.
+1. **Filtro (`É mensagem de conversa?`):** aceita apenas `event == 'messages.upsert'` (ou ausente), não-grupo (`!endsWith('@g.us')`) e não-status (`!== 'status@broadcast'`). Caso contrário responde `200 { ok: true, ignorado: true }`.
 2. **Extração (`Extrair dados`):**
    - `telefone`: usa o JID de telefone (`@s.whatsapp.net` ou `@c.us`) entre `key.remoteJidAlt` e `key.remoteJid`. Ignora identificadores `@lid` sem JID de telefone associado.
    - `texto`: lê `conversation`, `extendedTextMessage.text`, legendas de mídia ou resposta de botão/lista.
    - `tipo`: identifica áudio, imagem, vídeo, documento, figurinha ou texto. Uma mídia sem legenda conta como resposta e aparece como rótulo no histórico.
    - `id_externo`: `key.id`.
+   - `propria`: `key.fromMe === true`, mensagem que saiu do próprio chip. O LeadFlow separa o que o usuário digitou do eco dos envios automáticos.
 3. **Validação:** exige telefone com pelo menos 10 dígitos e texto preenchido ou mídia reconhecida.
 4. **Envio ao LeadFlow (`Avisar resposta ao LeadFlow`):**
    - Chama `POST /api/auto/resposta` com `X-LeadFlow-Token`.

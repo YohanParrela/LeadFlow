@@ -22,7 +22,7 @@ function pedirConfirmacao(l, texto, versao, modeloId = null, {trocarModelo = fal
   envio = {l, versao, modelo_id: modeloId, chave: crypto.randomUUID(), deFila: !!fila};  // mesma chave em cada tentativa: nunca grava duas vezes
   if ($("detalhe").open) { confirmando = true; $("detalhe").close(); }
   $("confSub").textContent = `Para ${l.nome}${versao ? " · " + versao : ""}. Só conta como enviada depois que você confirmar aqui.`;
-  const modelos = (trocarModelo && l.status !== "novo" && window.modelosRetornoAtivos?.()) || [];
+  const modelos = trocarModelo ? window.mensagensParaTrocar(l) : [];
   $("confModeloBox").hidden = !modelos.length;
   if (modelos.length) {
     $("confModelo").replaceChildren(...modelos.map(m => el("option", {
@@ -65,7 +65,7 @@ $("confSim").onclick = async () => {
     $("confirmar").close("sim");
     const desfazer = {rotulo:"Desfazer", fn: async () => { const x = await desfazerEnvio(e.chave); if (x) avisoDesfeito(e.l.nome, x); }};
     if (d.aviso === "descadastrado") aviso("Envio registrado, mas este número pediu para não receber mais mensagens.", {erro: true, acao: desfazer});
-    else aviso(d.proximo_contato ? `Envio registrado. Retorno marcado para ${dataBr(d.proximo_contato)}.` : "Envio registrado. Sequência de retornos concluída.", {acao: desfazer, segundos: 10});
+    else aviso(d.proximo_contato ? `Envio registrado. Follow-up marcado para ${dataBr(d.proximo_contato)}.` : "Envio registrado. Sequência de follow-ups concluída.", {acao: desfazer, segundos: 10});
     atualizar();
     if (e.deFila) proximoDaFila();
   } catch {
@@ -149,28 +149,14 @@ window.carregarPrevisaoFollowup = async function carregarPrevisaoFollowup(l) {
   if (p.vai) {
     botoes.push(el("button", {type:"button", className:"btn suave", textContent:"Cancelar follow-up automático",
       title:"O lead fica Sem retorno: nenhum follow-up automático sai até você escolher uma data",
-      onclick: async () => {
-        const antes = l.proximo_contato || "";
-        if (!await salvar(l.place_id, {proximo_contato: ""})) return;
-        l.proximo_contato = "";
-        if ($("detProx")) $("detProx").value = "";
-        aviso(`Follow-up automático de ${l.nome} cancelado.`, {acao: {rotulo:"Desfazer", fn: async () => {
-          if (!await salvar(l.place_id, {proximo_contato: antes})) return;
-          l.proximo_contato = antes;
-          if (detLead === l && $("detProx")) $("detProx").value = antes;
-          carregarPrevisaoFollowup(l);
-          atualizar();
-        }}, segundos: 10});
-        carregarPrevisaoFollowup(l);
-        atualizar();
-      }}));
+      onclick: () => cancelarFollowup(l)}));
   } else if (atencao || ["sem_cadencia", "sem_marco_frio"].includes(p.motivo)) {
     botoes.push(el("button", {type:"button", className:"btn suave", textContent:"Abrir Biblioteca",
       onclick: () => { $("detalhe").close(); irPara("biblioteca"); }}));
   }
   box.replaceChildren(...[
     el("span", {textContent: p.texto}),
-    !p.ativo && el("span", {className:"sub", textContent:"O follow-up automático está desligado em Ajustes: nada sai sozinho até você ligar."}),
+    !p.ativo && el("span", {className:"sub", textContent:"O follow-up automático está desligado em Configurações: nada sai sozinho até você ligar."}),
     p.motivo === "sem_retorno" && el("span", {className:"sub", textContent:"Para voltar a receber, escolha uma data em Próximo contato."}),
     botoes.length && el("div", {className:"botoes"}, ...botoes),
   ].filter(Boolean));
@@ -213,7 +199,7 @@ function abrirDetalhe(l) {
       el("dt", {textContent:"Telefone"}), el("dd", {textContent:l.telefone || "Não informado"}),
       el("dt", {textContent:"Nota no Google"}), el("dd", {}, estrelas(l)),
       el("dt", {textContent:"Último contato"}), el("dd", {textContent: dataBr(l.ultimo_contato) || "Nenhum"}),
-      el("dt", {textContent:"Toques enviados"}), el("dd", {textContent: l.toques ? `${l.toques} ${l.toques === 1 ? "mensagem" : "mensagens"}` : "Nenhum"}),
+      el("dt", {textContent:"Mensagens enviadas"}), el("dd", {textContent: l.toques ? `${l.toques} ${l.toques === 1 ? "mensagem" : "mensagens"}` : "Nenhum"}),
       el("dt", {textContent:"Endereço"}), el("dd", {textContent:l.endereco || "—"})),
     links.length ? el("div", {className:"links"}, ...links) : "",
     el("label", {htmlFor:"detStatus", textContent:"Status"}), st,
@@ -315,12 +301,8 @@ async function proximoDaFila() {
     abrirDetalhe(l);
     return;
   }
-  const qFila = new URLSearchParams({status:"novo", com_whatsapp:"1"});
-  if ($("fNota").checked) {
-    if (minNotaCfg > 0 && minNotaCfg !== 4.5) qFila.set("min_nota", String(minNotaCfg));
-    else qFila.set("nota_alta", "1");
-  }
-  if ($("fAval").checked) qFila.set("min_avaliacoes", String(minAvalCfg > 0 ? minAvalCfg : 50));
+  // vale o mínimo das Configurações, não os filtros marcados na tela Leads (0 = sem mínimo no servidor)
+  const qFila = new URLSearchParams({status:"novo", com_whatsapp:"1", min_nota:String(minNotaCfg), min_avaliacoes:String(minAvalCfg)});
   const [leads] = await Promise.all([fetch("/api/leads?" + qFila).then(r => r.json()), carregarAbordados()]);
   const l = leads.filter(x => x.whatsapp && !fila.vistos.has(x.place_id) && !abordados.has(x.whatsapp))
     .sort((a, b) => b.prioridade - a.prioridade)[0];
@@ -330,4 +312,3 @@ async function proximoDaFila() {
 }
 function iniciarFilaNovos() { fila = {modo:"novos", vistos:new Set()}; proximoDaFila(); }
 window.comecarFilaLista = lista => { fila = {modo:"hoje", lista, idx:0}; proximoDaFila(); };
-$("fila").onclick = iniciarFilaNovos;

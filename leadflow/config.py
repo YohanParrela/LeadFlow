@@ -29,7 +29,8 @@ NAVEGADOR = {
     "Accept-Language": "pt-BR,pt;q=0.9",
 }
 
-STATUS = ("novo", "contatado", "respondeu", "interessado", "negociando", "vendido", "sem interesse", "descartado")
+STATUS = ("novo", "contatado", "respondeu", "interessado", "negociando", "vendido", "sem interesse", "descartado", "arquivado")
+FORA_DA_LISTA = ("descartado", "arquivado")  # só aparecem quando pedidos de propósito
 STATUS_QUENTES = ("negociando", "interessado", "respondeu")
 SITUACAO = {
     "sem_site": "não tem site",

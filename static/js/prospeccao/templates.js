@@ -3,7 +3,7 @@
 const ABAS_PROSP = ativa => `
   <div class="abas-sub" role="tablist" aria-label="Seções de prospecção">
     <button type="button" role="tab" aria-selected="${ativa === "prospeccao"}" data-ir="prospeccao">Campanhas</button>
-    <button type="button" role="tab" aria-selected="${ativa === "biblioteca"}" data-ir="biblioteca">Biblioteca de mensagens e áudios</button>
+    <button type="button" role="tab" aria-selected="${ativa === "biblioteca"}" data-ir="biblioteca">Biblioteca</button>
   </div>`;
 
 $("telaProsp").innerHTML = `
@@ -25,37 +25,36 @@ $("telaBiblio").innerHTML = `
   <header>
     <div class="titulo">
       <h1>Prospecção</h1>
-      <p class="lead-sub">Mensagens e áudios prontos para as campanhas e os retornos.</p>
+      <p class="lead-sub">Tudo que o LeadFlow manda: primeira mensagem, follow-ups e áudios.</p>
     </div>
     <div class="acoes-topo">
-      <button class="btn" id="bNovoAudio" type="button">Anexar áudio</button>
       <input id="bArquivoAudio" type="file" accept=".ogg,.opus,.mp3,.m4a,.wav" hidden>
       <button class="btn primario" id="bNova" data-ico="livro">Nova mensagem</button>
     </div>
   </header>
   ${ABAS_PROSP("biblioteca")}
-  <div class="seq-ret" id="bContextos" role="group" aria-label="Modelos de follow-up por situação"></div>
+  <section class="cartao fu-painel" id="bFollowups" aria-label="Follow-ups"></section>
+  <div class="ferramentas">
+    <select id="bEtapa" aria-label="Etapa"><option value="">Todas as etapas</option></select>
+    <select id="bVer" aria-label="Mostrar"><option value="0">Ativas</option><option value="1">Arquivadas</option></select>
+  </div>
+  <div class="grade" id="bLista"></div>
   <section class="audios-sec" id="bAudiosSec" aria-label="Áudios das campanhas">
     <div class="audios-topo">
       <div>
-        <h2>Áudios para envio automático</h2>
+        <h2>Áudios</h2>
         <p class="sub">Anexe seu áudio (.ogg, .opus, .mp3, .m4a ou .wav até 10 MB) e depois selecione ele na campanha. Ele sai como mensagem de voz nativa no WhatsApp.</p>
       </div>
-      <button class="btn" id="bNovoAudioSec" type="button">Anexar áudio</button>
+      <button class="btn" id="bNovoAudio" type="button">Anexar áudio</button>
     </div>
     <p class="sub" id="bAudioEstado" role="status"></p>
     <div class="grade-audios" id="bAudiosLista"></div>
   </section>
-  <div class="seq-ret" id="bSequencia" aria-label="Sequência de retornos por dia"></div>
-  <div class="ferramentas">
-    <select id="bEtapa" aria-label="Etapa"><option value="">Todas as etapas</option></select>
-    <select id="bDia" aria-label="Dia do retorno" hidden>
-      <option value="">Todos os dias</option>
-      ${DIAS_RETORNO_PRESETS.map(d => `<option value="${d}">${d} dias</option>`).join("")}
-    </select>
-    <select id="bVer" aria-label="Mostrar"><option value="0">Ativas</option><option value="1">Arquivadas</option></select>
-  </div>
-  <div class="grade" id="bLista"></div>`;
+  <section class="cartao" aria-label="Qual mensagem responde mais">
+    <h2>Qual mensagem responde mais</h2>
+    <p class="sub">Conta só primeira mensagem com envio confirmado, e quem respondeu ou foi para Negociando ou Vendido.</p>
+    <div id="versoes"></div>
+  </section>`;
 document.querySelectorAll("[data-ir]").forEach(b => b.onclick = () => irPara(b.dataset.ir));
 
 document.body.insertAdjacentHTML("beforeend", `
@@ -67,23 +66,17 @@ document.body.insertAdjacentHTML("beforeend", `
     <div><label for="mEtapa">Etapa</label><select id="mEtapa"></select></div>
   </div>
   <div id="mContextoBox" hidden>
-    <label for="mContexto">Situação do follow-up</label>
-    <select id="mContexto"><option value="">Retorno por dia ou padrão</option></select>
-    <div id="mPassoBox" hidden>
-      <label for="mPasso">Enviar quantos dias depois, se o cliente não responder?</label>
-      <input id="mPasso" type="number" min="1" max="365" value="3" style="max-width:120px">
-      <span class="sub" style="margin-top:6px">Para mandar mais de um follow-up nessa situação, crie uma mensagem para cada prazo
-        (ex.: <b>3, 7 e 15 dias</b>). Os dias contam a partir do envio que abriu a situação.</span>
-    </div>
+    <label for="mContexto">Enviar se o cliente não responder depois de</label>
+    <select id="mContexto"><option value="">Primeira mensagem</option></select>
   </div>
   <div class="dias-box" id="mDiasBox" hidden>
-    <label for="mDias">Disparar retorno com quantos dias (após a 1ª mensagem)?</label>
+    <label for="mDias">Quantos dias depois?</label>
     <div class="dias-linha" id="mDiasChips">
       ${DIAS_RETORNO_PRESETS.map(d => `<button type="button" data-dia="${d}">${d} dias</button>`).join("")}
-      <button type="button" data-dia="">Geral</button>
+      <button type="button" data-dia="" id="mGeral" hidden>Geral</button>
       <input id="mDias" type="number" min="1" max="365" placeholder="Outro dia" aria-label="Outro número de dias">
     </div>
-    <span class="sub" style="margin-top:6px">Ex.: <b>3, 7, 15 e 30 dias</b>. A automação envia cada mensagem quando o lead completar esses dias desde o 1º contato.</span>
+    <span class="sub" style="margin-top:6px">Para mandar mais de um follow-up, crie uma mensagem para cada prazo (ex.: <b>3, 7 e 15 dias</b>).</span>
   </div>
   <label for="mTexto">Texto</label>
   <div class="vars" role="group" aria-label="Inserir variável no texto"></div>

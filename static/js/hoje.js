@@ -1,7 +1,7 @@
 /* LeadFlow: tela Hoje (central de ação do dia), fila "Fazer um por um", cadência e templates de retorno. */
 
 let dadosHoje = null, pedidoHoje = 0;
-let modelosRetorno = [];
+let modelosRetorno = [], modelosAbordagemZap = [];
 let cadenciaAtual = [3, 7, 15, 30];
 let esconderSemInteresseHoje = localStorage.getItem("esconderSemInteresse") === "1";
 
@@ -17,21 +17,20 @@ const MSG_RETORNO_PADRAO =
 const MSG_RETORNO_FRIO =
   "Olá! Conversamos um tempo atrás sobre um site para a {nome}. Passando só para saber se algo mudou por aí ou se já resolveram essa parte — sem compromisso nenhum.";
 
-window.recarregarModelosRetorno = async function recarregarModelosRetorno() {
+// mensagens ativas da Biblioteca que o botão WhatsApp usa (as de áudio, prévia e proposta só saem pelo chip)
+window.recarregarMensagens = async function recarregarMensagens() {
   try {
-    const r = await fetch("/api/modelos?etapa=retorno");
-    if (r.ok) modelosRetorno = (await r.json()).filter(m => !m.contexto_retorno);
+    const ativas = await api("/api/modelos");
+    modelosAbordagemZap = ativas.filter(m => m.etapa === "abordagem").sort((a, b) => a.id - b.id);
+    modelosRetorno = ativas.filter(m => m.etapa === "retorno" && !m.contexto_retorno);
   } catch { /* mantém a lista atual */ }
-  return modelosRetorno;
 };
 
-window.modelosRetornoAtivos = () => modelosRetorno;
+const modeloDoWhatsApp = () => modelosAbordagemZap.find(m => m.id === cfgProsp.modelo_whatsapp_id) || modelosAbordagemZap[0] || null;
+window.mensagensParaTrocar = l => l.status === "novo" ? modelosAbordagemZap : modelosRetorno;
 
-function escolherVersaoTexto(texto) {
-  const partes = String(texto || "").split(/^[ \t]*---[ \t]*$/m).map(v => v.trim()).filter(Boolean);
-  if (!partes.length) return "";
-  return partes[Math.floor(Math.random() * partes.length)];
-}
+const sortear = lista => lista[Math.floor(Math.random() * lista.length)];
+const textoDoModelo = (m, l) => preencher(sortear(versoes(m.texto)) || "", l).pronto;
 
 window.diasCadenciaLead = function diasCadenciaLead(l) {
   const passos = cadenciaAtual.length ? cadenciaAtual : [3];
@@ -47,11 +46,12 @@ window.atualizarCadenciaLocal = function atualizarCadenciaLocal(texto) {
 };
 
 // escolhe a mensagem certa para o botão WhatsApp:
-// - lead Novo: mensagem fixa de primeira abordagem
-// - lead já contatado: modelo "Retorno" do dia correspondente (3, 5, 7, 15, 30d...) ou geral
+// - lead Novo: a mensagem de primeira abordagem marcada na Biblioteca (null se não houver nenhuma)
+// - lead já contatado: o follow-up do dia correspondente (3, 5, 7, 15, 30d...) ou o geral
 window.mensagemParaLead = function mensagemParaLead(l, modeloEscolhidoId = null) {
   if (l.status === "novo") {
-    return {texto: renderizarModelo($("msg").value, l), versao: "Mensagem fixa", modelo_id: null};
+    const m = modelosAbordagemZap.find(x => x.id === modeloEscolhidoId) || modeloDoWhatsApp();
+    return m && {texto: textoDoModelo(m, l), versao: m.nome.slice(0, 40), modelo_id: m.id};
   }
   let escolhido = null;
   if (modeloEscolhidoId != null) {
@@ -59,7 +59,7 @@ window.mensagemParaLead = function mensagemParaLead(l, modeloEscolhidoId = null)
   } else {
     if (l.proximo_marco != null) {
       const doDia = modelosRetorno.filter(m => m.dias_retorno === l.proximo_marco);
-      if (doDia.length) escolhido = doDia[Math.floor(Math.random() * doDia.length)];
+      if (doDia.length) escolhido = sortear(doDia);
     }
     if (!escolhido) {
       escolhido = modelosRetorno.find(m => m.dias_retorno == null) || modelosRetorno[0] || null;
@@ -68,8 +68,8 @@ window.mensagemParaLead = function mensagemParaLead(l, modeloEscolhidoId = null)
   if (escolhido) {
     const sufixo = escolhido.dias_retorno != null ? ` (${escolhido.dias_retorno}d)` : "";
     return {
-      texto: renderizarModelo(escolherVersaoTexto(escolhido.texto), l),
-      versao: `Retorno: ${escolhido.nome}${sufixo}`.slice(0, 40),
+      texto: textoDoModelo(escolhido, l),
+      versao: `Follow-up: ${escolhido.nome}${sufixo}`.slice(0, 40),
       modelo_id: escolhido.id,
     };
   }
@@ -77,7 +77,7 @@ window.mensagemParaLead = function mensagemParaLead(l, modeloEscolhidoId = null)
     ? (localStorage.getItem("msgRetornoFrio") || MSG_RETORNO_FRIO)
     : (localStorage.getItem("msgRetorno") || MSG_RETORNO_PADRAO);
   return {
-    texto: renderizarModelo(base, l),
+    texto: preencher(base, l).pronto,
     versao: l.status === "sem interesse" ? "Reabordagem" : "Follow-up",
     modelo_id: null,
   };
@@ -86,7 +86,7 @@ window.mensagemParaLead = function mensagemParaLead(l, modeloEscolhidoId = null)
 function resumoToques(l) {
   const n = Number(l.toques || 0);
   const partes = [];
-  if (n > 0) partes.push(n === 1 ? "1º toque enviado" : `${n} toques enviados`);
+  if (n > 0) partes.push(plural(n, "mensagem enviada", "mensagens enviadas"));
   if (l.dias_desde_inicio != null && l.dias_desde_inicio > 0) {
     partes.push(`dia ${l.dias_desde_inicio} desde o 1º contato`);
   } else if (l.ultimo_contato) {
@@ -119,15 +119,20 @@ window.adiarLead = async function adiarLead(l, dias = null) {
   return true;
 };
 
-async function limparRetorno(l) {
+// deixa o lead "Sem retorno" (nenhum follow-up automático sai), com desfazer; usado na tela Hoje e no detalhe
+async function cancelarFollowup(l) {
   const antes = l.proximo_contato || "";
-  if (!await salvar(l.place_id, {proximo_contato: ""})) return;
-  l.proximo_contato = "";
-  aviso(`Follow-up de ${l.nome} removido.`, {
-    acao: {rotulo: "Desfazer", fn: async () => { if (await salvar(l.place_id, {proximo_contato: antes})) atualizar(); }},
-    segundos: 8,
-  });
-  atualizar();
+  const mudar = async valor => {
+    if (!await salvar(l.place_id, {proximo_contato: valor})) return false;
+    l.proximo_contato = valor;
+    if (detLead?.place_id === l.place_id && $("detProx")) {
+      detLead.proximo_contato = $("detProx").value = valor;
+      carregarPrevisaoFollowup(detLead);
+    }
+    atualizar();
+    return true;
+  };
+  if (await mudar("")) aviso(`Follow-up de ${l.nome} cancelado.`, {acao: {rotulo: "Desfazer", fn: () => mudar(antes)}, segundos: 10});
 }
 
 function cartaoTarefa(l, tipo) {
@@ -153,7 +158,7 @@ function cartaoTarefa(l, tipo) {
   if (tipo === "fria") {
     botoesExtra.push(el("button", {
       type: "button", className: "btn suave", title: "Tirar da lista de follow-up",
-      textContent: "Sem retorno", onclick: () => limparRetorno(l),
+      textContent: "Sem retorno", onclick: () => cancelarFollowup(l),
     }));
   }
   return el("article", {className: clsCard},
@@ -161,6 +166,7 @@ function cartaoTarefa(l, tipo) {
       el("button", {className: "nome", textContent: l.nome, title: l.nome, onclick: () => abrirDetalhe(l)}),
       el("span", {className: "sub", textContent: `${cap(l.segmento)} · ${l.cidade}, ${l.uf}`}),
       infoToques && el("span", {className: "tarefa-toques", textContent: infoToques}),
+      l.ia && el("span", {className: "tarefa-obs", textContent: (l.ia.com_voce ? "Com você: " : "Com a IA: ") + l.ia.texto, title: l.ia.texto}),
       l.observacao && el("span", {className: "tarefa-obs", textContent: l.observacao, title: l.observacao}))),
     el("div", {className: "tarefa-meta"},
       auto && el("span", {
@@ -170,8 +176,8 @@ function cartaoTarefa(l, tipo) {
       }),
       !auto && l.proximo_marco != null && el("span", {
         className: "tarefa-marco",
-        title: `Mensagem de retorno configurada para ${l.proximo_marco} dias após a 1ª abordagem`,
-        textContent: `Retorno ${l.proximo_marco}d`,
+        title: `Follow-up configurado para ${l.proximo_marco} dias após a 1ª abordagem`,
+        textContent: `Follow-up ${l.proximo_marco}d`,
       }),
       seletorStatus(l),
       el("span", {className: "tarefa-quando" + clsQuando, textContent: txtQuando})),
@@ -189,24 +195,13 @@ function cartaoTarefa(l, tipo) {
 const ROTULO_SITUACAO = {abordagem: "1ª mensagem", audio: "Áudio", previa: "Prévia", proposta: "Proposta"};
 let mostrarTodosFollowups = false;
 
-async function cancelarFollowup(l, nome) {
-  const antes = l.proximo_contato || "";
-  if (!await salvar(l.place_id, {proximo_contato: ""})) return;
-  l.proximo_contato = "";
-  aviso(`Follow-up automático de ${nome} cancelado.`, {
-    acao: {rotulo: "Desfazer", fn: async () => { if (await salvar(l.place_id, {proximo_contato: antes})) atualizar(); }},
-    segundos: 10,
-  });
-  atualizar();
-}
-
 function etiquetaFollowup(p) {
   if (p.sistema === "situacao") {
     const ordem = p.total > 1 ? ` · ${p.indice}º de ${p.total}` : "";
     return `${ROTULO_SITUACAO[p.situacao] || p.situacao} + ${p.passo}d${ordem}`;
   }
-  if (p.sistema === "marcos") return `Retorno ${p.passo}d`;
-  return "Retorno padrão";
+  if (p.sistema === "marcos") return `1ª mensagem + ${p.passo}d`;
+  return "Follow-up padrão";
 }
 
 function linhaFollowup(p) {
@@ -221,7 +216,7 @@ function linhaFollowup(p) {
     p.vai
       ? el("button", {type: "button", className: "btn suave", textContent: "Cancelar",
           title: "Não mandar este follow-up automático (o lead fica Sem retorno; dá para desfazer)",
-          onclick: () => cancelarFollowup(l, p.nome || l.nome)})
+          onclick: () => cancelarFollowup(l)})
       : el("button", {type: "button", className: "btn suave", textContent: "Biblioteca",
           title: "Criar ou ajustar o modelo de follow-up", onclick: () => irPara("biblioteca")}));
 }
@@ -238,7 +233,7 @@ function blocoFollowups(fu) {
     porDia.get(dia).push(p);
   }
   const dica = !fu.ativo
-    ? `Desligado em Ajustes${fu.pausa ? ` (${MOTIVOS_PAUSA_HOJE[fu.pausa] || fu.pausa})` : ""}: nada disso sai sozinho até você ligar.`
+    ? `Desligado em Configurações${fu.pausa ? ` (${MOTIVOS_PAUSA_HOJE[fu.pausa] || fu.pausa})` : ""}: nada disso sai sozinho até você ligar.`
     : `O que o disparo vai mandar sozinho nos próximos ${fu.dias} dias, se o cliente não responder antes.`;
   return el("section", {className: "bloco-hoje", id: "blocoFollowups"},
     el("div", {className: "bloco-topo"},
@@ -266,7 +261,7 @@ function montarPendencias(p) {
     itens.push([`Campanha "${c.nome}" pausada (${MOTIVOS_PAUSA_HOJE[c.motivo] || c.motivo}).`, "Ver campanha", () => irPara("prospeccao")]);
   }
   if (p.auto_followup_pausa) {
-    itens.push([`Follow-up automático pausado (${MOTIVOS_PAUSA_HOJE[p.auto_followup_pausa] || p.auto_followup_pausa}).`, "Ver ajustes", () => irPara("config")]);
+    itens.push([`Follow-up automático pausado (${MOTIVOS_PAUSA_HOJE[p.auto_followup_pausa] || p.auto_followup_pausa}).`, "Abrir Configurações", () => irPara("config")]);
   }
   if (p.incertos) {
     itens.push([`${p.incertos} ${p.incertos === 1 ? "envio automático" : "envios automáticos"} sem confirmação.`, "Conferir", () => irPara("prospeccao")]);
@@ -298,13 +293,13 @@ function renderizarHoje(d) {
   $("hojeSub").textContent = `${dataExtenso(d.data || hoje)} · ` +
     (totalFazer ? `${totalFazer} ${totalFazer === 1 ? "tarefa para fazer agora" : "tarefas para fazer agora"}`
       : "Tudo em dia por hoje!");
-  $("btnFazerDia").replaceChildren(ico("seta"), filaLista.length ? `Fazer um por um (${filaLista.length})` : "Próximo lead novo");
+  $("btnFazerDia").replaceChildren(ico("seta"), filaLista.length ? `Fazer um por um (${filaLista.length})` : "Próximo novo");
   document.querySelectorAll(".conta-hoje").forEach(e => { e.textContent = totalFazer; e.hidden = !totalFazer; });
 
   $("hFazer").textContent = String(totalFazer);
   const partesFazer = [
     quentesHoje.length && `${quentesHoje.length} ${quentesHoje.length === 1 ? "quente" : "quentes"}`,
-    d.retornos.length && `${d.retornos.length} ${d.retornos.length === 1 ? "retorno" : "retornos"}`,
+    d.retornos.length && `${d.retornos.length} ${d.retornos.length === 1 ? "follow-up" : "follow-ups"}`,
     d.sem_interesse.length && `${d.sem_interesse.length} sem interesse`,
   ].filter(Boolean);
   $("hFazerSub").textContent = partesFazer.length ? partesFazer.join(" · ") : (d.resumo.amanha ? `${d.resumo.amanha} para amanhã` : "Tudo zerado");
@@ -330,7 +325,7 @@ function renderizarHoje(d) {
   const modoFu = [temSituacao && "por situação", marcos.length && marcos.map(x => `${x}d`).join("/")].filter(Boolean).join(" + ") || "padrão";
   const txtFu = disp.auto_followup_ativo
     ? `follow-up auto (${modoFu}${disp.auto_followup_elegiveis ? ` · ${disp.auto_followup_elegiveis} pronto(s)` : ""})`
-    : (marcos.length ? `retornos ${marcos.map(x => `${x}d`).join("/")} (desligado)` : "");
+    : (marcos.length ? "follow-up automático desligado" : "");
   const partesDisp = [
     disp.campanhas_ativas
       ? `${disp.campanhas_ativas} ${disp.campanhas_ativas === 1 ? "campanha ativa" : "campanhas ativas"} · ${disp.pendentes} na fila`
@@ -338,7 +333,6 @@ function renderizarHoje(d) {
     `${disp.enviados_hoje || 0}/${disp.limite_hoje || 0} hoje`,
     txtFu,
   ].filter(Boolean).join(" · ");
-  const sitesTotal = d.resumo.sites_revisar_total || 0;
   const temMin = (d.resumo.min_nota || 0) > 0 || (d.resumo.min_avaliacoes || 0) > 0;
   const qtdNovos = temMin && d.resumo.novos_qualificados != null ? d.resumo.novos_qualificados : (d.resumo.novos_com_zap || 0);
   const txtNovos = temMin ? " qualificados c/ WhatsApp" : " novos c/ WhatsApp";
@@ -352,14 +346,8 @@ function renderizarHoje(d) {
       el("span", {textContent: "· " + partesDisp}),
       el("button", {type: "button", className: "link", textContent: "Prospecção", onclick: () => irPara("prospeccao")})),
     el("div", {className: "hoje-barra-grp"},
-      sitesTotal > 0 && el("button", {
-        type: "button", className: "btn suave",
-        textContent: `Revisar sites (${sitesTotal})`,
-        title: "Abrir fila rápida para decidir quais empresas com site próprio entram no disparo",
-        onclick: () => window.revisarTodosSites ? window.revisarTodosSites() : irPara("prospeccao"),
-      }),
       el("span", {title: tipNovos}, el("b", {textContent: String(qtdNovos)}), txtNovos),
-      el("button", {type: "button", className: "btn", textContent: "Próximo novo", onclick: iniciarFilaNovos})));
+      filaLista.length > 0 && el("button", {type: "button", className: "btn", textContent: "Próximo novo", onclick: iniciarFilaNovos})));
 
   const blocos = [];
   if (d.quentes.length) {
@@ -374,16 +362,16 @@ function renderizarHoje(d) {
     const dicaRet = d.followups?.ativo && (temSituacao || marcos.length)
       ? "Os marcados como Automático saem sozinhos pelo chip; os outros são com você"
       : marcos.length
-      ? `Retornos por dia configurados: ${marcos.map(x => `${x}d`).join(", ")}`
+      ? `Follow-ups configurados: ${marcos.map(x => `${x}d`).join(", ")}`
       : modelosRetorno.length
-        ? `Usando modelo "${modelosRetorno[0].nome}" no WhatsApp`
-        : "Configure retornos de 3, 7, 15 e 30 dias na Biblioteca";
+        ? `Usando "${modelosRetorno[0].nome}" no WhatsApp`
+        : "Crie os follow-ups de 3, 7, 15 e 30 dias na Biblioteca";
     blocos.push(el("section", {className: "bloco-hoje", id: "blocoRetornos"},
       el("div", {className: "bloco-topo"},
         el("h2", {}, el("span", {className: "dot retorno"}), "Follow-ups de hoje"),
         el("span", {className: "qtd", textContent: String(d.retornos.length)}),
         el("span", {className: "dica", textContent: dicaRet}),
-        !marcos.length && !temSituacao && el("button", {type: "button", className: "link", textContent: "Configurar retornos", onclick: () => irPara("biblioteca")})),
+        !marcos.length && !temSituacao && el("button", {type: "button", className: "link", textContent: "Criar follow-ups", onclick: () => irPara("biblioteca")})),
       el("div", {className: "lista-tarefas"}, ...d.retornos.map(l => cartaoTarefa(l, "retorno")))));
   }
   if (d.sem_interesse.length) {
@@ -410,11 +398,11 @@ function renderizarHoje(d) {
       el("h2", {textContent: "Tudo feito por hoje!"}),
       el("p", {
         textContent:
-          (d.resumo.amanha ? `Você já tem ${d.resumo.amanha} ${d.resumo.amanha === 1 ? "retorno agendado" : "retornos agendados"} para amanhã. ` : "") +
+          (d.resumo.amanha ? `Você já tem ${d.resumo.amanha} ${d.resumo.amanha === 1 ? "follow-up agendado" : "follow-ups agendados"} para amanhã. ` : "") +
           (d.resumo.novos_com_zap ? `Tem ${d.resumo.novos_com_zap} leads novos com WhatsApp prontos para prospectar.` : "Faça uma nova busca quando quiser trazer mais empresas."),
       }),
       el("div", {className: "botoes"},
-        d.resumo.novos_com_zap && el("button", {type: "button", className: "btn primario", textContent: "Prospectar próximo novo", onclick: iniciarFilaNovos}),
+        d.resumo.novos_com_zap && el("button", {type: "button", className: "btn primario", textContent: "Próximo novo", onclick: iniciarFilaNovos}),
         el("button", {type: "button", className: "btn", textContent: "Ver todos os leads", onclick: () => irPara("leads")}))));
   }
   const fu = blocoFollowups(d.followups);
@@ -428,7 +416,7 @@ window.carregarHoje = async function carregarHoje() {
     const [d, followups] = await Promise.all([
       fetch("/api/hoje").then(r => r.json()),
       fetch("/api/followups").then(r => r.ok ? r.json() : null).catch(() => null),
-      recarregarModelosRetorno(),
+      recarregarMensagens(),
       carregarAbordados(),
     ]);
     if (pedido !== pedidoHoje) return;
@@ -452,4 +440,3 @@ $("hKpiQuentes").onclick = () => {
 };
 $("hKpiFazer").onclick = () => iniciarFilaHoje();
 $("btnFazerDia").onclick = () => iniciarFilaHoje();
-$("btnNovaBuscaHoje").onclick = () => abrirBusca();

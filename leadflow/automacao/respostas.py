@@ -12,7 +12,7 @@ _DESCADASTRO_RE = re.compile(
     r"nao quero mais(?:\s+receber)?|"
     r"nao mande mais|nao envie mais|nao me mande|nao me envie|"
     r"nao entre mais em contato|nao entrar mais em contato|"
-    r"pare de (?:mandar|enviar|chamar|escrever)|parar de receber|"
+    r"par[ae] de (?:me )?(?:mandar|enviar|chamar|escrever)|parar de receber|"
     r"(?:me )?tir(?:e|a|ar) da lista|tir(?:e|a|ar) meu numero|"
     r"(?:me )?remov(?:a|e|er) da lista|remov(?:a|e|er) meu numero|descadastr(?:ar|e|o)|"
     r"vou bloquear|bloquear esse numero|isso e spam"
@@ -115,6 +115,49 @@ MIDIAS_RESPOSTA = {
 }
 
 
+def registrar_propria(con, telefone: str, texto: str, id_externo: str, *, tipo: str = "texto",
+                      normalizar, instante: datetime) -> dict:
+    """Guarda o que o usuário escreveu direto no celular do chip, só em conversa que o cliente já respondeu.
+
+    É o que faz a IA parar. O eco do que o próprio LeadFlow mandou não conta.
+    """
+    if not isinstance(telefone, str) or not telefone.strip():
+        raise ValueError("Informe o telefone da conversa.")
+    if not isinstance(tipo, str) or (tipo != "texto" and tipo not in MIDIAS_RESPOSTA):
+        raise ValueError("Informe um tipo de mensagem válido.")
+    if not isinstance(texto, str) or (not texto.strip() and tipo == "texto"):
+        raise ValueError("Informe o texto da mensagem.")
+    if not isinstance(id_externo, str) or not id_externo.strip():
+        raise ValueError("Informe um identificador válido da mensagem.")
+    texto, id_externo = texto.strip()[:4000], id_externo.strip()
+    candidatos = _candidatos_telefone(telefone, normalizar)
+    if not candidatos:
+        return {"ok": True, "registrada": False}
+    marcas = ",".join("?" * len(candidatos))
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        if con.execute("SELECT 1 FROM mensagens WHERE id_externo=?", (id_externo,)).fetchone():
+            return {"ok": True, "registrada": False}
+        # O eco pode chegar antes de o n8n confirmar o envio: o item ainda está aberto.
+        for item in con.execute(f"""
+            SELECT tipo, texto FROM fila WHERE destinatario IN ({marcas}) AND automatico=1 AND estado IN ('aberto', 'incerto')
+        """, candidatos):
+            if tipo == "audio" and item["tipo"] == "audio" or (item["texto"] or "").strip()[:4000] == texto != "":
+                return {"ok": True, "registrada": False}
+        conversa = con.execute(f"""
+            SELECT place_id, destinatario FROM mensagens
+            WHERE destinatario IN ({marcas}) AND autor='cliente' AND situacao='recebida' ORDER BY id DESC LIMIT 1
+        """, candidatos).fetchone()
+        if conversa is None:
+            return {"ok": True, "registrada": False}
+        con.execute("""
+            INSERT INTO mensagens (place_id, quando, autor, texto, versao, origem, situacao, canal, tipo, id_externo, destinatario)
+            VALUES (?, ?, 'eu', ?, '', 'celular', 'enviada', 'whatsapp_manual', ?, ?, ?)
+        """, (conversa["place_id"], instante.isoformat(" ", "seconds"), texto or MIDIAS_RESPOSTA[tipo], tipo,
+              id_externo, conversa["destinatario"]))
+    return {"ok": True, "registrada": True}
+
+
 def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = None, *, tipo: str = "texto",
                        normalizar, instante: datetime) -> dict:
     """Registra uma resposta recebida no WhatsApp, promove o lead para Respondeu e trata descadastros."""
@@ -209,7 +252,7 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
             if qtd_hoje >= 3:
                 pausou = est.pausar_automaticas(con, "descadastros")
         else:
-            if status_atual in ("novo", "contatado", "sem interesse"):
+            if status_atual in ("novo", "contatado", "sem interesse", "arquivado"):
                 novo_status = "respondeu"
                 con.execute("UPDATE leads SET status=? WHERE place_id=?", (novo_status, place_id))
                 cfg_prosp.registrar_evento(con, "status", place_id, destinatario,

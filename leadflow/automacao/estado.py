@@ -61,11 +61,11 @@ def marcar_incertos(con, instante: datetime) -> int:
 def _envios_do_chip_hoje(con, instante: datetime) -> int:
     inicio, fim = _limites_do_dia(instante)
     # A exclusão de uma campanha apaga a fila, mas preserva o evento do disparo.
-    # Áudios enviados como resposta a um lead que respondeu não consomem o limite diário de abordagens frias.
+    # Áudios e respostas aprovadas, mandados a quem já respondeu, não consomem o limite diário de abordagens frias.
     return con.execute("""
         SELECT
             (SELECT COUNT(*) FROM fila
-             WHERE automatico=1 AND tipo<>'audio' AND estado IN ('aberto', 'incerto', 'enviado')
+             WHERE automatico=1 AND tipo<>'audio' AND rascunho_id IS NULL AND estado IN ('aberto', 'incerto', 'enviado')
                AND aberto_em>=? AND aberto_em<?)
             + (SELECT COUNT(*) FROM eventos WHERE campanha_id IS NULL AND tipo IN ('abordado', 'retorno')
                AND json_extract(detalhe, '$.reserva_em')>=? AND json_extract(detalhe, '$.reserva_em')<?)
@@ -147,6 +147,7 @@ def estado_automacao(con, instante: datetime) -> dict:
         incertos = con.execute("""
             SELECT f.id AS item_id, l.nome AS empresa, f.destinatario AS telefone, f.texto, f.aberto_em,
                    CASE
+                     WHEN f.rascunho_id IS NOT NULL THEN 'Resposta da IA'
                      WHEN f.tipo='audio' THEN c.nome || ' · Áudio'
                      WHEN c.nome IS NOT NULL THEN c.nome
                      WHEN f.dias_retorno IS NOT NULL THEN 'Follow-up automático · ' || f.dias_retorno || 'd'

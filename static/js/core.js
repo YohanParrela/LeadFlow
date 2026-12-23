@@ -36,13 +36,8 @@ const SEGMENTOS = [
 ];
 const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
 const STATUS = {"novo":"Novo", "contatado":"Contatado", "respondeu":"Respondeu", "interessado":"Interessado",
-                "negociando":"Negociando", "vendido":"Vendido", "sem interesse":"Sem interesse", "descartado":"Descartado"};
+                "negociando":"Negociando", "vendido":"Vendido", "sem interesse":"Sem interesse", "descartado":"Descartado", "arquivado":"Arquivado"};
 const TIPOS = {sem_site:"Sem site", so_rede_social:"Só rede social", site_ruim:"Site ruim"};
-const MSG = `Olá, tudo bem? Me chamo Yohan Parrela, sou desenvolvedor de sites aqui de Bauru.
-
-Conheci a barbearia de vocês pelo Google e tive uma ideia de site profissional que valorizaria o trabalho de vocês, apresentando os serviços e facilitando os agendamentos pelo WhatsApp.
-
-Posso preparar uma demonstração gratuita e enviar aqui para vocês conhecerem, sem compromisso?`;
 const ICO = {
   logo:'<rect x="2" y="13" width="5.5" height="9" rx="2.75" fill="currentColor" stroke="none"/><rect x="9.25" y="7" width="5.5" height="15" rx="2.75" fill="currentColor" stroke="none"/><rect x="16.5" y="2" width="5.5" height="20" rx="2.75" fill="currentColor" stroke="none"/>',
   maleta:'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/>',
@@ -156,7 +151,7 @@ window.setAbrirEmZap = v => { abrirEmZap = v === "web" ? "web" : "desktop"; };
 window.setMinimos = (nota, aval) => {
   minNotaCfg = Number.isFinite(Number(nota)) ? Number(nota) : 4.5;
   minAvalCfg = Number.isInteger(Number(aval)) ? Number(aval) : 50;
-  $("fNotaTxt").textContent = minNotaCfg > 0 ? `Só nota acima de ${String(minNotaCfg).replace(".", ",")}` : "Só nota acima de 4,5";
+  $("fNotaTxt").textContent = `Só nota acima de ${String(minNotaCfg || 4.5).replace(".", ",")}`;
   $("fAvalTxt").textContent = minAvalCfg > 0 ? `Mín. ${minAvalCfg} avaliações` : "Mín. 50 avaliações";
   if ($("bNotaMin")) $("bNotaMin").value = minNotaCfg;
   if ($("bAvalMin")) $("bAvalMin").value = minAvalCfg;
@@ -211,9 +206,6 @@ async function salvar(id, dados) {
   return false;
 }
 
-$("msg").value = localStorage.getItem("msgFixa") || MSG;
-$("msg").oninput = () => localStorage.setItem("msgFixa", $("msg").value);
-
 async function salvarConfig(dados) {
   try {
     const r = await fetch("/api/config", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(dados)});
@@ -239,20 +231,13 @@ async function carregarConfig() {
       $("vendedor").value = cfg.vendedor;
       localStorage.removeItem("vendedor");
     }
+    return cfg;
   } catch { /* sem resposta: fica o valor deste navegador */ }
 }
 let atrasoPerfil;
 $("vendedor").oninput = () => { clearTimeout(atrasoPerfil); atrasoPerfil = setTimeout(() => salvarConfig({vendedor: $("vendedor").value}), 600); };
 
-// renderização e abertura do WhatsApp (aceita objeto lead ou string de número; nunca conta como envio)
-function renderizarModelo(texto, l) {
-  const nota = l.nota != null ? String(l.nota).replace(".", ",") : "";
-  const vals = {
-    empresa: l.nome || "", nome: l.nome || "", segmento: (l.segmento || "").toLowerCase(),
-    cidade: l.cidade || "", nota, avaliacoes: l.avaliacoes != null ? String(l.avaliacoes) : "",
-  };
-  return String(texto || "").replace(/\{([^{}]*)\}/g, (m, k) => (k in vals ? vals[k] : m));
-}
+// abertura do WhatsApp (aceita objeto lead ou string de número; nunca conta como envio)
 function abrirWhatsApp(alvo, texto) {
   if (alvo?.descadastrado) {
     aviso("Este número pediu para não receber mais mensagens.", {erro:true});
@@ -265,7 +250,6 @@ function abrirWhatsApp(alvo, texto) {
   else location.href = `whatsapp://send?phone=${numero}&text=${t}`;
   return true;
 }
-const textoFixo = l => renderizarModelo($("msg").value, l);
 
 // celulares que já receberam abordagem: alerta antes de reabordar outro lead com o mesmo celular
 let abordados = new Set();

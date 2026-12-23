@@ -94,8 +94,17 @@ def executar_busca(segmentos: list[str], uf: str, lista_cidades: list[str], refa
                                  l["tipo"], l["nota"], l["avaliacoes"], l["maps_url"], l["problemas"],
                                  relogio.agora().isoformat(" ", "seconds"), destinatario),
                             )
+                            if not cur.rowcount:
+                                # arquivado que nunca foi abordado volta como novo
+                                novos += con.execute("""
+                                    UPDATE leads SET status='novo' WHERE place_id=? AND status='arquivado' AND ultimo_contato=''
+                                      AND NOT EXISTS (SELECT 1 FROM destinatarios d WHERE d.telefone=leads.destinatario
+                                          AND (d.primeira_abordagem_em IS NOT NULL OR d.contato='negada'))
+                                      AND NOT EXISTS (SELECT 1 FROM mensagens m WHERE m.place_id=leads.place_id)
+                                """, (l["place_id"],)).rowcount
+                                continue
                             novos += cur.rowcount
-                            if cur.rowcount and destinatario:
+                            if destinatario:
                                 con.execute("INSERT OR IGNORE INTO destinatarios (telefone) VALUES (?)", (destinatario,))
                     progresso["novos"] += novos
                     achados += novos

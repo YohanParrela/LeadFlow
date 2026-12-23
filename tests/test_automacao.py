@@ -338,7 +338,7 @@ class TesteAutomacao(BancoCampanhas):
         prospeccao.confirmar_envio(self.con, "a", "Oi de novo", "manual-a")
         previsto = self.previsao()
         self.assertEqual(previsto["motivo"], "sem_cadencia")
-        self.assertIn("Crie um retorno por dia", previsto["texto"])
+        self.assertIn("Crie um follow-up da primeira mensagem", previsto["texto"])
 
     def test_previsao_de_marcos_atrasados_mostra_o_marco_que_vai_sair(self):
         self.lead("a", 1)

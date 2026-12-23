@@ -40,16 +40,6 @@
               }
             },
             {
-              "id": "nao-propria",
-              "leftValue": "={{ $json.body?.data?.key?.fromMe !== true }}",
-              "rightValue": "",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            },
-            {
               "id": "nao-grupo",
               "leftValue": "={{ !String($json.body?.data?.key?.remoteJid || '').endsWith('@g.us') && String($json.body?.data?.key?.remoteJid || '') !== 'status@broadcast' }}",
               "rightValue": "",
@@ -64,7 +54,7 @@
         },
         "options": {}
       },
-      "name": "É mensagem de cliente?",
+      "name": "É mensagem de conversa?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
@@ -101,6 +91,12 @@
               "name": "tipo",
               "value": "={{ (() => { const m = $json.body?.data?.message || {}; const tipos = { audioMessage: 'audio', imageMessage: 'imagem', videoMessage: 'video', documentMessage: 'documento', stickerMessage: 'figurinha' }; return Object.entries(tipos).find(([chave]) => m[chave])?.[1] || 'texto'; })() }}",
               "type": "string"
+            },
+            {
+              "id": "propria",
+              "name": "propria",
+              "value": "={{ $json.body?.data?.key?.fromMe === true }}",
+              "type": "boolean"
             }
           ]
         },
@@ -166,7 +162,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ telefone: $json.telefone, texto: $json.texto, tipo: $json.tipo, id_externo: $json.id_externo || null }) }}"
+        "jsonBody": "={{ JSON.stringify({ telefone: $json.telefone, texto: $json.texto, tipo: $json.tipo, id_externo: $json.id_externo || null, propria: $json.propria === true }) }}"
       },
       "name": "Avisar resposta ao LeadFlow",
       "type": "n8n-nodes-base.httpRequest",
@@ -236,14 +232,14 @@
       "main": [
         [
           {
-            "node": "É mensagem de cliente?",
+            "node": "É mensagem de conversa?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "É mensagem de cliente?": {
+    "É mensagem de conversa?": {
       "main": [
         [
           {

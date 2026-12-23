@@ -20,7 +20,6 @@ async function atualizarBotaoRevisarSites() {
 async function carregarCampanhas() {
   let campanhas;
   try {
-    await garantirFixa().catch(() => {});
     campanhas = await api("/api/campanhas");
   } catch (e) {
     $("pLista").replaceChildren(el("p", {className:"vazio-p erro", textContent:e.message}));
@@ -328,7 +327,7 @@ async function abrirCampanha(c = null) {
 
 function explicarModo() {
   $("cModoSub").textContent = $("cModo").value === "automatico"
-    ? "O chip conectado manda sozinho, nos dias, horários e intervalos de Configurações → Envio automático. Quem responder, você atende pelo celular do chip."
+    ? "O chip conectado manda sozinho, nos dias, horários e intervalos das Configurações. Quem responder, você atende pelo celular do chip."
     : "Você abre cada conversa na Prospecção rápida, envia pelo seu WhatsApp e confirma.";
 }
 $("cModo").onchange = () => { explicarModo(); previaCampanha(); };

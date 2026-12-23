@@ -1,10 +1,10 @@
-"""Migrações versionadas do banco SQLite (PRAGMA user_version = 1..8)."""
+"""Migrações versionadas do banco SQLite (PRAGMA user_version = 1..10)."""
 import sqlite3
 from typing import Callable
 
 from leadflow import vendas
 
-VERSAO_BANCO = 9
+VERSAO_BANCO = 10
 
 ESQUEMA_V1 = """
 ALTER TABLE leads ADD COLUMN destinatario TEXT DEFAULT '';
@@ -208,6 +208,28 @@ CREATE UNIQUE INDEX idx_fila_followup_origem_passo ON fila(followup_origem_id, d
     WHERE followup_origem_id IS NOT NULL
 """
 
+
+# v10: respostas sugeridas pela IA, que só entram na fila depois da aprovação do usuário.
+ESQUEMA_V10 = """
+CREATE TABLE rascunhos (
+  id INTEGER PRIMARY KEY,
+  place_id TEXT NOT NULL REFERENCES leads(place_id),
+  destinatario TEXT NOT NULL,
+  mensagem_id INTEGER NOT NULL UNIQUE REFERENCES mensagens(id),
+  situacao TEXT NOT NULL DEFAULT '',
+  texto TEXT,
+  resumo TEXT NOT NULL DEFAULT '',
+  estado TEXT NOT NULL CHECK (estado IN ('aguardando','aprovado','vencido','chamou')),
+  telegram_id INTEGER,
+  falha_avisada INTEGER NOT NULL DEFAULT 0,
+  criado_em TEXT NOT NULL, decidido_em TEXT
+);
+CREATE INDEX idx_rascunhos_destinatario ON rascunhos(destinatario, estado);
+ALTER TABLE fila ADD COLUMN rascunho_id INTEGER REFERENCES rascunhos(id);
+CREATE UNIQUE INDEX idx_fila_rascunho ON fila(rascunho_id) WHERE rascunho_id IS NOT NULL
+"""
+
+
 def _aplicar_esquema(con: sqlite3.Connection, esquema: str) -> None:
     # executescript confirmaria a transação antes de executar o esquema.
     for instrucao in esquema.strip().rstrip(";").split(";"):
@@ -294,3 +316,9 @@ def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> 
             if con.execute("PRAGMA user_version").fetchone()[0] < 9:
                 _aplicar_esquema(con, ESQUEMA_V9)
                 con.execute("PRAGMA user_version=9")
+    if versao < 10 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 10:
+                _aplicar_esquema(con, ESQUEMA_V10)
+                con.execute("PRAGMA user_version=10")

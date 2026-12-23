@@ -45,6 +45,18 @@ def textos_exemplo(resposta: str) -> dict:
     return {"chamada": chamada, "cartoes": cartoes}
 
 
+def decisao_conversa(resposta: str) -> dict | None:
+    """Lê o JSON da IA que continua a conversa; None se veio fora do formato."""
+    m = re.search(r"\{.*\}", resposta, re.S)
+    try:
+        d = json.loads(m.group(0), strict=False) if m else None  # o texto pode vir com quebra de linha crua
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(d, dict) or not isinstance(d.get("situacao"), str):
+        return None
+    return {c: d[c].strip() if isinstance(d.get(c), str) else "" for c in ("situacao", "texto", "resumo")}
+
+
 def separar_versoes(texto: str) -> list[str]:
     """Divide a resposta da IA nas versões separadas por '---' e tira rótulos que o modelo insista em pôr."""
     partes = (

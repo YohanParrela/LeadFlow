@@ -409,6 +409,8 @@ def _confirmar_envio_fila(con, item, texto, *, canal="whatsapp_manual", id_exter
         etapa, audio_id, modelo_id = "pos_audio", item["audio_id"], None
     elif item["audio_id"] is not None and canal == "evolution":
         etapa = "pedido_audio"
+    elif item["rascunho_id"] is not None:
+        etapa = "resposta_ia"
     resultado = confirmar_envio(
         con, item["place_id"], texto, chave, item["campanha_id"], modelo_id,
         destinatario_original=item["destinatario"], canal=canal, id_externo=id_externo,

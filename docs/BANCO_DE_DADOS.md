@@ -1,4 +1,4 @@
-# Banco de Dados (SQLite v9)
+# Banco de Dados (SQLite v10)
 
 O LeadFlow armazena todo o estado persistente em um único arquivo SQLite local (`dados/leads.db`, ignorado no Git). Áudios ficam em `dados/audios/` e backups em `dados/backups/`. Na inicialização, `db.mover_dados_da_raiz()` move `leads.db` (com `-wal`/`-shm`), `audios/` e `backups/` da raiz antiga para `dados/`, sem sobrescrever nada que já exista lá.
 
@@ -17,7 +17,7 @@ Na inicialização (`leadflow/servidor.py`), `db.fazer_backup(manter=7)` cria `d
 
 ---
 
-## 2. Diagrama Entidade-Relacionamento (v9)
+## 2. Diagrama Entidade-Relacionamento (v10)
 
 ```mermaid
 erDiagram
@@ -103,6 +103,21 @@ erDiagram
         INTEGER dias_retorno
         INTEGER audio_id FK
         INTEGER audio_preparado "0 ou 1"
+        INTEGER rascunho_id FK "UK parcial, só em resposta da IA aprovada"
+    }
+    rascunhos {
+        INTEGER id PK
+        TEXT place_id FK
+        TEXT destinatario
+        INTEGER mensagem_id FK "UK, mensagem do cliente que gerou o rascunho"
+        TEXT situacao
+        TEXT texto "NULL quando só chama o usuário"
+        TEXT resumo
+        TEXT estado "aguardando | aprovado | vencido | chamou"
+        INTEGER telegram_id
+        INTEGER falha_avisada "0 ou 1"
+        TEXT criado_em
+        TEXT decidido_em
     }
     mensagens {
         INTEGER id PK
@@ -179,21 +194,22 @@ passo duas vezes; o maior passo com `estado='enviado'` diz em que ponto da sequ�
 | `7` | Recriação de `fila` adicionando `tipo='audio'`, `audio_id`, `audio_preparado` e atualizando `idx_fila_campanha_dest` para `(campanha_id, destinatario, tipo)`; adiciona `mensagens.etapa`. |
 | `8` | Modelos por situação, referência do envio de origem e checagem de follow-up antes do disparo. Registros antigos conservam a cadência anterior. |
 | `9` | `modelos.dias_situacao` (vários follow-ups por situação); reservas por situação já existentes recebem o passo 3; `idx_fila_followup_origem` vira `idx_fila_followup_origem_passo (followup_origem_id, dias_retorno)`. |
+| `10` | Tabela `rascunhos` (respostas sugeridas pela IA) e `fila.rascunho_id` com índice único parcial `idx_fila_rascunho`: cada rascunho aprovado gera no máximo um envio. |
 
 ---
 
-## 5. Como Adicionar uma Nova Migração (v10+) com Segurança
+## 5. Como Adicionar uma Nova Migração (v11+) com Segurança
 
-1. **Nunca edite `ESQUEMA_V1`..`ESQUEMA_V9`** nem funções de migrações já publicadas.
-2. Crie `ESQUEMA_V10 = """..."""` em `leadflow/migracoes.py` e incremente `VERSAO_BANCO = 10`.
+1. **Nunca edite `ESQUEMA_V1`..`ESQUEMA_V10`** nem funções de migrações já publicadas.
+2. Crie `ESQUEMA_V11 = """..."""` em `leadflow/migracoes.py` e incremente `VERSAO_BANCO = 11`.
 3. Em `migrar()`, adicione um bloco idêntico aos existentes:
    ```python
-   if versao < 10 <= VERSAO_BANCO:
+   if versao < 11 <= VERSAO_BANCO:
        with con:
            con.execute("BEGIN IMMEDIATE")
-           if con.execute("PRAGMA user_version").fetchone()[0] < 9:
-               _aplicar_esquema(con, ESQUEMA_V9)
-               con.execute("PRAGMA user_version=9")
+           if con.execute("PRAGMA user_version").fetchone()[0] < 11:
+               _aplicar_esquema(con, ESQUEMA_V11)
+               con.execute("PRAGMA user_version=11")
    ```
 4. **Atenção:** `_aplicar_esquema()` divide por `;` e executa instrução a instrução dentro da transação `BEGIN IMMEDIATE` (porque `con.executescript()` faria `COMMIT` implícito antes de rodar). Nunca coloque `;` dentro de literais SQL em `ESQUEMA_V*`.
 5. Sempre adicione teste em `tests/test_prospeccao.py` (ou teste do domínio) migrando a partir de um banco da versão anterior e verificando preservação de dados.

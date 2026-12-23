@@ -434,6 +434,8 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
 
             self.assertTrue(automacao.eh_descadastro("Pode me tirar da lista, por favor"))
             self.assertTrue(automacao.eh_descadastro("Pode remover meu número"))
+            self.assertTrue(automacao.eh_descadastro("Para de me mandar mensagem"))
+            self.assertFalse(automacao.eh_descadastro("Tô sem tempo agora"))
             self.assertTrue(automacao.eh_descadastro("Favor me remover da lista"))
             self.assertFalse(automacao.eh_descadastro("Agora não tenho interesse"))
             con.execute("INSERT INTO leads (place_id, nome, segmento, cidade, tipo, nota, avaliacoes, telefone, destinatario, status) "
@@ -878,6 +880,50 @@ class TesteAutomacaoHTTP(BancoCampanhas):
             self.assertEqual(prospeccao.fila.motivo_bloqueio(con, "a"), "status")
         self.assertEqual(self.pedir(navegador, "POST", "/api/leads/a", {"status": "novo"})[0], 200)
         self.assertEqual(len(self.pedir(navegador, "GET", "/api/leads")[1]), 1)
+
+    def test_arquivar_todos_zera_a_lista_sem_liberar_quem_ja_foi_abordado(self):
+        abordado, novo = self.lead("a", 1), self.lead("b", 2)
+        self.lead("v", 3)
+        navegador, auto = self.servidor_navegador(), self.servidor_auto()
+        self.assertEqual(self.pedir(navegador, "POST", "/api/leads/a/enviado",
+                                    {"chave": "chave-abordagem", "texto": "Oi"})[0], 200)
+        with closing(db.conectar()) as con, con:
+            con.execute("UPDATE leads SET status='vendido' WHERE place_id='v'")
+            con.execute("INSERT INTO buscas VALUES ('dentista','Campinas','SP','2026-12-09',2)")
+            modelo = con.execute("INSERT INTO modelos (nome,etapa,texto,criado_em,atualizado_em) "
+                                 "VALUES ('M','abordagem','Oi','x','x')").lastrowid
+            campanha = con.execute("INSERT INTO campanhas (nome,modelo_id,estado,criada_em,atualizada_em) "
+                                   "VALUES ('C',?,'pausada','x','x')", (modelo,)).lastrowid
+            con.execute("INSERT INTO fila (campanha_id,place_id,destinatario,ordem,estado) VALUES (?,'b',?,1,'aberto')",
+                        (campanha, novo))
+        status, erro = self.pedir(navegador, "POST", "/api/arquivar-leads", {})
+        self.assertEqual((status, erro["codigo"]), (409, "item_aberto"))
+        with closing(db.conectar()) as con, con:
+            con.execute("UPDATE fila SET estado='pendente'")
+        self.assertEqual(self.pedir(navegador, "POST", "/api/arquivar-leads", {}), (200, {"ok": True, "arquivados": 2}))
+        self.assertEqual([l["place_id"] for l in self.pedir(navegador, "GET", "/api/leads")[1]], ["v"])
+        self.assertEqual(len(self.pedir(navegador, "GET", "/api/leads?status=arquivado")[1]), 2)
+        resumo = self.pedir(navegador, "GET", "/api/resumo")[1]
+        self.assertEqual((resumo["total"], resumo["hoje"], resumo["status"]), (1, 0, {"vendido": 1, "arquivado": 2}))
+        with closing(db.conectar()) as con:
+            self.assertEqual(con.execute("SELECT estado FROM campanhas").fetchone()[0], "encerrada")
+            self.assertEqual(con.execute("SELECT estado FROM fila").fetchone()[0], "bloqueado")
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM buscas").fetchone()[0], 0)
+        # busca nova: só quem nunca foi abordado volta
+        resposta = {"places": [{"id": "a"}, {"id": "b"}]}
+        anterior = busca.progresso.copy()
+        self.addCleanup(busca.progresso.update, anterior)
+        with mock.patch.object(busca, "chamar_google", return_value=resposta), \
+                mock.patch.object(config, "chave", return_value="teste"):
+            busca.executar_busca(["dentista"], "SP", ["Campinas"])
+        with closing(db.conectar()) as con:
+            self.assertEqual(dict(con.execute("SELECT place_id, status FROM leads").fetchall()),
+                             {"a": "arquivado", "b": "novo", "v": "vendido"})
+            self.assertEqual(prospeccao.fila.motivo_bloqueio(con, "a"), "ja_abordado")
+            self.assertIsNone(prospeccao.fila.motivo_bloqueio(con, "b"))
+        # cliente arquivado que escreve volta para a lista
+        self.assertEqual(self.auto(auto, "resposta", {"telefone": abordado, "texto": "Oi, ainda faz site?"})[0], 200)
+        self.assertEqual([l["place_id"] for l in self.pedir(navegador, "GET", "/api/leads?status=respondeu")[1]], ["a"])
 
     def test_followup_contextual_pelas_rotas_http(self):
         telefone = self.lead("a", 1)

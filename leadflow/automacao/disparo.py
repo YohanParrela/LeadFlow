@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 from leadflow import relogio
 from leadflow.automacao import estado as est
-from leadflow.automacao import followup
+from leadflow.automacao import conversa, followup
 from leadflow.prospeccao import audios
 from leadflow.prospeccao import config as cfg_prosp
 from leadflow.prospeccao import fila, modelos
@@ -147,6 +147,12 @@ def reservar(con, instante: datetime, rng: random.Random, *, contextual: bool = 
             ), c.id
         """, est._limites_do_dia(instante) * 2).fetchall()
         config = cfg_prosp.ler_config(con)
+        # Quem respondeu está esperando: a resposta aprovada não depende de campanha, intervalo nem limite de frios.
+        if config["ia_conversa"] and est.dentro_da_janela(config, instante) and not con.execute(
+                "SELECT 1 FROM fila WHERE automatico=1 AND estado='aberto' LIMIT 1").fetchone():
+            resposta = conversa.reservar_resposta(con, instante)
+            if resposta is not None:
+                return resposta
         followup_ativo = bool(
             config.get("auto_followup_ativo")
             and (modelos.modelos_retorno_agendados(con) or config.get("auto_followup_modelo_id")
@@ -277,7 +283,7 @@ def confirmar(con, item_id: int, chave: str, texto: str, id_externo: str) -> dic
             raise ConflitoProspeccao("audio_indisponivel", "O áudio ainda não foi preparado para envio.")
         if item["followup_origem_id"] is not None and not item["followup_liberado"]:
             raise ConflitoProspeccao("followup_nao_liberado", "O follow-up ainda não foi revalidado para envio.")
-        if item["audio_id"] is not None or item["followup_origem_id"] is not None:
+        if item["audio_id"] is not None or item["followup_origem_id"] is not None or item["rascunho_id"] is not None:
             texto = item["texto"]
         fila._validar_texto_envio(texto)
         return _confirmar(con, item, texto, id_externo)

@@ -1,5 +1,6 @@
 """Inicialização dos servidores HTTP (painel na porta 8000 e disparo automático na porta 8001)."""
 from leadflow import config, db
+from leadflow.http import telegram
 from leadflow.http.automacao_api import iniciar_servidor_auto
 from leadflow.http.base import ServidorLocal
 from leadflow.http.painel import Handler
@@ -23,6 +24,8 @@ def main() -> None:
             else:
                 host, porta = servidor_auto.server_address
                 print(f"Disparo automático ligado em http://{host}:{porta}")
+                if telegram.iniciar():
+                    print("Aprovação pelo Telegram ligada.")
             print(f"LeadFlow rodando em http://127.0.0.1:{config.PORTA}  (Ctrl+C para sair)")
             servidor.serve_forever()
     except KeyboardInterrupt:

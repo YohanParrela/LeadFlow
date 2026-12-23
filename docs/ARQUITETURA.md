@@ -27,7 +27,7 @@ flowchart LR
     Leads --> DB["leadflow.db + migracoes"]
     Prosp --> DB
     Auto --> DB
-    DB --> SQLite[("leads.db (SQLite WAL v9)")]
+    DB --> SQLite[("leads.db (SQLite WAL v10)")]
 ```
 
 ---
@@ -79,6 +79,7 @@ LeadFlow/
 │   ├── automacao/
 │   │   ├── estado.py             # Estado do chip, janelas, incertos, pausas automáticas
 │   │   ├── respostas.py          # Webhook de resposta, descadastro, JID BR e enfileiramento PTT
+│   │   ├── conversa.py           # IA que continua a conversa: regras, rascunhos e reserva da resposta aprovada
 │   │   ├── followup.py           # Quem recebe follow-up, quando e por quê: reserva, revalidação e previsão da tela
 │   │   └── disparo.py            # reservar(), preparar_audio(), confirmar(), falhou(), resolver_incerto()
 │   └── http/
@@ -86,6 +87,7 @@ LeadFlow/
 │       ├── rotas_leads.py        # Rotas /api/leads, /api/buscar, /api/hoje, /api/vendas, /api/ia, /exemplo
 │       ├── rotas_prospeccao.py   # Rotas /api/config, /api/automacao, /api/modelos, /api/audios, /api/campanhas, /api/fila
 │       ├── painel.py             # Handler da porta 8000 (orquestra SPA + rotas)
+│       ├── telegram.py           # Aprovação das respostas da IA por long polling (sem porta aberta)
 │       └── automacao_api.py      # HandlerAuto da porta 8001 + iniciar_servidor_auto()
 ├── n8n/
 │   ├── disparo.json              # Workflow agendado (1 min): conexão -> reserva -> envio -> confirmação

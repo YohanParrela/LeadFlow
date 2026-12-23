@@ -21,6 +21,7 @@ def painel_hoje(con) -> dict:
     com_info = lambda r: (
         fila.ficha_lead(r, classificacao.whatsapp)
         | {"toques": toques.get(r["place_id"], 0)}
+        | {"ia": automacao.conversa.situacao_na_tela(con, r["destinatario"] or "")}
         | modelos.info_retorno_lead(
             con, r["place_id"], r["destinatario"] or "", hoje,
             marcos_frio if r["status"] == "sem interesse" else marcos,
@@ -58,7 +59,8 @@ def painel_hoje(con) -> dict:
     auto = automacao.estado_automacao(con, agora_inst)
     followup_elegiveis = automacao.contar_elegiveis_followup(con, agora_inst)
     sites_revisar_total = con.execute(
-        "SELECT COUNT(*) FROM leads WHERE tipo='site_ruim' AND site_decisao='' AND status NOT IN ('vendido','descartado')"
+        "SELECT COUNT(*) FROM leads WHERE tipo='site_ruim' AND site_decisao='' "
+        f"AND status NOT IN {('vendido', *config.FORA_DA_LISTA)}"
     ).fetchone()[0]
     campanhas_auto = con.execute("""
         SELECT id, nome, estado, pausa_motivo FROM campanhas

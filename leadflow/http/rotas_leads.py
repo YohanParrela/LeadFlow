@@ -209,6 +209,15 @@ def post_leads(handler, url) -> bool:
             return True
         handler.responder(200, {"ok": True})
         return True
+    if url.path == "/api/arquivar-leads":
+        try:
+            with closing(db.conectar()) as con:
+                total = repositorio.arquivar_todos(con)
+        except erros.ConflitoProspeccao as e:
+            handler.erro(409, e.codigo, str(e))
+            return True
+        handler.responder(200, {"ok": True, "arquivados": total})
+        return True
     m = re.fullmatch(r"/api/leads/([^/]+)/enviado", url.path)
     if m:
         d = handler.ler_json()

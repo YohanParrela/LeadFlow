@@ -11,17 +11,18 @@ async function exemploLead() {
   return leadExemplo;
 }
 
-// a mensagem fixa (Configurações, neste navegador) vira o primeiro modelo, uma vez só
-async function garantirFixa() {
-  if (localStorage.getItem("fixaNaBiblioteca")) return;
-  const [ativos, arquivados] = await Promise.all([api("/api/modelos"), api("/api/modelos?arquivados=1")]);
-  if (!ativos.length && !arquivados.length) {
-    try {
-      await api("/api/modelos", {nome:"Mensagem fixa", etapa:"abordagem", texto:$("msg").value});
-      aviso('Sua mensagem fixa agora também está na Biblioteca, como "Mensagem fixa".');
-    } catch (e) { if (e.codigo === "rede") throw e; }
+// a antiga mensagem fixa ficava só neste navegador: vai para a Biblioteca uma vez, sem perder o texto
+async function migrarMensagemFixa() {
+  const texto = (localStorage.getItem("msgFixa") || "").trim();
+  if (texto) {
+    const ativas = await api("/api/modelos?etapa=abordagem");
+    const igual = ativas.find(m => m.texto.trim() === texto);
+    const id = igual?.id ?? (await api("/api/modelos", {nome:`Mensagem do WhatsApp ${dataBr(dataHoje())}`, etapa:"abordagem", texto})).id;
+    if (cfgProsp.modelo_whatsapp_id == null && await salvarConfig({modelo_whatsapp_id: id})) cfgProsp.modelo_whatsapp_id = id;
+    await window.recarregarMensagens();
   }
-  localStorage.setItem("fixaNaBiblioteca", "1");
+  localStorage.removeItem("msgFixa");
+  localStorage.removeItem("fixaNaBiblioteca");
 }
 
 const PASSO_SITUACAO_PADRAO = 3;
@@ -34,52 +35,31 @@ function sugerirPasso(contexto) {
   return [3, 7, 15, 30].find(d => !usados.includes(d)) ?? Math.max(...usados) + 15;
 }
 
-function renderizarSequenciaRetornos(retornosAtivos) {
+// um painel só: a linha da primeira mensagem conta em dias; áudio, prévia e proposta contam do próprio envio
+function renderizarFollowups(ativos) {
   passosPorSituacao = {};
-  const chips = Object.entries(CONTEXTOS_RETORNO).flatMap(([contexto, rotulo]) => {
-    const doCtx = retornosAtivos.filter(m => m.contexto_retorno === contexto)
-      .sort((a, b) => passoSituacao(a) - passoSituacao(b) || a.id - b.id);
+  const chip = (m, dias) => el("button", {type:"button", className:"seq-chip ativo", title:`Editar "${m.nome}"`,
+    textContent: dias == null ? `✓ ${m.nome}` : `✓ ${dias}d`, onclick:() => editarModelo(m)});
+  const novo = (texto, ...args) => el("button", {type:"button", className:"seq-chip", textContent:texto,
+    title:"Criar follow-up", onclick:() => editarModelo(null, "retorno", ...args)});
+  const linhaFu = (rotulo, ...chips) => el("div", {className:"seq-ret"}, el("span", {textContent:rotulo}), ...chips);
+  const daPrimeira = ativos.filter(m => !m.contexto_retorno);
+  const usados = new Set(daPrimeira.map(m => m.dias_retorno));
+  const linhas = [linhaFu("Primeira mensagem",
+    ...daPrimeira.map(m => chip(m, m.dias_retorno)),
+    ...DIAS_RETORNO_PRESETS.filter(d => !usados.has(d)).map(d => novo(`+ ${d}d`, d)),
+    novo("+ Outro dia", ""))];
+  for (const [contexto, rotulo] of Object.entries(CONTEXTOS_RETORNO)) {
+    const doCtx = ativos.filter(m => m.contexto_retorno === contexto).sort((a, b) => passoSituacao(a) - passoSituacao(b) || a.id - b.id);
     passosPorSituacao[contexto] = doCtx.map(passoSituacao);
-    return [
-      ...doCtx.map(m => el("button", {
-        type:"button", className:"seq-chip ativo",
-        title:`Editar "${m.nome}" (sai ${passoSituacao(m)} dias depois, se não responder)`,
-        textContent:`✓ ${rotulo} · ${passoSituacao(m)}d`,
-        onclick:() => editarModelo(m),
-      })),
-      el("button", {
-        type:"button", className:"seq-chip",
-        title: doCtx.length ? `Adicionar mais um follow-up para ${rotulo}` : `Criar o follow-up de ${rotulo}`,
-        textContent:`+ ${rotulo}`,
-        onclick:() => editarModelo(null, "retorno", null, contexto),
-      }),
-    ];
-  });
-  $("bContextos").replaceChildren(el("span", {textContent:"Follow-ups por situação:"}), ...chips);
-  const porDia = new Map();
-  for (const m of retornosAtivos) {
-    if (m.dias_retorno != null && !porDia.has(m.dias_retorno)) porDia.set(m.dias_retorno, m);
+    if (contexto === "abordagem" && !doCtx.length) continue;  // repetiria a linha da primeira mensagem
+    linhas.push(linhaFu(rotulo, ...doCtx.map(m => chip(m, passoSituacao(m))), novo(`+ ${sugerirPasso(contexto)}d`, null, contexto)));
   }
-  const dias = [...new Set([...DIAS_RETORNO_PRESETS, ...porDia.keys()])].sort((a, b) => a - b);
-  $("bSequencia").replaceChildren(
-    el("span", {textContent:"Retornos por dia:"}),
-    ...dias.map(d => {
-      const m = porDia.get(d);
-      return el("button", {
-        type:"button",
-        className:"seq-chip" + (m ? " ativo" : ""),
-        title: m ? `Editar "${m.nome}" (retorno de ${d} dias)` : `Criar mensagem de retorno para ${d} dias`,
-        textContent: m ? `✓ ${d}d` : `+ ${d}d`,
-        onclick: () => m ? editarModelo(m) : editarModelo(null, "retorno", d),
-      });
-    }),
-    el("button", {
-      type:"button", className:"seq-chip",
-      title:"Criar retorno com outro número de dias (ex.: 45, 60)",
-      textContent:"+ Outro dia",
-      onclick: () => editarModelo(null, "retorno", ""),
-    }),
-  );
+  $("bFollowups").replaceChildren(
+    el("h2", {textContent:"Follow-ups"}),
+    el("p", {className:"sub"}, "Saem sozinhos se o cliente não responder, contando os dias depois de cada envio. ",
+      cfgProsp.auto_followup_ativo ? "Ligado." : el("button", {type:"button", className:"link", textContent:"Está desligado: ligar em Configurações", onclick:() => irPara("config")})),
+    ...linhas);
 }
 
 function formatarBytes(n) {
@@ -138,7 +118,6 @@ async function enviarAudioBiblioteca(arquivo) {
     return;
   }
   $("bNovoAudio").disabled = true;
-  $("bNovoAudioSec").disabled = true;
   estado.textContent = `Enviando "${arquivo.name}"…`;
   try {
     const audio = await api(`/api/audios?${new URLSearchParams({arquivo:arquivo.name})}`, arquivo);
@@ -151,11 +130,10 @@ async function enviarAudioBiblioteca(arquivo) {
     aviso(e.message, {erro:true});
   } finally {
     $("bNovoAudio").disabled = false;
-    $("bNovoAudioSec").disabled = false;
   }
 }
 
-$("bNovoAudio").onclick = $("bNovoAudioSec").onclick = () => $("bArquivoAudio").click();
+$("bNovoAudio").onclick = () => $("bArquivoAudio").click();
 $("bArquivoAudio").onchange = () => {
   const arquivo = $("bArquivoAudio").files[0];
   $("bArquivoAudio").value = "";
@@ -163,14 +141,10 @@ $("bArquivoAudio").onchange = () => {
 };
 
 async function carregarBiblioteca() {
-  $("bDia").hidden = $("bEtapa").value !== "retorno";
-  if ($("bEtapa").value !== "retorno") $("bDia").value = "";
   let modelos, retornosAtivos = [], audios = [];
   try {
-    await garantirFixa();
     const q = new URLSearchParams({arquivados:$("bVer").value});
     if ($("bEtapa").value) q.set("etapa", $("bEtapa").value);
-    if ($("bEtapa").value === "retorno" && $("bDia").value) q.set("dias_retorno", $("bDia").value);
     [modelos, retornosAtivos, audios] = await Promise.all([
       api("/api/modelos?" + q),
       api("/api/modelos?etapa=retorno"),
@@ -181,21 +155,23 @@ async function carregarBiblioteca() {
     return;
   }
   renderizarAudiosBiblioteca(audios);
-  renderizarSequenciaRetornos(retornosAtivos);
+  renderizarFollowups(retornosAtivos);
   if (!modelos.length) {
     const arquivadas = $("bVer").value === "1";
     $("bLista").replaceChildren(el("div", {className:"vazio-p"}, ico("livro"),
       el("p", {textContent: arquivadas ? "Nenhuma mensagem arquivada." :
-        "Nenhuma mensagem aqui ainda. Use os botões acima (+ 3d, + 7d, + 15d, + 30d) para montar seus retornos automáticos."}),
+        "Nenhuma mensagem aqui ainda."}),
       !arquivadas && el("button", {className:"btn primario", type:"button", textContent:"Criar mensagem", onclick: () => editarModelo(null, $("bEtapa").value || "abordagem")})));
     return;
   }
+  const ordem = Object.keys(ETAPAS);
+  modelos.sort((a, b) => ordem.indexOf(a.etapa) - ordem.indexOf(b.etapa));
   $("bLista").replaceChildren(...modelos.map(cartaoModelo));
 }
 
 function rotuloEtapaModelo(m) {
-  if (m.contexto_retorno) return `Follow-up · ${CONTEXTOS_RETORNO[m.contexto_retorno]} · ${passoSituacao(m)} dias`;
-  if (m.etapa === "retorno" && m.dias_retorno != null) return `Retorno · ${m.dias_retorno} ${m.dias_retorno === 1 ? "dia" : "dias"}`;
+  if (m.contexto_retorno) return `Follow-up · ${CONTEXTOS_RETORNO[m.contexto_retorno]} · ${plural(passoSituacao(m), "dia", "dias")}`;
+  if (m.etapa === "retorno" && m.dias_retorno != null) return `Follow-up · Primeira mensagem · ${plural(m.dias_retorno, "dia", "dias")}`;
   return ETAPAS[m.etapa] || m.etapa;
 }
 
@@ -203,12 +179,20 @@ function cartaoModelo(m) {
   const uso = !m.usos ? "Ainda não usada em envios confirmados." :
     `Usada em ${plural(m.usos, "envio confirmado", "envios confirmados")}. ` +
     `${plural(m.respostas, "respondeu", "responderam")} (${Math.round(100 * m.respostas / m.usos)}%).`;
+  const abordagem = m.etapa === "abordagem" && !m.arquivado, noZap = abordagem && modeloDoWhatsApp()?.id === m.id;
   return el("article", {className:"cartao-p" + (m.arquivado ? " apagado" : "")},
-    el("div", {className:"topo"}, el("h2", {textContent:m.nome}), el("span", {className:"selo etapa", textContent:rotuloEtapaModelo(m)})),
+    el("div", {className:"topo"}, el("h2", {textContent:m.nome}), el("div", {className:"selos"},
+      noZap && el("span", {className:"selo ativa", textContent:"No botão WhatsApp", title:"É a mensagem que o botão WhatsApp abre para lead Novo"}),
+      el("span", {className:"selo etapa", textContent:rotuloEtapaModelo(m)}))),
     el("p", {className:"texto-m", textContent:m.texto}),
     el("span", {className:"sub", textContent:uso}),
     el("div", {className:"botoes"},
       el("button", {className:"btn", type:"button", textContent:"Editar", ariaLabel:`Editar ${m.nome}`, onclick: () => editarModelo(m)}),
+      abordagem && !noZap && el("button", {className:"btn", type:"button", textContent:"Usar no botão WhatsApp", onclick: async () => {
+        if (!await salvarConfig({modelo_whatsapp_id: m.id})) return;
+        cfgProsp.modelo_whatsapp_id = m.id;
+        carregarBiblioteca();
+      }}),
       el("button", {className:"btn", type:"button", textContent: m.arquivado ? "Restaurar" : "Arquivar",
         ariaLabel:`${m.arquivado ? "Restaurar" : "Arquivar"} ${m.nome}`, onclick: () => arquivarModelo(m, !m.arquivado)})));
 }
@@ -216,7 +200,7 @@ function cartaoModelo(m) {
 async function arquivarModelo(m, arquivar) {
   try { await api(`/api/modelos/${m.id}`, {arquivado:arquivar}); }
   catch (e) { aviso(e.message, {erro:true}); return; }
-  window.recarregarModelosRetorno?.();
+  await window.recarregarMensagens();
   carregarBiblioteca();
   aviso(arquivar ? `"${m.nome}" foi arquivada.` : `"${m.nome}" voltou para as ativas.`,
         {acao:{rotulo:"Desfazer", fn: () => arquivarModelo(m, !arquivar)}});
@@ -225,8 +209,10 @@ async function arquivarModelo(m, arquivar) {
 function sincronizarDiasModelo() {
   const ehRetorno = $("mEtapa").value === "retorno";
   $("mContextoBox").hidden = !ehRetorno;
-  $("mDiasBox").hidden = !ehRetorno || Boolean($("mContexto").value);
-  $("mPassoBox").hidden = !ehRetorno || !$("mContexto").value;
+  $("mDiasBox").hidden = !ehRetorno;
+  // follow-up sem dia ("Geral") e o da primeira mensagem por situação só aparecem para quem já usa
+  $("mGeral").hidden = !(editando?.etapa === "retorno" && !editando.contexto_retorno && editando.dias_retorno == null);
+  $("mContexto").querySelector('[value="abordagem"]').hidden = $("mContexto").value !== "abordagem";
   const val = $("mDias").value.trim();
   $("mDiasChips").querySelectorAll("button[data-dia]").forEach(b => {
     b.setAttribute("aria-pressed", b.dataset.dia === val);
@@ -241,8 +227,8 @@ $("mDias").oninput = sincronizarDiasModelo;
 $("mDiasChips").querySelectorAll("button[data-dia]").forEach(b => {
   b.onclick = () => {
     $("mDias").value = b.dataset.dia;
-    if (!editando && b.dataset.dia && (!$("mNome").value.trim() || /^Retorno \d+ dias?$/.test($("mNome").value.trim()))) {
-      $("mNome").value = `Retorno ${b.dataset.dia} dias`;
+    if (!editando && b.dataset.dia && (!$("mNome").value.trim() || /^Follow-up \d+ dias?$/.test($("mNome").value.trim()))) {
+      $("mNome").value = `Follow-up ${b.dataset.dia} dias`;
     }
     sincronizarDiasModelo();
   };
@@ -253,11 +239,9 @@ function editarModelo(m = null, etapa = "abordagem", diaPreset = null, contexto 
   $("mTitulo").textContent = m ? "Editar mensagem" : "Nova mensagem";
   $("mEtapa").value = m?.etapa || etapa;
   $("mContexto").value = m?.contexto_retorno || contexto;
-  const diaIni = m ? (m.dias_retorno ?? "") : (diaPreset ?? "");
+  const diaIni = m ? (m.contexto_retorno ? passoSituacao(m) : m.dias_retorno ?? "") : contexto ? sugerirPasso(contexto) : (diaPreset ?? "");
   $("mDias").value = diaIni === "" || diaIni == null ? "" : String(diaIni);
-  const passoIni = m ? passoSituacao(m) : contexto ? sugerirPasso(contexto) : PASSO_SITUACAO_PADRAO;
-  $("mPasso").value = String(passoIni);
-  $("mNome").value = m?.nome || (contexto ? `Follow-up · ${CONTEXTOS_RETORNO[contexto]} · ${passoIni}d` : (diaIni ? `Retorno ${diaIni} dias` : ""));
+  $("mNome").value = m?.nome || (contexto ? `Follow-up · ${CONTEXTOS_RETORNO[contexto]} · ${diaIni}d` : (diaIni ? `Follow-up ${diaIni} dias` : ""));
   $("mTexto").value = m?.texto || "";
   $("mErro").textContent = "";
   sincronizarDiasModelo();
@@ -275,7 +259,7 @@ function previaModelo() {
   $("mPrevia").textContent = pronto.trim() ? pronto : "";
   const alertas = [];
   if (desconhecidas.length) alertas.push(`Esta variável não existe: ${desconhecidas.join(", ")}. Use os botões acima do texto.`);
-  if (l && faltando.length) alertas.push(`Este lead não tem ${chaves(faltando)}, então o espaço fica vazio. Na Prospecção rápida o LeadFlow avisa antes de abrir.`);
+  if (l && faltando.length) alertas.push(`Este lead não tem ${chaves(faltando)}, então o espaço fica vazio. Confira o texto antes de enviar.`);
   $("mAlerta").textContent = alertas.join(" ");
   $("mAlerta").hidden = !alertas.length;
 }
@@ -291,31 +275,15 @@ $("mForm").onsubmit = async ev => {
   ev.preventDefault();
   const dados = {nome:$("mNome").value.trim(), etapa:$("mEtapa").value, texto:$("mTexto").value};
   dados.contexto_retorno = dados.etapa === "retorno" ? $("mContexto").value || null : null;
-  if (dados.etapa === "retorno" && !dados.contexto_retorno) {
-    const rawDia = $("mDias").value.trim();
-    if (rawDia) {
-      const n = Number(rawDia);
-      if (!Number.isInteger(n) || n < 1 || n > 365) {
-        $("mErro").textContent = "Informe o dia do retorno como inteiro entre 1 e 365 (ou deixe em branco para Geral).";
-        $("mDias").focus();
-        return;
-      }
-      dados.dias_retorno = n;
-    } else {
-      dados.dias_retorno = null;
-    }
-  } else {
-    dados.dias_retorno = null;
-  }
-  dados.dias_situacao = null;
-  if (dados.contexto_retorno) {
-    const passo = Number($("mPasso").value);
-    if (!Number.isInteger(passo) || passo < 1 || passo > 365) {
+  dados.dias_retorno = dados.dias_situacao = null;
+  if (dados.etapa === "retorno") {
+    const dia = $("mDias").value.trim(), n = Number(dia);
+    if (dia ? !Number.isInteger(n) || n < 1 || n > 365 : $("mGeral").hidden || dados.contexto_retorno) {
       $("mErro").textContent = "Informe em quantos dias o follow-up sai, entre 1 e 365.";
-      $("mPasso").focus();
+      $("mDias").focus();
       return;
     }
-    dados.dias_situacao = passo;
+    if (dia) dados[dados.contexto_retorno ? "dias_situacao" : "dias_retorno"] = n;
   }
   if (!dados.nome) { $("mErro").textContent = "Dê um nome para a mensagem."; $("mNome").focus(); return; }
   if (!dados.texto.trim()) { $("mErro").textContent = "Escreva o texto da mensagem."; $("mTexto").focus(); return; }
@@ -329,10 +297,10 @@ $("mForm").onsubmit = async ev => {
   const depois = aoSalvarModelo;
   $("mDlg").close();
   aviso("Mensagem salva.");
-  window.recarregarModelosRetorno?.();
+  await window.recarregarMensagens();
   if (tela === "biblioteca") carregarBiblioteca();
   if (tela === "config") carregarModelosFollowupAuto();
   depois?.(id, dados.etapa);
 };
 $("bNova").onclick = () => editarModelo();
-$("bEtapa").onchange = $("bDia").onchange = $("bVer").onchange = carregarBiblioteca;
+$("bEtapa").onchange = $("bVer").onchange = carregarBiblioteca;

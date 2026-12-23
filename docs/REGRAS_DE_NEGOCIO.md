@@ -42,9 +42,12 @@ pontos = min(log10(avaliacoes + 1) / log10(301), 1) * 40
 
 ## 2. Ciclo de Vida do Lead (`config.STATUS`)
 
-Valores válidos: `novo`, `contatado`, `respondeu`, `interessado`, `negociando`, `vendido`, `sem interesse`, `descartado`.
+Valores válidos: `novo`, `contatado`, `respondeu`, `interessado`, `negociando`, `vendido`, `sem interesse`, `descartado`, `arquivado`.
 
 **Descartado** = lead tirado da lista (ex.: o Instagram já mostra um site no Linktree). Não é apagado, para a próxima busca não trazê-lo de volta (`INSERT OR IGNORE`). Ele some de `/api/leads` (só aparece com `status=descartado`), dos totais de `/api/resumo` e das revisões de site; o descarte zera `proximo_contato`; sai da fila por `motivo_bloqueio` = `status` (só `novo` entra) e nenhum follow-up cobre esse status. Voltar o status para `novo` recupera o lead.
+
+**Arquivado** = lead guardado para recomeçar a prospecção do zero. Segue as regras do descartado (`config.FORA_DA_LISTA`), com duas diferenças: se o cliente escrever, vira `respondeu` e volta para a lista; se nunca foi abordado e aparecer em uma nova busca, volta como `novo`. O botão **Arquivar todos** (`repositorio.arquivar_todos`) arquiva tudo menos vendidos e descartados, encerra todas as campanhas, bloqueia os itens pendentes da fila e limpa `buscas`, para as mesmas cidades poderem ser buscadas de novo. Mensagens, vendas e `destinatarios.primeira_abordagem_em` ficam, então número já abordado continua bloqueado. É recusado com um envio `aberto`. O status anterior fica no evento `status` com `origem: "arquivar_todos"`.
+
 Leads quentes (`STATUS_QUENTES`): `negociando`, `interessado`, `respondeu`.
 
 Transições automáticas importantes:
@@ -54,6 +57,21 @@ Transições automáticas importantes:
   - Se for **descadastro** (`eh_descadastro()`): grava `destinatarios.contato = 'negada'`, bloqueia itens pendentes (e áudios abertos com `audio_preparado=0`), e se `status != 'vendido'` muda para `sem interesse` com `proximo_contato = ''` ("Sem retorno").
   - Se **não** for descadastro: promove `novo | contatado | sem interesse → respondeu`, puxa `proximo_contato = hoje` (se não for `vendido` e estiver vazio ou no futuro) e bloqueia itens pendentes de `abordagem` desse destinatário.
   - **Classificação pela IA (opcional, `ia_classificar_respostas`, padrão desligado, exige `RIVER_API_KEY`):** quando a resposta de texto deixa o lead em `respondeu`, uma thread em segundo plano (`automacao_api.classificar_resposta`) manda as últimas 12 mensagens para a IA, que devolve `interessado`, `sem_interesse` ou `neutro` (na dúvida, `neutro`). `interessado → interessado`; `sem_interesse → sem interesse` com retorno agendado como na marcação manual; `neutro` ou formato inválido não muda nada. A mudança só é aplicada se o lead continua em `respondeu` e nenhuma mensagem nova chegou ou saiu depois (`respostas.aplicar_classificacao`), e gera evento `status` com `origem: "ia"`. Falha da IA é ignorada: a resposta já ficou registrada. Descadastro continua sendo detectado só pelas palavras-chave.
+  - **IA que continua a conversa (opcional, `ia_conversa`, padrão desligado, exige `RIVER_API_KEY`; no modo com aprovação, também `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`):** substitui a classificação acima quando está ligada. Espera 20 segundos para juntar mensagens seguidas, lê a conversa e devolve uma situação; a ação de cada situação é fixa em `conversa.SITUACOES`:
+    - `dono`, `atendente`, `quem_e`, `explicar`, `robo`, `insistir` e `recusa`: guarda um rascunho (`rascunhos.estado='aguardando'`) e pede aprovação no Telegram, ou aprova sozinha com `ia_sozinha` (**Enviar**, **Corrigir** ou **Eu respondo**). `recusa` também marca `sem interesse`. "É caro", "não dá retorno" e "já tentei" vão para o usuário como `outro`. A IA não oferece ligação.
+    - `insistir`: no primeiro "não" ou objeção do dono ("já tenho Instagram", "já tenho site", "sem tempo", "vou pensar"), oferece mandar a prévia sem compromisso e o status continua `respondeu`. É **uma vez por número**: se uma insistência já saiu, o código troca por `recusa` com texto fixo (`conversa.ENCERRAMENTO`). Toda `recusa` usa esse texto fixo. Pedido para parar é descadastro, nunca insistência.
+    - `preco`, `pediu_exemplo` e `fechar`: marca `interessado`, chama o usuário e não escreve mais nessa conversa. `outro` (reclamação, dúvida, caso incerto) também chama.
+    - `automatica` (robô da empresa): não faz nada.
+    - `dono`: só depois que a pessoa confirma ser o responsável; cumprimento ou "qual o assunto?" é `quem_e`, que diz o que o usuário faz e pergunta se fala com o responsável. A mensagem diz o nome e que o usuário faz sites, mostra uma cena imaginada ("Imagina…") de um cliente do segmento que desiste por causa da situação online, com a nota real quando houver, e oferece montar uma prévia do site. Sai **uma vez por número**: depois dela, nova leitura `dono` vai para o usuário.
+    - `explicar`: quem não entendeu a apresentação ("mas você faz o quê?") recebe uma explicação direta, **uma vez por número**; depois disso a dúvida vai para o usuário. O código troca `quem_e` por `explicar` depois que uma `dono` ou `quem_e` saiu, e o contrário antes disso.
+    - A mensagem de `dono` não diz que falta endereço, telefone ou horário, porque o Google já mostra.
+    - **Conversas antigas:** a IA só escreve quando a primeira mensagem da conversa saiu do disparo automático depois de `ia_conversa` ser ligada (`config.ia_desde`, gravado ao ligar; desligar e religar renova a data). Sem essa data, ou em conversa anterior, manual ou começada pelo cliente, chama o usuário e só atualiza o status, se `ia_classificar_respostas` estiver ligada.
+    - `robo`: texto fixo (`conversa.SOU_ROBO`), que diz ser um assistente virtual. Texto que nega ser robô ou diz ser humano é descartado em qualquer situação, e o usuário é chamado.
+    - A IA também não escreve quando a resposta é áudio ou mídia, quando o lead saiu de `respondeu`, quando há mensagem manual do usuário registrada no LeadFlow depois da primeira resposta, depois de `MAX_RESPOSTAS_IA` (4) mensagens ou quando o texto cita preço, prazo, desconto, garantia, link, exemplo já pronto ou deixa lacuna (`texto_permitido`). Se a IA falhar, tenta mais uma vez; se falhar de novo, chama o usuário.
+    - **Aprovação:** com `ia_sozinha` desligada, nada sai sem o usuário aprovar. Com `ia_sozinha` ligada, a sugestão que passa nas regras fixas é aprovada na hora, sem Telegram. O aprovado entra na `fila` (`tipo='followup'`, `rascunho_id`) e usa a mesma reserva, confirmação e regra de `incerto`. Sai antes dos outros envios, só na janela do chip, sem depender de campanha ativa, intervalo ou limite diário. Se a conversa andou depois da aprovação, o item vira `pulado` (`conversa_andou`) e o usuário é avisado.
+    - **Desligar:** gravar `ia_conversa` ou `ia_sozinha` como falso cancela as respostas que ainda não saíram (`pulado`, `ia_desligada`); religar não as solta.
+    - **Usuário no celular:** o que ele escreve direto no chip chega por `/api/auto/resposta` com `propria: true` e é guardado como `origem='celular'`, só em conversa que o cliente já respondeu. A IA para nessa conversa. O eco dos envios do próprio LeadFlow é ignorado (mesmo `id_externo`, ou mesmo texto de um item `aberto`/`incerto`). Saudação ou ausência automática do WhatsApp Business também conta como mensagem do usuário.
+    - Depois que uma `recusa` saiu, a IA não escreve mais nesse número. A tela Hoje mostra em cada lead quente se a conversa está com a IA ou com o usuário (`conversa.situacao_na_tela`).
 - **Mudança manual para `sem interesse` (`atualizar_lead`):** se o payload não trouxer `proximo_contato` explícito e o lead estiver sem retorno ou vencido, agenda automaticamente via `dias_proximo_followup`. Passar `proximo_contato: ""` explicitamente desativa retornos futuros ("Sem retorno").
 - **Mudança para `vendido` (`atualizar_lead`):** exige `venda` válida no payload ou registro prévio em `vendas`; caso contrário levanta `VendaInvalida("venda_sem_valor")` sem alterar o status.
 
@@ -187,6 +205,8 @@ garante isso.
 - `Sem retorno` (cancelar na tela Hoje ou no detalhe do lead), descadastro, status fora do permitido, nota/avaliações mínimas, limites e pausas do chip impedem o envio.
 
 ### Retornos por dia e modelo padrão (leads sem situação com modelo)
+
+Na Biblioteca, a linha "Primeira mensagem" cria retornos por dia (`dias_retorno`). O modelo por situação `abordagem` e o modelo padrão continuam funcionando para quem já usa, mas a tela não oferece criar novos.
 
 Para envios anteriores ao follow-up por situação, e para situações sem modelo ativo, a automação usa um dos dois modos abaixo.
 

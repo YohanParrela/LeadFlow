@@ -5,7 +5,7 @@ import sqlite3
 from datetime import timedelta
 from typing import Callable
 
-from leadflow import relogio
+from leadflow import config, relogio
 from leadflow.prospeccao import config as cfg_prosp
 from leadflow.prospeccao import fila
 from leadflow.prospeccao.erros import CampanhaInexistente, ConflitoProspeccao
@@ -35,9 +35,9 @@ def todos_sites_para_revisar(con: sqlite3.Connection, normalizar: Callable) -> l
         SELECT f.place_id FROM fila f JOIN campanhas c ON c.id=f.campanha_id
         WHERE c.estado IN ('ativa', 'pausada') AND f.estado='pendente'
     """)}
-    linhas = [dict(r) for r in con.execute("""
+    linhas = [dict(r) for r in con.execute(f"""
         SELECT place_id, nome, cidade, segmento, telefone, tipo, nota, avaliacoes, site_atual, problemas
-        FROM leads WHERE tipo='site_ruim' AND site_decisao='' AND status NOT IN ('vendido','descartado')
+        FROM leads WHERE tipo='site_ruim' AND site_decisao='' AND status NOT IN {('vendido', *config.FORA_DA_LISTA)}
     """)]
     for r in linhas:
         r["prioridade"] = fila.prioridade(r, bool(normalizar(r["telefone"])))

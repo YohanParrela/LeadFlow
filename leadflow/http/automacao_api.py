@@ -3,17 +3,22 @@ import hmac
 import os
 import random
 import threading
+import time
 import urllib.parse
 from contextlib import closing
 from http.server import ThreadingHTTPServer
 
 from leadflow import automacao, config, db, relogio
+from leadflow.http import telegram
 from leadflow.http.base import BaseHandler, ServidorLocal
 from leadflow.ia import cliente as ia_cliente
 from leadflow.ia import prompts as ia_prompts
 from leadflow.leads import classificacao
 from leadflow.prospeccao import config as cfg_prosp
 from leadflow.prospeccao import erros
+
+ESPERA_NOVA_TENTATIVA = 5  # segundos: a River às vezes recusa por excesso de pedidos
+ESPERA_CONVERSA = 20  # segundos: junta as mensagens que o cliente manda em sequência
 
 
 class HandlerAuto(BaseHandler):
@@ -72,13 +77,22 @@ class HandlerAuto(BaseHandler):
         if caminho == "/api/auto/conexao":
             conexao = automacao.registrar_conexao(con, dados.get("estado"), relogio.agora())
             return conexao | {"avisar": bool(conexao["pausou"])}
+        if caminho == "/api/auto/resposta" and dados.get("propria") is True:
+            return automacao.registrar_propria(
+                con, dados.get("telefone"), dados.get("texto"), dados.get("id_externo"),
+                tipo=dados.get("tipo", "texto"), normalizar=classificacao.whatsapp, instante=relogio.agora(),
+            )
         if caminho == "/api/auto/resposta":
             resposta = automacao.registrar_resposta(
                 con, dados.get("telefone"), dados.get("texto"), dados.get("id_externo"),
                 tipo=dados.get("tipo", "texto"), normalizar=classificacao.whatsapp, instante=relogio.agora(),
             )
-            if (resposta.get("status") == "respondeu" and resposta.get("mensagem_id")
-                    and cfg_prosp.ler_config(con)["ia_classificar_respostas"] and config.chave("RIVER_API_KEY")):
+            cfg = cfg_prosp.ler_config(con)
+            if (cfg["ia_conversa"] and resposta.get("mensagem_id") and not resposta["descadastro"]
+                    and config.chave("RIVER_API_KEY") and (cfg["ia_sozinha"] or telegram.configurado())):
+                iniciar_conversa(resposta["place_id"], resposta["mensagem_id"])
+            elif (resposta.get("status") == "respondeu" and resposta.get("mensagem_id")
+                    and cfg["ia_classificar_respostas"] and config.chave("RIVER_API_KEY")):
                 iniciar_classificacao(resposta["place_id"], resposta["mensagem_id"])
             return resposta
         item_id, chave_envio = dados.get("item_id"), dados.get("chave")
@@ -114,6 +128,58 @@ def classificar_resposta(place_id: str, mensagem_id: int) -> str | None:
 def iniciar_classificacao(place_id: str, mensagem_id: int) -> None:
     """Roda em segundo plano para o n8n não esperar a IA."""
     threading.Thread(target=classificar_resposta, args=(place_id, mensagem_id), daemon=True).start()
+
+
+def continuar_conversa(place_id: str, mensagem_id: int) -> int | None:
+    """Lê a resposta, atualiza o status e deixa a sugestão ou o aviso pronto para o Telegram."""
+    with closing(db.conectar()) as con:
+        plano = automacao.conversa.preparar(con, place_id, mensagem_id)
+        cfg = cfg_prosp.ler_config(con)
+    vendedor = cfg["vendedor"]
+    if plano is None:
+        return None
+    if plano.get("antiga") and cfg["ia_classificar_respostas"]:
+        classificar_resposta(place_id, mensagem_id)  # a IA não escreve, mas o status continua sendo atualizado
+    if "chamar" in plano:
+        d = {"acao": "chamar", "situacao": "", "classe": None, "texto": None, "resumo": plano["chamar"]}
+    else:
+        pedido = ia_prompts.prompt_conversa(plano["lead"], plano["historico"], vendedor,
+                                            plano["ja_insistiu"], plano["ja_apresentou"],
+                                            plano["ja_disse"], plano["ja_explicou"])
+        decisao = None
+        for tentativa in range(2):
+            if tentativa:
+                time.sleep(ESPERA_NOVA_TENTATIVA)
+            try:
+                decisao = ia_cliente.decisao_conversa(ia_cliente.perguntar_ia(pedido))
+            except Exception as e:  # sem a IA, o usuário ainda precisa saber que o cliente respondeu
+                print(f"A IA não respondeu: {type(e).__name__}")
+            if decisao:
+                break
+        d = automacao.conversa.interpretar(decisao, plano["ja_insistiu"], plano["ja_apresentou"],
+                                             plano["ja_disse"], plano["ja_explicou"])
+    classe, acao = d.pop("classe"), d["acao"]
+    with closing(db.conectar()) as con:
+        if classe:
+            automacao.aplicar_classificacao(con, place_id, mensagem_id, classe, relogio.agora())
+        if acao == "ignorar":
+            return None
+        rascunho = automacao.conversa.registrar(con, place_id, mensagem_id, relogio.agora(), **d)
+        cfg = cfg_prosp.ler_config(con)
+        if rascunho and acao == "responder" and cfg["ia_conversa"] and cfg["ia_sozinha"]:
+            automacao.conversa.aprovar(con, rascunho, relogio.agora())
+        return rascunho
+
+
+def iniciar_conversa(place_id: str, mensagem_id: int) -> None:
+    # shortcut: a espera fica na memória; se o LeadFlow reiniciar nesses segundos, o lead fica só na tela Hoje.
+    def rodar():
+        time.sleep(ESPERA_CONVERSA)
+        try:
+            continuar_conversa(place_id, mensagem_id)
+        except Exception as e:
+            print(f"Não foi possível continuar a conversa: {e}")
+    threading.Thread(target=rodar, daemon=True).start()
 
 
 def iniciar_servidor_auto() -> ThreadingHTTPServer | None:
