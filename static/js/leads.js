@@ -122,10 +122,10 @@ async function carregarResumo() {
     !vs.length
       ? el("p", {className:"vazio-conv", textContent:"Ainda não há mensagens registradas. Elas passam a contar a partir de agora."})
       : el("table", {className:"tab-versoes"},
-          el("thead", {}, el("tr", {}, ...["Mensagem", "Enviadas", "Responderam", "Taxa"].map(t => el("th", {textContent:t})))),
+          el("thead", {}, el("tr", {}, ...["Mensagem", "Enviadas", "Pessoas responderam", "Interessados"].map(t => el("th", {textContent:t})))),
           el("tbody", {}, ...vs.map(([v, n]) => el("tr", {},
             el("td", {textContent:v}), el("td", {textContent:n.enviadas}),
-            el("td", {textContent:n.respostas}), el("td", {textContent:Math.round(100 * n.respostas / n.enviadas) + "%"}))))),
+            ...[n.respostas, n.interessados].map(q => el("td", {textContent:`${q} (${Math.round(100 * q / n.enviadas)}%)`})))))),
   );
 }
 

@@ -219,6 +219,25 @@ class TesteConversa(BancoCampanhas):
         self.assertEqual(conversa.interpretar(d)["texto"], texto)
         self.assertEqual(conversa.interpretar(d, ja_disse=True)["texto"], "Imagina um cara...")
 
+    def test_primeira_mensagem_que_ja_se_apresenta_nao_repete(self):
+        prospeccao.editar_modelo(self.con, self.modelo, {"texto": "Oi! Aqui é o Yohan, eu faço sites. Falo com o responsável?"})
+        id = self.continuar(self.respondeu("Sou eu"), ia("dono", "Aqui é o Yohan, eu faço sites para barbearias. Imagina um cara..."))
+        self.assertIn("Já disse o que faz: sim", self.pedido.call_args.args[0][1]["content"])
+        self.assertEqual(self.rascunho(id)["texto"], "Imagina um cara...")
+
+    def test_so_cumprimento_depois_de_se_apresentar_pergunta_pelo_dono(self):
+        for texto, sim in (("Bom dia, tudo bem? 😊", True), ("Olá! Em que posso ajudar?", True), ("Oi", True),
+                           ("Sim", False), ("Oi, quem é?", False), ("Sobre o que seria?", False), ("😊", False)):
+            with self.subTest(texto=texto):
+                self.assertEqual(conversa._so_cumprimento(texto), sim)
+        prospeccao.editar_modelo(self.con, self.modelo, {"texto": "Oi! Aqui é o Yohan, eu faço sites. Falo com o responsável?"})
+        id = self.continuar(self.respondeu("Bom dia"), ia("explicar", "Bom dia! Aqui é o Yohan, eu faço sites."))
+        self.assertEqual((self.rascunho(id)["situacao"], self.rascunho(id)["texto"]), ("quem_e", conversa.CONFIRMAR_DONO))
+        conversa.aprovar(self.con, id, self.instante)
+        self.confirmar(self.reservar(), "ia-1")
+        id = self.continuar(self.responder("5514999990001", "Como funciona?", "r2"), ia("explicar", "É uma página de vocês."))
+        self.assertEqual((self.rascunho(id)["situacao"], self.rascunho(id)["estado"]), ("explicar", "aguardando"))
+
     def test_quem_e_repetido_vira_explicacao(self):
         id = self.continuar(self.respondeu("Quem é?"), ia("quem_e", "Eu faço sites."))
         self.assertEqual(self.rascunho(id)["situacao"], "quem_e")

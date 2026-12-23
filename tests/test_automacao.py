@@ -767,6 +767,29 @@ class TesteAutomacao(BancoCampanhas):
         self.avancar()
         self.assertEqual(self.reservar(), {"nada": True, "motivo": "vazia"})
 
+    def test_compara_versoes_sem_contar_resposta_automatica(self):
+        prospeccao.editar_modelo(self.con, self.modelo, {"texto": "Oi, {empresa}?\n---\nFaço sites, {empresa}."})
+        telefones = [self.lead(p, i) for i, p in enumerate("abc", 1)]
+        self.campanha()
+        escolhas = iter(["Oi, {empresa}?", "Faço sites, {empresa}.", "Faço sites, {empresa}."])
+        with mock.patch.object(prospeccao.modelos, "escolher_versao", side_effect=lambda *_: next(escolhas)):
+            enviados = []
+            for i in range(3):
+                reserva = self.reservar()
+                self.confirmar(reserva, f"msg-{i}")
+                enviados.append(reserva["telefone"])
+                self.instante += timedelta(seconds=5 if i == 1 else 60)
+                self.responder(reserva["telefone"], "Olá! Já vamos te atender.", f"resp-{i}")
+                self.avancar(20)
+        self.assertCountEqual(enviados, telefones)
+        self.assertEqual(repositorio.resultado_versoes(self.con), {
+            "Oi, {empresa}?": {"enviadas": 1, "respostas": 1, "interessados": 0},
+            "Faço sites, {empresa}.": {"enviadas": 2, "respostas": 1, "interessados": 0},
+        })
+        self.responder(enviados[1], "Aqui é o dono, pode falar", "resp-tarde")
+        self.assertEqual(repositorio.resultado_versoes(self.con)["Faço sites, {empresa}."]["respostas"], 2)
+        self.assertEqual(prospeccao.modelos.versao_enviada(self.con, self.modelo, "a", "Texto editado"), "")
+
     def test_reservar_alterna_campanhas(self):
         for numero, cidade in enumerate(("Bauru", "Bauru", "Jaú", "Jaú"), 1):
             self.lead(str(numero), numero, cidade=cidade)

@@ -664,9 +664,12 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             self.assertEqual([(m["texto"], m["origem"], m["situacao"]) for m in historico],
                              [("Olá A", "assistente", "nao_confirmada"), ("Olá A", "assistente", "enviada"),
                               ("quanto custa?", "cliente", "recebida"), ("R$ 600", "assistente", "nao_confirmada")])
-            self.assertEqual(repositorio.resultado_versoes(con), {"Curta e direta": {"enviadas": 2, "respostas": 1}})
+            self.assertEqual(repositorio.resultado_versoes(con), {"Curta e direta": {"enviadas": 2, "respostas": 1, "interessados": 0}})
             repositorio.atualizar_lead(con, "b", {"status": "negociando"})
-            self.assertEqual(repositorio.resumo(con)["versoes"]["Curta e direta"]["respostas"], 2)
+            self.assertEqual(repositorio.resumo(con)["versoes"]["Curta e direta"],
+                             {"enviadas": 2, "respostas": 2, "interessados": 1})
+            repositorio.atualizar_lead(con, "b", {"status": "arquivado"})
+            self.assertEqual(repositorio.resumo(con)["versoes"]["Curta e direta"]["interessados"], 1)
             montar = ia_prompts.montar_prompt(self.lead(), "resposta", "e o prazo?", "", repositorio.mensagens_do_lead(con, "a"))
             self.assertIn("Cliente: quanto custa?\nProfissional: R$ 600", montar[1]["content"])
             self.assertNotIn("Conversa até agora", ia_prompts.montar_prompt(self.lead(), "mensagem", "", "", [eu("x")])[1]["content"])

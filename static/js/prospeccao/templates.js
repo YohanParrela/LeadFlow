@@ -52,7 +52,7 @@ $("telaBiblio").innerHTML = `
   </section>
   <section class="cartao" aria-label="Qual mensagem responde mais">
     <h2>Qual mensagem responde mais</h2>
-    <p class="sub">Conta só primeira mensagem com envio confirmado, e quem respondeu ou foi para Negociando ou Vendido.</p>
+    <p class="sub">Para comparar duas mensagens, escreva as duas no mesmo modelo, separadas por uma linha com ---. Cada lead recebe uma, no sorteio. Resposta automática (até 15 segundos) não conta. Espere umas 100 de cada antes de escolher.</p>
     <div id="versoes"></div>
   </section>`;
 document.querySelectorAll("[data-ir]").forEach(b => b.onclick = () => irPara(b.dataset.ir));

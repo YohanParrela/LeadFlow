@@ -130,6 +130,15 @@ def escolher_versao(texto: str, rng: random.Random) -> str:
     return rng.choice(versoes) if versoes else ""
 
 
+def versao_enviada(con: sqlite3.Connection, modelo_id: int | None, place_id: str, texto: str) -> str:
+    """Qual versão do modelo gerou este texto, para comparar os resultados ('' se foi editado)."""
+    modelo = con.execute("SELECT texto FROM modelos WHERE id=?", (modelo_id,)).fetchone()
+    lead = con.execute("SELECT nome, segmento, cidade, nota, avaliacoes FROM leads WHERE place_id=?", (place_id,)).fetchone()
+    if modelo is None or lead is None:
+        return ""
+    return next((v[:200] for v in versoes_modelo(modelo[0]) if renderizar(v, lead)[0].strip() == texto.strip()), "")
+
+
 def renderizar(texto: str, lead: Mapping) -> tuple[str, list[str]]:
     lead = dict(lead)
     nome = lead.get("nome")

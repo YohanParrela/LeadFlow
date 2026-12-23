@@ -413,6 +413,7 @@ def _confirmar_envio_fila(con, item, texto, *, canal="whatsapp_manual", id_exter
         etapa = "resposta_ia"
     resultado = confirmar_envio(
         con, item["place_id"], texto, chave, item["campanha_id"], modelo_id,
+        modelos.versao_enviada(con, modelo_id, item["place_id"], texto) if item["tipo"] == "abordagem" else "",
         destinatario_original=item["destinatario"], canal=canal, id_externo=id_externo,
         reserva_em=item["aberto_em"] if item["automatico"] else None,
         dias_retorno=item["dias_retorno"], etapa=etapa, audio_id=audio_id,

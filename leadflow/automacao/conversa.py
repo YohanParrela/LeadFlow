@@ -8,11 +8,15 @@ import secrets
 from datetime import datetime
 
 from leadflow.automacao import estado as est
+from leadflow.automacao import respostas
 from leadflow.prospeccao.erros import ConflitoProspeccao
 
 MAX_RESPOSTAS_IA = 4
 LIMITE_TEXTO = 1000
 ENCERRAMENTO = "Tudo bem, obrigado pelo retorno."
+# Fixo porque a IA repetia "Aqui é o Fulano, faço sites" para quem tinha acabado de ler isso.
+CONFIRMAR_DONO = "Tudo bem! É você quem cuida dessa parte de site por aí?"
+PALAVRAS_CUMPRIMENTO = set("oi ola opa bom boa dia tarde noite tudo bem e vc voce como vai em no o que posso podemos ajudar te lhe".split())
 # Fixo porque a IA já respondeu, a quem perguntou se era robô, que quem falava era o profissional.
 SOU_ROBO = ("Sou um assistente virtual e respondo as primeiras mensagens por aqui. "
             "Prefere falar direto com o responsável pelos sites?")
@@ -53,6 +57,11 @@ def _chegou_outra(con, destinatario: str, mensagem_id: int) -> bool:
 def _contato_negado(con, destinatario: str) -> bool:
     return con.execute("SELECT 1 FROM destinatarios WHERE telefone=? AND contato='negada'",
                        (destinatario,)).fetchone() is not None
+
+
+def _so_cumprimento(texto: str) -> bool:
+    palavras = re.findall(r"\w+", respostas._sem_acentos(texto))
+    return bool(palavras) and set(palavras) <= PALAVRAS_CUMPRIMENTO
 
 
 def preparar(con, place_id: str, mensagem_id: int) -> dict | None:
@@ -109,18 +118,23 @@ def preparar(con, place_id: str, mensagem_id: int) -> dict | None:
             ORDER BY id DESC LIMIT 12
         ) ORDER BY id
     """, (destinatario, place_id, mensagem_id)).fetchall()
+    abertura = " ".join(m["texto"] for m in historico if m["autor"] == "cliente")
     return {"lead": dict(lead), "historico": [dict(m) for m in historico],
             "ja_apresentou": "dono" in ja_enviou, "ja_insistiu": "insistir" in ja_enviou,
-            "ja_disse": bool(ja_enviou & {"dono", "quem_e"}), "ja_explicou": "explicar" in ja_enviou}
+            "ja_disse": bool(ja_enviou & {"dono", "quem_e"}) or any(
+                m["autor"] == "eu" and re.search(r"\bfaço sites\b", m["texto"], re.I) for m in historico), "ja_explicou": "explicar" in ja_enviou,
+            "cumprimentou": not ja_enviou and _so_cumprimento(abertura)}
 
 
 def interpretar(decisao: dict | None, ja_insistiu: bool = False, ja_apresentou: bool = False,
-                ja_disse: bool = False, ja_explicou: bool = False) -> dict:
+                ja_disse: bool = False, ja_explicou: bool = False, cumprimentou: bool = False) -> dict:
     """Aplica as regras fixas ao que a IA devolveu: {acao, situacao, classe, texto, resumo}."""
     d = decisao or {}
     situacao = d.get("situacao") if d.get("situacao") in SITUACOES else "outro"
     texto, resumo = d.get("texto") or "", d.get("resumo") or ""
-    if situacao in ("quem_e", "explicar"):  # a mesma dúvida, antes ou depois de dizer o que faz
+    if cumprimentou and ja_disse and situacao in ("quem_e", "explicar", "outro"):
+        situacao, texto = "quem_e", CONFIRMAR_DONO
+    elif situacao in ("quem_e", "explicar"):  # a mesma dúvida, antes ou depois de dizer o que faz
         situacao = "explicar" if ja_disse or ja_apresentou else "quem_e"
     # No segundo "não" a conversa acaba. A despedida é fixa: a IA já errou o nome e tentou perguntar de novo.
     if situacao == "insistir" and ja_insistiu or situacao == "recusa":

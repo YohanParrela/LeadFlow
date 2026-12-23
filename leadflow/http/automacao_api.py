@@ -157,7 +157,7 @@ def continuar_conversa(place_id: str, mensagem_id: int) -> int | None:
             if decisao:
                 break
         d = automacao.conversa.interpretar(decisao, plano["ja_insistiu"], plano["ja_apresentou"],
-                                             plano["ja_disse"], plano["ja_explicou"])
+                                             plano["ja_disse"], plano["ja_explicou"], plano["cumprimentou"])
     classe, acao = d.pop("classe"), d["acao"]
     with closing(db.conectar()) as con:
         if classe:

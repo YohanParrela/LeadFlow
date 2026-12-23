@@ -1,11 +1,14 @@
 """Consultas e atualização de leads, histórico de mensagens, resumo e taxa de resposta por versão."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from leadflow import config, relogio, vendas
 from leadflow.leads import classificacao
 from leadflow.prospeccao import config as cfg_prosp
 from leadflow.prospeccao import fila
 from leadflow.prospeccao.erros import ConflitoProspeccao
+
+
+SEGUNDOS_RESPOSTA_AUTOMATICA = 15
 
 
 class ProximoContatoInvalido(ValueError):
@@ -84,11 +87,19 @@ def filtrar_leads(con, q: dict, *, limite: int | None = 2000) -> list[dict]:
     return leads[:limite]
 
 
+def _resposta_automatica(enviada: str, recebida: str) -> bool:
+    espera = datetime.fromisoformat(recebida) - datetime.fromisoformat(enviada)
+    return espera <= timedelta(seconds=SEGUNDOS_RESPOSTA_AUTOMATICA)
+
+
 def resultado_versoes(con) -> dict:
-    """Por versão da primeira mensagem enviada: quantos leads receberam e quantos responderam ou avançaram."""
-    primeira, respondeu = {}, set()
+    """Por versão da primeira mensagem enviada: quantos receberam, quantas pessoas responderam e quantas se interessaram.
+
+    shortcut: resposta automática é a que chega em até 15 s; as mais lentas ainda contam como pessoa.
+    """
+    primeira, enviada_em, respondeu = {}, {}, set()
     for m in con.execute("""
-        SELECT place_id, autor, versao FROM mensagens
+        SELECT place_id, autor, versao, canal, quando FROM mensagens
         WHERE (autor='eu' AND situacao='enviada') OR (autor='cliente' AND situacao='recebida')
         ORDER BY id
     """):
@@ -96,15 +107,23 @@ def resultado_versoes(con) -> dict:
         if pid not in primeira:
             # histórico que começa pelo cliente: o primeiro contato foi antes do registro, não entra na conta
             primeira[pid] = (m["versao"] or "Outra") if m["autor"] == "eu" else None
-        elif m["autor"] == "cliente":
+            enviada_em[pid] = m["quando"]
+        elif m["autor"] == "cliente" and not (m["canal"] == "evolution" and _resposta_automatica(enviada_em[pid], m["quando"])):
             respondeu.add(pid)
     avancou = {r[0] for r in con.execute("SELECT place_id FROM leads WHERE status IN ('negociando','vendido')")}
+    # o evento guarda o interesse mesmo depois de arquivar ou mudar o status
+    interessou = {r[0] for r in con.execute("""
+        SELECT place_id FROM leads WHERE status IN ('interessado','negociando','vendido')
+        UNION SELECT place_id FROM eventos
+        WHERE tipo='status' AND json_extract(detalhe, '$.para') IN ('interessado','negociando','vendido')
+    """)}
     total = {}
     for pid, versao in primeira.items():
         if versao:
-            t = total.setdefault(versao, {"enviadas": 0, "respostas": 0})
+            t = total.setdefault(versao, {"enviadas": 0, "respostas": 0, "interessados": 0})
             t["enviadas"] += 1
             t["respostas"] += pid in respondeu or pid in avancou
+            t["interessados"] += pid in interessou
     return total
 
 
