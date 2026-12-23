@@ -62,9 +62,36 @@ def baixar(url: str, timeout: int = 10) -> tuple[str, str]:
 
 
 def checar_site(url: str, timeout: int = 10) -> list[str]:
-    """Lista de problemas do site; vazia = site ok ou inconclusivo."""
+    """Lista de problemas do site; vazia = site ok ou inconclusivo.
+
+    Só diz "fora do ar" depois de três tentativas: há site que falha às vezes ou só abre com (ou sem) "www".
+    """
+    url = url if "//" in url else "http://" + url
+    outro = re.sub(r"//(www\.)?", lambda m: "//" if m[1] else "//www.", url, count=1, flags=re.I)
+    for tentativa in (url, outro, url):
+        problemas = _tentar_site(tentativa, timeout)
+        if not problemas or not problemas[0].startswith("fora do ar"):
+            break
+    return problemas
+
+
+def _abre_com_https(url: str, timeout: int) -> bool:
+    """O navegador tenta o endereço seguro primeiro: se ele abre, o visitante não vê aviso nenhum."""
     try:
-        return analisar_html(*baixar(url, timeout))
+        pedido = urllib.request.Request(re.sub(r"^http:", "https:", url, flags=re.I), headers=config.NAVEGADOR)
+        with urllib.request.urlopen(pedido, timeout=timeout) as r:
+            return r.geturl().lower().startswith("https://")
+    except (ValueError, OSError, http.client.HTTPException):
+        return False
+
+
+def _tentar_site(url: str, timeout: int) -> list[str]:
+    try:
+        url_final, html_texto = baixar(url, timeout)
+        problemas = analisar_html(url_final, html_texto)
+        if "sem HTTPS" in problemas and _abre_com_https(url_final, timeout):
+            problemas.remove("sem HTTPS")
+        return problemas
     except urllib.error.HTTPError as e:
         e.close()
         # 401/403/429/503 costumam ser bloqueio anti-robô, não site quebrado

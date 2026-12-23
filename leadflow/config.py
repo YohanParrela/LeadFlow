@@ -16,7 +16,7 @@ CAMPOS = ",".join([
 ])
 
 REDES_SOCIAIS = (
-    "instagram.com", "facebook.com", "fb.com", "wa.me", "whatsapp.com", "linktr.ee",
+    "instagram.com", "facebook.com", "fb.com", "fb.me", "wa.me", "whatsapp.com", "linktr.ee",
     "linkin.bio", "beacons.ai", "business.site", "tiktok.com", "bio.link", "taplink.cc", "taplink.at",
 )
 PLATAFORMAS_GRATIS = (

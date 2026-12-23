@@ -38,6 +38,7 @@ class Testes(unittest.TestCase):
         self.assertEqual(classificar("https://padaria.business.site/"), "so_rede_social")
         self.assertEqual(classificar("instagram.com/x"), "so_rede_social")
         self.assertEqual(classificar("https://www.instagram.com:443/padaria"), "so_rede_social")
+        self.assertEqual(classificar("http://fb.me/padaria"), "so_rede_social")
         self.assertEqual(classificar("https://www.padariadoze.com.br"), "tem_site")
         self.assertEqual(classificar("https://notinstagram.com.br"), "tem_site")
 
@@ -110,6 +111,44 @@ class TesteChecarSite(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+    def com_respostas(self, url, respostas):
+        """Roda checar_site com uma resposta por tentativa; devolve o resultado e os endereços tentados."""
+        ok = ("https://x.com.br/", '<meta name="viewport" content="x">')
+        respostas = [ok if r == "ok" else r for r in respostas]
+        with mock.patch.object(classificacao, "baixar", side_effect=respostas) as baixar:
+            return checar_site(url), [c.args[0] for c in baixar.call_args_list]
+
+    def test_so_diz_fora_do_ar_depois_de_tentar_com_e_sem_www_e_repetir(self):
+        erro = OSError("caiu")
+        com, sem = "https://www.x.com.br/a?b=1", "https://x.com.br/a?b=1"
+        self.assertEqual(self.com_respostas(sem, [erro, "ok"]), ([], [sem, com]))
+        self.assertEqual(self.com_respostas(com, [erro, "ok"]), ([], [com, sem]))
+        self.assertEqual(self.com_respostas(com, [erro, erro, "ok"]), ([], [com, sem, com]))
+        self.assertEqual(self.com_respostas("x.com.br", [erro, erro, erro]),
+                         (["fora do ar"], ["http://x.com.br", "http://www.x.com.br", "http://x.com.br"]))
+        self.assertEqual(self.com_respostas("http://[ruim", [ValueError("x")] * 3)[0], ["fora do ar"])
+
+
+    def test_sem_https_so_quando_o_endereco_seguro_nao_abre(self):
+        pagina = ("http://x.com.br/", '<meta name="viewport" content="x">')
+
+        def testar(seguro):
+            with mock.patch.object(classificacao, "baixar", return_value=pagina), \
+                    mock.patch.object(classificacao.urllib.request, "urlopen", **seguro) as abrir:
+                problemas = checar_site("http://x.com.br/")
+            self.assertEqual(abrir.call_args.args[0].full_url, "https://x.com.br/")
+            return problemas
+
+        def resposta(url_final):
+            r = mock.MagicMock()
+            r.__enter__.return_value.geturl.return_value = url_final
+            return {"return_value": r}
+
+        self.assertEqual(testar(resposta("https://x.com.br/")), [])
+        self.assertEqual(testar(resposta("http://x.com.br/")), ["sem HTTPS"])  # o seguro devolve para o inseguro
+        self.assertEqual(testar({"side_effect": OSError("certificado inválido")}), ["sem HTTPS"])
 
 
 class TesteBusca(unittest.TestCase):

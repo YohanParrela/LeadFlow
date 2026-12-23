@@ -17,8 +17,8 @@ Este é o documento mais importante para evitar regressões graves (duplicidade 
 - Domínio em `config.REDES_SOCIAIS` (Instagram, Facebook, WhatsApp, Linktree, TikTok, etc.) → `so_rede_social`, inclusive com porta explícita.
 - Outro domínio → `checar_site()` baixa o HTML (até 300 KB, fallback SSL sem verificação se `SSLError`):
   - HTTP `401`, `403`, `429`, `503` são tratados como bloqueio anti-robô (retorna lista vazia = empresa descartada para não gerar falso positivo).
-  - Outros erros HTTP, falha de rede ou endereço inválido → `fora do ar`.
-  - HTML analisado por `analisar_html()`: sem HTTPS (`http://`), sem `<meta name="viewport">`, copyright com ano `<= ano_atual - 3`, ou hospedado em `config.PLATAFORMAS_GRATIS` (Wix, Blogspot, Netlify, Vercel, etc.).
+  - Outros erros HTTP, falha de rede ou endereço inválido → `fora do ar`, só depois de três tentativas (o endereço, a variante com ou sem `www` e o endereço de novo).
+  - HTML analisado por `analisar_html()`: sem HTTPS (`http://` e o mesmo endereço com `https://` também não abre seguro), sem `<meta name="viewport">`, copyright com ano `<= ano_atual - 3`, ou hospedado em `config.PLATAFORMAS_GRATIS` (Wix, Blogspot, Netlify, Vercel, etc.).
   - Se houver 1+ problemas → `site_ruim`; se 0 problemas → empresa ignorada na busca.
 
 ### Normalização de WhatsApp (`classificacao.whatsapp`)
