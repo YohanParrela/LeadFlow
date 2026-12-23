@@ -9,6 +9,12 @@ from leadflow import relogio
 DIAS_FOLLOWUP = 3
 # lead com site próprio ainda não revisado (f = fila, l = leads); o disparo automático pula
 AGUARDA_REVISAO = "l.tipo='site_ruim' AND l.site_decisao='' AND l.status NOT IN ('descartado','arquivado')"
+# place_id de quem já demonstrou interesse; o evento guarda isso mesmo depois de arquivar ou mudar o status
+INTERESSADOS = """
+    SELECT place_id FROM leads WHERE status IN ('interessado','negociando','vendido')
+    UNION SELECT place_id FROM eventos
+    WHERE tipo='status' AND json_extract(detalhe, '$.para') IN ('interessado','negociando','vendido')
+"""
 
 CONFIG_PADRAO = {
     "limite_global": 30,

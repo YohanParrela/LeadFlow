@@ -111,12 +111,7 @@ def resultado_versoes(con) -> dict:
         elif m["autor"] == "cliente" and not (m["canal"] == "evolution" and _resposta_automatica(enviada_em[pid], m["quando"])):
             respondeu.add(pid)
     avancou = {r[0] for r in con.execute("SELECT place_id FROM leads WHERE status IN ('negociando','vendido')")}
-    # o evento guarda o interesse mesmo depois de arquivar ou mudar o status
-    interessou = {r[0] for r in con.execute("""
-        SELECT place_id FROM leads WHERE status IN ('interessado','negociando','vendido')
-        UNION SELECT place_id FROM eventos
-        WHERE tipo='status' AND json_extract(detalhe, '$.para') IN ('interessado','negociando','vendido')
-    """)}
+    interessou = {r[0] for r in con.execute(cfg_prosp.INTERESSADOS)}
     total = {}
     for pid, versao in primeira.items():
         if versao:

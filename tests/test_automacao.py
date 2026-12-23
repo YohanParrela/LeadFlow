@@ -721,6 +721,37 @@ class TesteAutomacao(BancoCampanhas):
         self.assertEqual(proximo(voz), "Confirmar envio")
         self.assertEqual(proximo(voz, 1), "Erro foi antes de sair?")
 
+    def test_descadastro_reconhece_pedidos_para_sair(self):
+        for texto in (
+            "Já fechei com outra empresa.\nPor favor que nos tire do seu crm.\nBons negócios", "Não me chame mais",
+            "nao me chama mais nao", "Não quero receber mensagens", "Não queremos mais receber contato de vocês",
+            "não desejo receber esse tipo de mensagem", "Me exclui", "exclua meu número", "Remove meu contato",
+            "Retire nosso telefone, por favor", "Tire-me dessa lista", "me tira dessa lista", "me remove do cadastro",
+            "Não entra mais em contato", "Não mandem mais nada", "Não autorizo contato", "vou denunciar",
+            "Vou te bloquear", "me deixa em paz",
+        ):
+            with self.subTest(texto=texto):
+                self.assertTrue(self.auto.eh_descadastro(texto))
+
+    def test_descadastro_nao_confunde_conversa_comum(self):
+        for texto in (
+            "Agradecemos seu contato! Como podemos ajudar?", "Digite 1 se quero um orçamento",
+            "Se não entrar em contato em 24h, ligue", "Não me chame por aqui, me liga no outro número",
+            "Não quero receber áudio, manda por texto", "Não quero receber mensagem de voz", "Me tira uma dúvida",
+            "Muito obrigado, não quero", "Não tenho interesse", "Já tenho site", "Remove a foto antiga do site?",
+            "Vocês não me chamaram ontem", "Pode retirar o móvel amanhã?", "Me manda seu contato",
+        ):
+            with self.subTest(texto=texto):
+                self.assertFalse(self.auto.eh_descadastro(texto))
+
+    def test_workflow_devolve_o_lead_se_a_conferencia_do_numero_falhar(self):
+        fluxo = json.loads((config.PASTA / "n8n" / "disparo.json").read_text(encoding="utf-8"))
+        no = next(n for n in fluxo["nodes"] if n["name"] == "Número tem WhatsApp?")
+        # nada foi enviado ainda: o lead volta para a fila em vez de virar "Não sei se saiu"
+        self.assertEqual(no.get("onError"), "continueErrorOutput")
+        saidas = fluxo["connections"]["Número tem WhatsApp?"]["main"]
+        self.assertEqual([[c["node"] for c in s] for s in saidas], [["Existe?"], ["Falhou: erro de envio"]])
+
     def test_janela_fecha_no_minuto_final(self):
         cfg = prospeccao.ler_config(self.con)
         for dia, hora, minuto, espera in (

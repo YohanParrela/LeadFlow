@@ -196,7 +196,8 @@
         1320,
         200
       ],
-      "retryOnFail": false
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -515,7 +516,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ item_id: $('Pedir lead ao LeadFlow').item.json.item.id, chave: $('Pedir lead ao LeadFlow').item.json.item.chave, motivo: 'erro_envio', detalhe: $json.detalhe }) }}"
+        "jsonBody": "={{ JSON.stringify({ item_id: $('Pedir lead ao LeadFlow').item.json.item.id, chave: $('Pedir lead ao LeadFlow').item.json.item.chave, motivo: 'erro_envio', detalhe: $json.detalhe || 'Evolution não conferiu o número' }) }}"
       },
       "name": "Falhou: erro de envio",
       "type": "n8n-nodes-base.httpRequest",
@@ -684,6 +685,13 @@
         [
           {
             "node": "Existe?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Falhou: erro de envio",
             "type": "main",
             "index": 0
           }

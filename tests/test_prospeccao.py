@@ -1152,6 +1152,24 @@ class TesteDesfazerEnvio(BancoCampanhas):
         prospeccao.confirmar_item(self.con, item, chave, "Oi")
         return item, chave
 
+    def test_funil_conta_interessados_e_vendas_da_campanha(self):
+        for i, pid in enumerate("abcd", 1):
+            self.lead(pid, i)
+        campanha = self.campanha()
+        for _ in range(3):
+            self.confirmar_pela_fila(campanha)
+        funil = lambda: prospeccao.listar_campanhas(self.con)[0]["funil"]
+        self.assertEqual((funil()["interessados"], funil()["vendas"]), (0, 0))
+        a, b, c = (e["place_id"] for e in reversed(prospeccao.enviados_campanha(self.con, campanha)))
+        repositorio.atualizar_lead(self.con, a, {"status": "interessado"})
+        repositorio.atualizar_lead(self.con, a, {"status": "arquivado"})
+        repositorio.atualizar_lead(self.con, b, {"status": "vendido", "venda": {"valor_site": 60000}})
+        repositorio.atualizar_lead(self.con, c, {"status": "sem interesse"})
+        # fora da campanha: não entra no funil dela
+        fora, = {"a", "b", "c", "d"} - {a, b, c}
+        repositorio.atualizar_lead(self.con, fora, {"status": "interessado"})
+        self.assertEqual((funil()["abordados"], funil()["interessados"], funil()["vendas"]), (3, 2, 1))
+
     def test_desfazer_envio_da_fila_devolve_lead_e_item(self):
         telefone = self.lead("a", 1)
         campanha = self.campanha()

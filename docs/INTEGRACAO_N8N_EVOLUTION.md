@@ -44,6 +44,7 @@ flowchart TD
     M --> Q1{"Tem lead agora? (!!$json.item)"}
     Q1 -->|Não| END1["Fim (espera próximo minuto)"]
     Q1 -->|Sim| W["POST Evolution /chat/whatsappNumbers"]
+    W -->|Erro| F2
     W --> Q2{"Existe? ($json.exists === true)"}
     Q2 -->|Não| F1["POST LeadFlow /api/auto/falhou (sem_whatsapp)"]
     Q2 -->|Sim| Q3{"Reserva ainda vale? (< 120s)"}
@@ -75,6 +76,7 @@ flowchart TD
    - No backend, `/api/auto/preparar-audio` também rejeita reservas com mais de 2 minutos.
 3. **Classificação conservadora de erro (`Erro foi antes de sair?`):**
    - Só devolve o item à fila (`/api/auto/falhou` com `motivo: 'erro_envio'`) quando há certeza de que a Evolution recusou **antes** de transmitir: HTTP `400`, `401`, `403`, ou HTTP `500` contendo `"Connection Closed"`.
+   - Erro na conferência do número (`Número tem WhatsApp?`) também devolve o item: nada foi enviado até ali.
    - Para timeout (`90000ms`), queda de rede ou qualquer outro erro: o fluxo **não** devolve o lead para a fila. Após 10 minutos, o LeadFlow marca o item como `incerto` ("Não sei se saiu") para conferência manual no celular do chip.
 4. **Contrato de envio de áudio PTT:**
    - `/api/auto/preparar-audio` devolve `{ "audio": "<base64>" }`.

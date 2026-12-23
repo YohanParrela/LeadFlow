@@ -272,8 +272,10 @@ def listar_campanhas(con) -> list[dict]:
                    COUNT(DISTINCT CASE WHEN tipo='abordado' THEN destinatario END) AS abordados,
                    COUNT(DISTINCT CASE WHEN tipo='respondeu' THEN destinatario END) AS responderam,
                    COUNT(DISTINCT CASE WHEN tipo='audio_aceito' THEN destinatario END) AS audio_aceito,
-                   COUNT(DISTINCT CASE WHEN tipo='interessado' THEN destinatario END) AS interessados,
-                   COUNT(DISTINCT CASE WHEN tipo='vendido' THEN destinatario END) AS vendas,
+                   COUNT(DISTINCT CASE WHEN tipo='abordado' AND place_id IN ({cfg_prosp.INTERESSADOS})
+                                       THEN destinatario END) AS interessados,
+                   COUNT(DISTINCT CASE WHEN tipo='abordado' AND place_id IN (SELECT place_id FROM leads WHERE status='vendido')
+                                       THEN destinatario END) AS vendas,
                    COUNT(CASE WHEN tipo='abordado' AND quando>=? AND quando<? THEN 1 END) AS hoje
             FROM eventos WHERE campanha_id IS NOT NULL GROUP BY campanha_id
         )

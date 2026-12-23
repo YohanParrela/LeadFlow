@@ -10,12 +10,15 @@ _DESCADASTRO_EXATO = {"sair", "pare", "parar", "stop", "descadastrar", "cancelar
 _DESCADASTRO_RE = re.compile(
     r"\b(?:"
     r"nao quero mais(?:\s+receber)?|"
-    r"nao mande mais|nao envie mais|nao me mande|nao me envie|"
-    r"nao entre mais em contato|nao entrar mais em contato|"
+    r"nao (?:quero|queremos|desejo|desejamos)(?: mais)? receber(?: \w+){0,3} (?:mensage(?:m|ns)|msgs?|contatos?)(?! de (?:audio|voz))|"
+    r"nao (?:me |nos )?(?:mand|envi|cham|procur)(?:e|em|a|ar) mais|nao me mande|nao me envie|"
+    r"nao entr(?:e|em|a|ar) mais em contato|nao autoriz(?:o|amos|ei)|me deix(?:a|e|em) em paz|"
     r"par[ae] de (?:me )?(?:mandar|enviar|chamar|escrever)|parar de receber|"
-    r"(?:me )?tir(?:e|a|ar) da lista|tir(?:e|a|ar) meu numero|"
-    r"(?:me )?remov(?:a|e|er) da lista|remov(?:a|e|er) meu numero|descadastr(?:ar|e|o)|"
-    r"vou bloquear|bloquear esse numero|isso e spam"
+    r"(?:tir|retir|remov|exclu)(?:e|em|a|am|i|ir|ar|er) (?:me |nos )?d(?:a|o|e|ess[ae]|est[ae]) (?:sua |seu )?"
+    r"(?:lista|crm|cadastro|contatos)|"
+    r"(?:tir|retir|remov|exclu|apag)(?:e|em|a|am|i|ir|ar|er) (?:o )?(?:meu|nosso) (?:numero|contato|telefone|cadastro)|"
+    r"me exclu(?:a|am|i|ir)|descadastr(?:ar|e|o)|"
+    r"vou (?:te |voces? )?(?:bloquear|denunciar)|bloquear esse numero|isso e spam"
     r")\b"
 )
 _RECUSA_AUDIO = re.compile(
