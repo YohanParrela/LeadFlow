@@ -122,6 +122,8 @@ Regras da revisão de site (`site_ruim`):
 - O disparo automático **pula** (não bloqueia) enquanto `site_decisao == ''`.
 - Se `site_decisao == 'nao_mandar'`, bloqueia o item com `motivo = 'site_recusado'`.
 - Só dispara quando `site_decisao == 'mandar'`.
+- **Mandar falando do site:** a decisão `mandar` pode levar uma `mensagem`, gravada em `leads.site_mensagem`. Ela troca, só para esse lead, a primeira mensagem das campanhas automáticas (menos as de pedido de áudio) e aceita as mesmas variáveis dos modelos. A sugestão (`campanhas.mensagem_do_site`) sai do problema encontrado e do campo `vendedor`, e cita só o que o cliente consegue conferir.
+- **Site fora do ar:** antes de mandar a mensagem sobre um site `fora do ar`, o LeadFlow testa o site de novo (`automacao_api.conferir_sites`, em segundo plano, com campanha ativa e dentro da janela). O teste vale 24 h. Enquanto não testa, o disparo pula o lead. Se o site voltou, a decisão é apagada e o lead retorna para a revisão com os problemas de agora.
 
 ---
 

@@ -2,12 +2,12 @@
 import json
 import re
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Callable
 
 from leadflow import config, relogio
 from leadflow.prospeccao import config as cfg_prosp
-from leadflow.prospeccao import fila
+from leadflow.prospeccao import fila, modelos
 from leadflow.prospeccao.erros import CampanhaInexistente, ConflitoProspeccao
 
 FILTROS_CAMPANHA = ("segmento", "cidade", "uf", "tipo", "nota_alta", "min_avaliacoes")
@@ -15,13 +15,29 @@ ESTADOS_CAMPANHA = ("ativa", "pausada", "encerrada")
 MODOS_CAMPANHA = ("manual", "automatico")
 MOTIVOS_PREVIA = ("descadastrado", "ja_abordado", "sem_celular", "repetido", "em_outra_campanha", "status")
 DECISOES_SITE = ("mandar", "nao_mandar", "")
+# Só o que o cliente consegue conferir, do problema mais grave ao mais leve; o último vale para o resto.
+MENSAGENS_SITE = (
+    ("fora do ar", "Tentei abrir o site de vocês e não carregou."),
+    ("não funciona bem no celular", "Abri o site de vocês no celular e ficou difícil de usar."),
+    ("sem HTTPS", "Abri o site de vocês e o navegador avisou que ele não é seguro."),
+    ("", "Vi o site de vocês e tive uma ideia para deixar ele mais atual."),
+)
+
+
+def mensagem_do_site(con: sqlite3.Connection, problemas: str) -> str:
+    """Sugestão de primeira mensagem que fala do problema encontrado no site do lead."""
+    perfil = cfg_prosp.ler_config(con)["vendedor"].strip().rstrip(".")
+    if not perfil or len(perfil) > 80 or re.search(r"[{}\n]", perfil):  # perfil longo é instrução para a IA, não apresentação
+        perfil = "Eu faço sites"
+    frase = next(f for problema, f in MENSAGENS_SITE if problema in (problemas or ""))
+    return f"Oi, tudo bem? {perfil}. {frase} Falo com o responsável?"
 
 
 def sites_para_revisar(con: sqlite3.Connection, campanha_id: int) -> list[dict]:
     """Leads com site próprio na fila da campanha aguardando revisão (o disparo automático pula)."""
     if con.execute("SELECT 1 FROM campanhas WHERE id=?", (campanha_id,)).fetchone() is None:
         raise CampanhaInexistente
-    return [dict(r) for r in con.execute(f"""
+    return [dict(r) | {"mensagem_site": mensagem_do_site(con, r["problemas"])} for r in con.execute(f"""
         SELECT l.place_id, l.nome, l.cidade, l.nota, l.avaliacoes, l.site_atual, l.problemas
         FROM fila f JOIN leads l ON l.place_id=f.place_id
         WHERE f.campanha_id=? AND f.estado='pendente' AND {cfg_prosp.AGUARDA_REVISAO}
@@ -42,16 +58,48 @@ def todos_sites_para_revisar(con: sqlite3.Connection, normalizar: Callable) -> l
     for r in linhas:
         r["prioridade"] = fila.prioridade(r, normalizar(r["telefone"]))
         r["em_campanha"] = r["place_id"] in em_campanha
+        r["mensagem_site"] = mensagem_do_site(con, r["problemas"])
     linhas.sort(key=lambda r: (0 if r["em_campanha"] else 1, -r["prioridade"], r["nome"] or ""))
     return linhas
 
 
-def decidir_site(con: sqlite3.Connection, place_id: str, decisao: str) -> bool:
-    """Grava se o disparo automático pode mandar para esse lead com site ('' desfaz). False se não existe."""
+def decidir_site(con: sqlite3.Connection, place_id: str, decisao: str, mensagem: str | None = None) -> bool:
+    """Grava se o disparo automático pode mandar para esse lead com site ('' desfaz). False se não existe.
+
+    `mensagem` troca, só para esse lead, a primeira mensagem da campanha por uma que fala do site dele.
+    """
     if decisao not in DECISOES_SITE:
         raise ValueError("Escolha mandar ou não mandar.")
+    if mensagem is not None:
+        if decisao != "mandar":
+            raise ValueError("A mensagem sobre o site só vale para quem vai receber.")
+        modelos.validar_modelo(mensagem)
     with con:
-        return con.execute("UPDATE leads SET site_decisao=? WHERE place_id=?", (decisao, place_id)).rowcount > 0
+        return con.execute("UPDATE leads SET site_decisao=?, site_mensagem=?, site_conferido_em='' WHERE place_id=?",
+                           (decisao, (mensagem or "").strip(), place_id)).rowcount > 0
+
+
+def sites_para_conferir(con: sqlite3.Connection, instante: datetime) -> list[dict]:
+    """Sites "fora do ar" que a mensagem vai citar e que precisam de um novo teste antes do envio."""
+    return [dict(r) for r in con.execute(f"""
+        SELECT l.place_id, l.site_atual FROM fila f
+        JOIN campanhas c ON c.id=f.campanha_id AND c.modo='automatico' AND c.estado='ativa'
+        JOIN leads l ON l.place_id=f.place_id
+        WHERE f.estado='pendente' AND f.tipo='abordagem' AND l.site_decisao='mandar' AND {cfg_prosp.AGUARDA_CONFERENCIA}
+        GROUP BY l.place_id ORDER BY MAX(f.ordem) DESC
+    """, (cfg_prosp.limite_conferencia(instante),))]
+
+
+def registrar_conferencia(con: sqlite3.Connection, place_id: str, problemas: list[str], instante: datetime) -> None:
+    """Continua fora do ar: libera o envio por um dia. Voltou: devolve para a revisão, com os problemas de agora."""
+    texto = ", ".join(problemas)
+    with con:
+        if texto.startswith("fora do ar"):
+            con.execute("UPDATE leads SET problemas=?, site_conferido_em=? WHERE place_id=? AND site_mensagem<>''",
+                        (texto, instante.isoformat(" ", "seconds"), place_id))
+        else:
+            con.execute("UPDATE leads SET problemas=?, site_decisao='', site_mensagem='' WHERE place_id=? AND site_mensagem<>''",
+                        (texto, place_id))
 
 
 def _filtros_campanha(filtros: dict) -> dict:

@@ -4,7 +4,7 @@ from typing import Callable
 
 from leadflow import vendas
 
-VERSAO_BANCO = 11
+VERSAO_BANCO = 12
 
 ESQUEMA_V1 = """
 ALTER TABLE leads ADD COLUMN destinatario TEXT DEFAULT '';
@@ -341,3 +341,11 @@ def migrar(con: sqlite3.Connection, normalizar: Callable[[str], str | None]) -> 
             if con.execute("PRAGMA user_version").fetchone()[0] < 11:
                 _migrar_v11(con, normalizar)
                 con.execute("PRAGMA user_version=11")
+    if versao < 12 <= VERSAO_BANCO:
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("PRAGMA user_version").fetchone()[0] < 12:
+                # primeira mensagem que fala do site do lead ('' = a da campanha) e quando o site fora do ar foi retestado
+                con.execute("ALTER TABLE leads ADD COLUMN site_mensagem TEXT NOT NULL DEFAULT ''")
+                con.execute("ALTER TABLE leads ADD COLUMN site_conferido_em TEXT NOT NULL DEFAULT ''")
+                con.execute("PRAGMA user_version=12")

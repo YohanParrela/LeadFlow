@@ -201,7 +201,8 @@ def post_leads(handler, url) -> bool:
         d = handler.ler_json()
         try:
             with closing(db.conectar()) as con:
-                if not campanhas.decidir_site(con, urllib.parse.unquote(m.group(1)), d.get("decisao")):
+                if not campanhas.decidir_site(con, urllib.parse.unquote(m.group(1)), d.get("decisao"),
+                                              d.get("mensagem")):
                     handler.erro(404, "lead_inexistente", "Lead não encontrado.")
                     return True
         except ValueError as e:

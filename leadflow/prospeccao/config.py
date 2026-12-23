@@ -3,6 +3,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Mapping
+from datetime import datetime, timedelta
 
 from leadflow import relogio
 
@@ -10,6 +11,8 @@ DIAS_FOLLOWUP = 3
 # resposta mais rápida que isso é o robô de saudação do WhatsApp da empresa, não uma pessoa
 SEGUNDOS_RESPOSTA_AUTOMATICA = 15
 # lead com site próprio ainda não revisado (f = fila, l = leads); o disparo automático pula
+# a mensagem diz que o site não abriu: precisa de um teste nas últimas 24 h (parâmetro: `limite_conferencia`)
+AGUARDA_CONFERENCIA = "l.site_mensagem<>'' AND l.problemas LIKE 'fora do ar%' AND l.site_conferido_em<?"
 AGUARDA_REVISAO = "l.tipo='site_ruim' AND l.site_decisao='' AND l.status NOT IN ('descartado','arquivado')"
 # place_id de quem já demonstrou interesse; o evento guarda isso mesmo depois de arquivar ou mudar o status
 INTERESSADOS = """
@@ -43,6 +46,10 @@ CONFIG_PADRAO = {
     "ia_sozinha": False,
     "ia_ate": "20:00",
 }
+
+
+def limite_conferencia(instante: datetime) -> str:
+    return (instante - timedelta(hours=24)).isoformat(" ", "seconds")
 
 
 def ler_config(con: sqlite3.Connection) -> dict:

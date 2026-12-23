@@ -27,7 +27,7 @@ flowchart LR
     Leads --> DB["leadflow.db + migracoes"]
     Prosp --> DB
     Auto --> DB
-    DB --> SQLite[("leads.db (SQLite WAL v11)")]
+    DB --> SQLite[("leads.db (SQLite WAL v12)")]
 ```
 
 ---

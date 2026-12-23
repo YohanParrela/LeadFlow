@@ -14,10 +14,12 @@ from leadflow.http.base import BaseHandler, ServidorLocal
 from leadflow.ia import cliente as ia_cliente
 from leadflow.ia import prompts as ia_prompts
 from leadflow.leads import classificacao
+from leadflow.prospeccao import campanhas
 from leadflow.prospeccao import config as cfg_prosp
 from leadflow.prospeccao import erros
 
 ESPERA_NOVA_TENTATIVA = 5  # segundos: a River às vezes recusa por excesso de pedidos
+CONFERINDO = threading.Lock()
 ESPERA_CONVERSA = 20  # segundos: junta as mensagens que o cliente manda em sequência
 
 
@@ -73,6 +75,8 @@ class HandlerAuto(BaseHandler):
             )
             if reserva.get("motivo") == "conectando":
                 reserva["motivo"] = "desconectado"
+            if reserva.get("motivo") not in ("desconectado", "fora_da_janela", "sem_campanha"):
+                threading.Thread(target=conferir_sites, daemon=True).start()
             return reserva
         if caminho == "/api/auto/conexao":
             conexao = automacao.registrar_conexao(con, dados.get("estado"), relogio.agora())
@@ -108,6 +112,21 @@ class HandlerAuto(BaseHandler):
             return automacao.confirmar(con, item_id, chave_envio, dados.get("texto"), dados.get("id_externo"))
         automacao.falhou(con, item_id, chave_envio, dados.get("motivo"), dados.get("detalhe", ""))
         return {"ok": True}
+
+
+def conferir_sites() -> None:
+    """Retesta, fora da reserva, os sites que a mensagem diz que não abriram."""
+    if not CONFERINDO.acquire(blocking=False):
+        return
+    try:
+        with closing(db.conectar()) as con:
+            for site in campanhas.sites_para_conferir(con, relogio.agora()):
+                problemas = classificacao.checar_site(site["site_atual"])
+                campanhas.registrar_conferencia(con, site["place_id"], problemas, relogio.agora())
+    except Exception as e:  # sem conferência o lead só espera: o próximo minuto tenta de novo
+        print(f"Não foi possível conferir os sites: {e}")
+    finally:
+        CONFERINDO.release()
 
 
 def classificar_resposta(place_id: str, mensagem_id: int) -> str | None:

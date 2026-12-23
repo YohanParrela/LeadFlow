@@ -642,6 +642,10 @@ class TesteHTTP(BancoTemporario):
         self.assertEqual(self.pedir_json("POST", "/api/leads/zzz/site", {"decisao": "mandar"})[0], 404)
         self.assertEqual(self.pedir_json("POST", site, {"decisao": "mandar"}), (200, {"ok": True}))
         self.assertEqual(self.pedir_json("GET", revisar), (200, []))
+        self.assertEqual(self.pedir_json("POST", site, {"decisao": "mandar", "mensagem": "{x}"})[1]["codigo"], "decisao_invalida")
+        self.assertEqual(self.pedir_json("POST", site, {"decisao": "mandar", "mensagem": "Oi, vi seu site"})[0], 200)
+        with closing(db.conectar()) as con:
+            self.assertEqual(con.execute("SELECT site_mensagem FROM leads").fetchone()[0], "Oi, vi seu site")
 
     def test_rota_excluir_campanha(self):
         with closing(db.conectar()) as con:
@@ -1131,6 +1135,38 @@ class TesteRevisarSite(BancoCampanhas):
         prospeccao.excluir_campanha(self.con, primeira)
         segunda = self.automatica("Dois")
         self.assertEqual(self.revisar(segunda), [])
+
+    def test_mensagem_sugerida_segue_o_problema_e_o_perfil(self):
+        prospeccao.salvar_config(self.con, {"vendedor": "Meu nome é Ana e faço sites."})
+        for problemas, trecho in (("fora do ar (erro 404)", "não carregou"),
+                                  ("sem HTTPS, não funciona bem no celular", "no celular"),
+                                  ("sem HTTPS, desatualizado (© 2019)", "não é seguro"),
+                                  ("site gratuito/amador", "mais atual"), ("", "mais atual")):
+            texto = prospeccao.mensagem_do_site(self.con, problemas)
+            self.assertIn(trecho, texto)
+            self.assertTrue(texto.startswith("Oi, tudo bem? Meu nome é Ana e faço sites. "), texto)
+            prospeccao.validar_modelo(texto)
+        prospeccao.salvar_config(self.con, {"vendedor": "perfil longo " * 20})
+        self.assertIn("Eu faço sites.", prospeccao.mensagem_do_site(self.con, ""))
+        self.com_site("a", 1)
+        site, = prospeccao.sites_para_revisar(self.con, self.automatica())
+        self.assertIn("não é seguro", site["mensagem_site"])
+        geral, = prospeccao.todos_sites_para_revisar(self.con, lambda t: t)
+        self.assertEqual(geral["mensagem_site"], site["mensagem_site"])
+
+    def test_decisao_guarda_a_mensagem_e_desfazer_apaga(self):
+        self.com_site("a", 1)
+        ler = lambda: tuple(self.con.execute("SELECT site_decisao, site_mensagem FROM leads WHERE place_id='a'").fetchone())
+        prospeccao.decidir_site(self.con, "a", "mandar", "  Oi, vi o site da {empresa}  ")
+        self.assertEqual(ler(), ("mandar", "Oi, vi o site da {empresa}"))
+        for ruim in ("Oi {inventada}", "   ", "x" * 4001, 5):
+            with self.assertRaises(ValueError):
+                prospeccao.decidir_site(self.con, "a", "mandar", ruim)
+        with self.assertRaises(ValueError):
+            prospeccao.decidir_site(self.con, "a", "nao_mandar", "Oi")
+        self.assertEqual(ler(), ("mandar", "Oi, vi o site da {empresa}"))
+        prospeccao.decidir_site(self.con, "a", "")
+        self.assertEqual(ler(), ("", ""))
 
     def test_decisao_invalida_e_lead_inexistente(self):
         self.com_site("a", 1)

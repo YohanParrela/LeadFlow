@@ -115,7 +115,9 @@ fieldset.quem:disabled { opacity:.65; }
 .enviados .btn { padding:7px 12px; font-size:13.5px; flex:none; }
 .sites li > div:first-child { display:flex; flex-direction:column; gap:2px; }
 .sites .site { font-size:14px; word-break:break-all; }
-.sites .acoes { display:flex; gap:8px; flex:none; align-items:center; }
+.sites li { flex-direction:column; align-items:stretch; gap:10px; }
+.sites textarea { width:100%; font-size:14px; }
+.sites .acoes { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; align-items:center; }
 .sites .decidido { font-size:14px; color:var(--suave); }
 
 /* Prospecção rápida */

@@ -22,8 +22,9 @@ def _reserva_campanha(con, campanha, instante: datetime, config: dict, rng: rand
         if fila._destinatario_em_envio(con, item, automatico=True):
             continue
         lead = con.execute(
-            "SELECT nome, telefone, segmento, cidade, nota, avaliacoes, tipo, site_decisao FROM leads WHERE place_id=?",
-            (item["place_id"],),
+            "SELECT nome, telefone, segmento, cidade, nota, avaliacoes, tipo, site_decisao, site_mensagem, "
+            f"{cfg_prosp.AGUARDA_CONFERENCIA} AS conferir FROM leads l WHERE place_id=?",
+            (cfg_prosp.limite_conferencia(instante), item["place_id"]),
         ).fetchone()
         # pula empresas abaixo do mínimo configurado (ex.: nota > 4,5 e >= 50 avaliações), sem bloquear definitivo
         if not cfg_prosp.atende_minimo(lead, config):
@@ -33,7 +34,12 @@ def _reserva_campanha(con, campanha, instante: datetime, config: dict, rng: rand
             if lead["site_decisao"] == "nao_mandar":
                 fila._bloquear_item(con, item["id"], "site_recusado", instante)
             continue
-        texto, faltando = modelos.renderizar(modelos.escolher_versao(campanha["texto"], rng), lead)
+        # o pedido de áudio não é trocado: a resposta a ele libera o áudio
+        falar_do_site = lead["site_mensagem"] and campanha["etapa"] == "abordagem"
+        if falar_do_site and lead["conferir"]:
+            continue
+        texto, faltando = modelos.renderizar(
+            lead["site_mensagem"] if falar_do_site else modelos.escolher_versao(campanha["texto"], rng), lead)
         if faltando or not texto.strip():
             fila._bloquear_item(con, item["id"], "dados_incompletos", instante)
             continue

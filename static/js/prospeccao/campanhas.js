@@ -194,19 +194,22 @@ function mostrarModalSites(titulo, lista) {
   $("sTitulo").textContent = titulo;
   $("sLista").replaceChildren(...lista.map(s => {
     const acoes = el("div", {className:"acoes"});
-    const decidir = async decisao => {
-      try { await api(`/api/leads/${encodeURIComponent(s.place_id)}/site`, {decisao}); }
+    const texto = el("textarea", {rows:3, maxLength:4000, value:s.mensagem_site, ariaLabel:`Mensagem falando do site de ${s.nome}`});
+    const decidir = async (decisao, mensagem) => {
+      try { await api(`/api/leads/${encodeURIComponent(s.place_id)}/site`, {decisao, mensagem}); }
       catch (e) { aviso(e.message, {erro:true}); return; }
-      mostrar(decisao);
+      texto.disabled = !!decisao;
+      mostrar(decisao, mensagem);
       if (tela === "prospeccao") carregarCampanhas();
       else if (tela === "hoje") window.carregarHoje?.();
     };
-    const mostrar = decisao => acoes.replaceChildren(...(decisao ? [
-      el("span", {className:"decidido", textContent:decisao === "mandar" ? "Vai receber" : "Não vai receber"}),
+    const mostrar = (decisao, mensagem) => acoes.replaceChildren(...(decisao ? [
+      el("span", {className:"decidido", textContent:decisao !== "mandar" ? "Não vai receber" : mensagem ? "Vai receber a mensagem sobre o site" : "Vai receber a mensagem normal"}),
       el("button", {className:"btn", type:"button", textContent:"Desfazer", ariaLabel:`Desfazer a decisão sobre ${s.nome}`, onclick: () => decidir("")}),
     ] : [
       el("button", {className:"btn", type:"button", textContent:"Não mandar", ariaLabel:`Não mandar para ${s.nome}`, onclick: () => decidir("nao_mandar")}),
-      el("button", {className:"btn primario", type:"button", textContent:"Mandar", ariaLabel:`Mandar para ${s.nome}`, onclick: () => decidir("mandar")}),
+      el("button", {className:"btn", type:"button", textContent:"Mandar normal", ariaLabel:`Mandar a mensagem normal para ${s.nome}`, onclick: () => decidir("mandar")}),
+      el("button", {className:"btn primario", type:"button", textContent:"Mandar falando do site", ariaLabel:`Mandar a mensagem sobre o site para ${s.nome}`, onclick: () => decidir("mandar", texto.value)}),
     ]));
     mostrar("");
     return el("li", {},
@@ -215,7 +218,7 @@ function mostrarModalSites(titulo, lista) {
         el("span", {className:"sub", textContent:[s.segmento && cap(s.segmento), s.cidade, s.nota != null && `★${String(s.nota).replace(".", ",")} (${s.avaliacoes || 0})`].filter(Boolean).join(" · ")}),
         el("a", {className:"site", href:s.site_atual, target:"_blank", rel:"noopener noreferrer", textContent:s.site_atual.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") + " ↗"}),
         s.problemas && el("span", {className:"sub", textContent:`Problemas: ${s.problemas}`})),
-      acoes);
+      texto, acoes);
   }));
   if (!lista.length) $("sLista").append(el("li", {className:"sub", textContent:"Nenhum site esperando revisão."}));
   if (!$("sDlg").open) $("sDlg").showModal();

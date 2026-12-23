@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from leadflow import automacao, config, db, prospeccao, relogio
+from leadflow.http import automacao_api
 from leadflow.leads import classificacao, repositorio
 from leadflow.prospeccao import audios
 from tests.test_prospeccao import BancoCampanhas
@@ -893,6 +894,63 @@ class TesteAutomacao(BancoCampanhas):
 
     def test_site_ruim_aprovado_sai(self):
         self.fila_com_site("mandar")
+        self.assertEqual(self.item(self.reservar())["place_id"], "com_site")
+
+    def falar_do_site(self, problemas, texto="Oi, vi o site da {empresa}"):
+        self.fila_com_site()
+        with self.con:
+            self.con.execute("UPDATE leads SET problemas=?, site_atual='http://x.com.br' WHERE place_id='com_site'", (problemas,))
+        prospeccao.decidir_site(self.con, "com_site", "mandar", texto)
+
+    def test_mensagem_do_site_substitui_a_da_campanha(self):
+        self.falar_do_site("sem HTTPS")
+        reserva = self.reservar()
+        self.assertEqual((self.item(reserva)["place_id"], reserva["texto"]), ("com_site", "Oi, vi o site da COM_SITE"))
+        self.confirmar(reserva)
+        self.assertEqual(self.con.execute("SELECT versao FROM mensagens WHERE place_id='com_site'").fetchone()[0], "")
+
+    def test_fora_do_ar_espera_a_conferencia_do_dia(self):
+        self.falar_do_site("fora do ar")
+        self.assertEqual(self.item(self.reservar())["place_id"], "rede")
+        self.assertEqual(self.estado_com_site(), ("pendente", ""))
+        conferir = lambda: [s["place_id"] for s in prospeccao.sites_para_conferir(self.con, self.instante)]
+        self.assertEqual(conferir(), ["com_site"])
+        prospeccao.registrar_conferencia(self.con, "com_site", ["fora do ar (erro 404)"], self.instante)
+        self.assertEqual(conferir(), [])
+        self.avancar(24 * 60 + 1)
+        self.assertEqual(conferir(), ["com_site"])
+        self.avancar(-24 * 60 + 10)
+        self.assertEqual(self.item(self.reservar())["place_id"], "com_site")
+
+    def test_site_que_voltou_retorna_para_a_revisao(self):
+        self.falar_do_site("fora do ar")
+        prospeccao.registrar_conferencia(self.con, "com_site", ["sem HTTPS"], self.instante)
+        lead = self.con.execute("SELECT site_decisao, site_mensagem, problemas FROM leads WHERE place_id='com_site'").fetchone()
+        self.assertEqual(tuple(lead), ("", "", "sem HTTPS"))
+        self.assertEqual(self.item(self.reservar())["place_id"], "rede")
+
+    def test_conferencia_nao_desfaz_decisao_trocada_no_meio(self):
+        self.falar_do_site("fora do ar")
+        prospeccao.decidir_site(self.con, "com_site", "nao_mandar")
+        prospeccao.registrar_conferencia(self.con, "com_site", [], self.instante)
+        lead = self.con.execute("SELECT site_decisao, problemas FROM leads WHERE place_id='com_site'").fetchone()
+        self.assertEqual(tuple(lead), ("nao_mandar", "fora do ar"))
+
+    def test_conferencia_so_olha_campanha_ativa_e_mensagem_do_site(self):
+        self.falar_do_site("fora do ar")
+        with self.con:
+            self.con.execute("UPDATE campanhas SET estado='pausada'")
+        self.assertEqual(prospeccao.sites_para_conferir(self.con, self.instante), [])
+        with self.con:
+            self.con.execute("UPDATE campanhas SET estado='ativa'")
+        prospeccao.decidir_site(self.con, "com_site", "mandar")
+        self.assertEqual(prospeccao.sites_para_conferir(self.con, self.instante), [])
+
+    def test_conferir_sites_consulta_a_internet_e_grava(self):
+        self.falar_do_site("fora do ar")
+        with mock.patch.object(classificacao, "checar_site", return_value=["fora do ar"]) as checar:
+            automacao_api.conferir_sites()
+        checar.assert_called_once_with("http://x.com.br")
         self.assertEqual(self.item(self.reservar())["place_id"], "com_site")
 
     def test_site_ruim_recusado_bloqueia(self):

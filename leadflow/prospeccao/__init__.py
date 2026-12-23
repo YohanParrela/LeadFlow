@@ -23,7 +23,10 @@ from leadflow.prospeccao.campanhas import (
     editar_campanha,
     excluir_campanha,
     listar_campanhas,
+    mensagem_do_site,
     previa_campanha,
+    registrar_conferencia,
+    sites_para_conferir,
     sites_para_revisar,
     todos_sites_para_revisar,
 )
@@ -96,8 +99,8 @@ __all__ = [
     "dias_proximo_followup", "editar_audio", "editar_campanha", "editar_modelo", "enviados_campanha",
     "escolher_versao", "excluir_campanha", "ficha_lead", "info_retorno_lead", "janelas_config",
     "ler_audio_cadastrado", "ler_config", "listar_audios", "listar_campanhas", "listar_modelos",
-    "mapa_toques", "marcos_retorno", "max_dia_retorno_enviado", "modelos_retorno_agendados", "motivo_bloqueio",
-    "previa_campanha", "prioridade", "proximo_item", "pular_item", "registrar_evento", "renderizar",
-    "salvar_config", "salvar_upload_audio", "sites_para_revisar", "todos_sites_para_revisar", "validar_modelo",
+    "mapa_toques", "marcos_retorno", "max_dia_retorno_enviado", "mensagem_do_site", "modelos_retorno_agendados", "motivo_bloqueio",
+    "previa_campanha", "prioridade", "proximo_item", "pular_item", "registrar_conferencia", "registrar_evento", "renderizar",
+    "salvar_config", "salvar_upload_audio", "sites_para_conferir", "sites_para_revisar", "todos_sites_para_revisar", "validar_modelo",
     "versoes_modelo",
 ]

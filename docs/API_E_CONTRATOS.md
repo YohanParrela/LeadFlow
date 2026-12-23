@@ -46,7 +46,7 @@ Limites de payload (`leadflow/http/base.py`):
 | `POST /api/arquivar-leads` | `{}` | Arquiva todos os leads (menos vendidos e descartados) e encerra as campanhas. Devolve `{ ok, arquivados }`. `409 item_aberto` com envio em andamento. |
 | `POST /api/leads/<place_id>` | `{ status?, venda?, observacao?, proximo_contato?, mensagens? }` | Atualiza lead. `status: "descartado"` ou `"arquivado"` tira o lead das listas e zera o retorno (volta com outro status). Mudar para `vendido` exige `venda` ou venda prévia (`400 venda_sem_valor` / `venda_invalida`). `proximo_contato` aceita uma data válida `AAAA-MM-DD` ou `""` para cancelar o retorno (`400 proximo_contato_invalido`). `404 lead_inexistente`. |
 | `POST /api/leads/<place_id>/enviado` | `{ chave (8..64 chars [A-Za-z0-9_-]), texto, versao?, modelo_id? }` | Confirma envio manual fora da fila de campanha (idempotente por `chave`). Retorna `{ ok, proximo_contato, aviso? }`. `400 chave/texto_invalido/versao_invalida/modelo_invalido`, `404 lead_inexistente`, `409 sem_celular`. |
-| `POST /api/leads/<place_id>/site` | `{ decisao: "" \| "mandar" \| "nao_mandar" }` | Grava revisão do site (`site_decisao`). `400 decisao_invalida`, `404 lead_inexistente`. |
+| `POST /api/leads/<place_id>/site` | `{ decisao: "" \| "mandar" \| "nao_mandar", mensagem? }` | Grava revisão do site (`site_decisao`); com `mandar`, `mensagem` troca a primeira mensagem só para esse lead. `400 decisao_invalida`, `404 lead_inexistente`. |
 | `POST /api/vendas/<place_id>` | `{ valor_site?, mensalidade?, vendido_em?, mensalidade_fim? }` | Cria (exige `valor_site > 0`) ou edita parcialmente venda do lead. `vendido_em` aceita uma data `AAAA-MM-DD` até hoje, inclusive. `400 venda_sem_valor/venda_invalida`, `404 lead_inexistente`. |
 | `POST /api/ia` | `{ acao: "mensagem"\|"analise"\|"resposta"\|"followup"\|"exemplo", place_id, texto?, vendedor?, site_exemplo? }` | Chama API River (`IA_URL`). Retorna `{ exemplo }` (para `exemplo`, já salvo em `leads.exemplo`), `{ texto }` (para `analise`) ou `{ texto, versoes }`. Erros: `400 ia_sem_chave/acao_invalida/sem_site/sem_resposta`, `404 lead_inexistente`, `502 ia_recusou/ia_sem_resposta/ia_formato`. |
 
@@ -80,8 +80,8 @@ e devolve a data prevista do follow-up. Ao desfazer uma dessas marcações, o re
 | `POST /api/campanhas/<id>/excluir` | `{}` | Exclui campanha e sua fila (preserva `mensagens` e `eventos`; bloqueia se houver item `aberto` ou `incerto`). |
 | `GET /api/campanhas/<id>/proximo` | — | Próximo item da fila manual (ou `{ fim: true, motivo }`). Campanha automática retorna `{ fim: true, motivo: "automatica" }`. |
 | `GET /api/campanhas/<id>/enviados` | — | Envios confirmados da campanha (para conferência e desfazer manual). |
-| `GET /api/campanhas/<id>/revisar` | — | Leads `site_ruim` sem `site_decisao` na fila dessa campanha. |
-| `GET /api/sites/revisar` | — | Todos os leads `site_ruim` sem `site_decisao` (e não vendidos) na base. |
+| `GET /api/campanhas/<id>/revisar` | — | Leads `site_ruim` sem `site_decisao` na fila dessa campanha, com a sugestão `mensagem_site`. |
+| `GET /api/sites/revisar` | — | Todos os leads `site_ruim` sem `site_decisao` (e não vendidos) na base, com a sugestão `mensagem_site`. |
 | `POST /api/fila/<id>/abrir` | `{ texto }` | Reserva item manual e gera `chave` (`{ chave }`). |
 | `POST /api/fila/<id>/confirmar` | `{ chave, texto }` | Confirma envio manual na fila -> `{ ok, proximo_contato, aviso? }`. |
 | `POST /api/fila/<id>/desistir` | `{}` | Devolve item manual `aberto` para `pendente`. |
