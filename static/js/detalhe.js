@@ -151,12 +151,12 @@ window.carregarPrevisaoFollowup = async function carregarPrevisaoFollowup(l) {
       title:"O lead fica Sem retorno: nenhum follow-up automático sai até você escolher uma data",
       onclick: () => cancelarFollowup(l)}));
   } else if (atencao || ["sem_cadencia", "sem_marco_frio"].includes(p.motivo)) {
-    botoes.push(el("button", {type:"button", className:"btn suave", textContent:"Abrir Biblioteca",
+    botoes.push(el("button", {type:"button", className:"btn suave", textContent:"Abrir textos",
       onclick: () => { $("detalhe").close(); irPara("biblioteca"); }}));
   }
   box.replaceChildren(...[
     el("span", {textContent: p.texto}),
-    !p.ativo && el("span", {className:"sub", textContent:"O follow-up automático está desligado em Configurações: nada sai sozinho até você ligar."}),
+    !p.ativo && el("span", {className:"sub", textContent:"O follow-up automático está desligado: nada sai sozinho."}),
     p.motivo === "sem_retorno" && el("span", {className:"sub", textContent:"Para voltar a receber, escolha uma data em Próximo contato."}),
     botoes.length && el("div", {className:"botoes"}, ...botoes),
   ].filter(Boolean));

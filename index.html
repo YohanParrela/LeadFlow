@@ -15,14 +15,13 @@
 <aside>
   <div class="marca" data-ico="logo">LeadFlow</div>
   <nav aria-label="Seções">
-    <button class="nav" data-view="hoje" aria-current="page" data-ico="agenda">Hoje <span class="conta conta-hoje" hidden></span></button>
-    <button class="nav" data-view="leads" data-ico="maleta">Leads</button>
-    <button class="nav" data-view="prospeccao" data-ico="alvo">Prospecção</button>
-    <button class="nav" data-view="vendas" data-ico="dinheiro">Vendas</button>
+    <button class="nav" data-view="hoje" aria-current="page" data-ico="agenda">Início</button>
+    <button class="nav" data-view="leads" data-ico="busca">Buscar</button>
+    <button class="nav" data-view="conversas" data-ico="conversa">Conversas <span class="conta conta-conversas" hidden></span></button>
   </nav>
   <div class="rodape">
     <p class="uso"></p>
-    <button class="nav" data-view="config" data-ico="ajustes"><span class="longo">Configurações</span><span class="curto">Ajustes</span></button>
+    <button class="nav" data-view="config" data-ico="ajustes">Ajustes</button>
   </div>
 </aside>
 
@@ -31,35 +30,42 @@
   <header>
     <div class="titulo">
       <div class="marca movel" data-ico="logo">LeadFlow</div>
-      <h1>Hoje</h1>
-      <p class="lead-sub" id="hojeSub">Carregando suas tarefas do dia…</p>
-    </div>
-    <div class="acoes-topo">
-      <button class="btn primario" id="btnFazerDia" data-ico="seta">Fazer um por um</button>
+      <h1>Início</h1>
+      <p class="lead-sub" id="hojeSub">Carregando…</p>
     </div>
   </header>
+  <section class="plano" id="plano" aria-label="Campanha"></section>
+  <section class="precisa" id="precisa" aria-label="Precisa de você"></section>
+</section>
 
-  <div id="hojePendencias" class="pendencias" hidden></div>
-  <div class="kpis tres-col" id="hojeKpis">
-    <button class="kpi" id="hKpiFazer" data-ico="agenda"><div><span>Fazer agora</span><b id="hFazer">0</b><small id="hFazerSub"></small></div></button>
-    <button class="kpi" id="hKpiQuentes" data-ico="conversa"><div><span>Leads quentes</span><b id="hQuentes">0</b><small id="hQuentesSub"></small></div></button>
-    <button class="kpi destaque" id="hKpiVend" data-ico="dinheiro" title="Abre a tela Vendas"><div><span>Ganho este mês</span><b id="hVend">R$ 0</b><small id="hVendSub"></small></div></button>
-  </div>
-  <div class="hoje-barra" id="hojeBarra"></div>
-  <div id="hojeBlocos"></div>
+<section id="telaConversas" hidden>
+  <header>
+    <div class="titulo">
+      <div class="marca movel" data-ico="logo">LeadFlow</div>
+      <h1>Conversas</h1>
+      <p class="lead-sub" id="convSub">Carregando…</p>
+    </div>
+    <div class="acoes-topo"><button class="btn" id="verVendas" data-ico="dinheiro">Vendas</button></div>
+  </header>
+  <div id="convBlocos"></div>
 </section>
 
 <section id="telaLeads" hidden>
   <header>
     <div class="titulo">
       <div class="marca movel" data-ico="logo">LeadFlow</div>
-      <h1 id="titulo">Leads</h1>
-      <p class="lead-sub" id="subtitulo">Base completa de empresas encontradas. Use as etapas abaixo para filtrar rápido.</p>
+      <h1 id="titulo">Buscar</h1>
+      <p class="lead-sub" id="subtitulo">Escolha o nicho e a cidade. As empresas encontradas entram na fila de envio.</p>
     </div>
     <div class="acoes-topo">
       <button class="btn primario" id="novaBusca" data-ico="busca">Nova busca</button>
-      <button class="btn" id="arquivarTodos" title="Tirar todos os leads da lista e começar do zero" hidden>Arquivar todos</button>
-      <button class="btn" id="exportar" data-ico="baixar" aria-label="Exportar CSV"><span class="txt">CSV</span></button>
+      <details class="mais">
+        <summary class="btn icone" aria-label="Mais ações" title="Mais ações" data-ico="mais"></summary>
+        <div class="mais-lista">
+          <button class="btn" id="exportar">Baixar planilha</button>
+          <button class="btn" id="arquivarTodos" title="Tirar todas as empresas da lista e começar do zero" hidden>Arquivar todas</button>
+        </div>
+      </details>
     </div>
   </header>
 
@@ -71,17 +77,17 @@
     <div class="busca" data-ico="busca"><input id="fTexto" type="search" placeholder="Buscar empresa, endereço ou observação" aria-label="Buscar por nome, endereço ou observação"></div>
     <select id="fSeg" aria-label="Segmento"></select>
     <select id="fCidade" aria-label="Cidade"></select>
-    <select id="fTipo" aria-label="Tipo"><option value="">Tipo</option><option value="sem_site">Sem site</option><option value="so_rede_social">Só rede social</option><option value="site_ruim">Site ruim</option></select>
   </div>
   <div class="barra-lista">
-    <div class="opcoes-lista">
+    <details class="mais-filtros"><summary id="fMais">Mais filtros</summary><div class="opcoes-lista">
+      <select id="fTipo" aria-label="Tipo"><option value="">Qualquer tipo</option><option value="sem_site">Sem site</option><option value="so_rede_social">Só rede social</option><option value="site_ruim">Já tem site</option></select>
       <label class="nota-alta" id="fNotaRotulo"><input type="checkbox" id="fNota"> <span id="fNotaTxt">Só nota acima de 4,5</span></label>
       <label class="nota-alta" id="fAvalRotulo"><input type="checkbox" id="fAval"> <span id="fAvalTxt">Mín. 50 avaliações</span></label>
       <label class="nota-alta" id="fZapRotulo"><input type="checkbox" id="fZap"
         title="Esconde empresas sem telefone"> Só com WhatsApp</label>
       <label class="nota-alta" id="fAbordadosRotulo"><input type="checkbox" id="fAbordados"
         title="Esconde quem já recebeu mensagem: status diferente de Novo, ou celular que já recebeu abordagem por outra empresa da lista"> Esconder já abordados</label>
-    </div>
+    </div></details>
     <p id="total"></p>
   </div>
 
@@ -93,9 +99,9 @@
 </section>
 
 <section id="telaConfig" hidden>
-  <h1>Configurações</h1>
-  <div class="cartao">
-    <h2>Seu perfil para a IA</h2>
+  <h1>Ajustes</h1>
+  <div class="cartao" id="cartaoPerfil">
+    <h2>Seu perfil</h2>
     <label for="vendedor">Seu nome, cidade e o que você oferece. A IA usa isso para se apresentar.</label>
     <textarea id="vendedor" placeholder="Ex.: Sou o Lucas, faço sites para pequenos negócios aqui em Bauru. Site com botão de WhatsApp e agendamento, a partir de R$ 600, pronto em 7 dias."></textarea>
   </div>
@@ -115,7 +121,7 @@
 <dialog id="busca" aria-labelledby="buscaTitulo"><div class="corpo">
   <button class="btn icone fechar" data-fecha data-ico="x" aria-label="Fechar"></button>
   <h2 id="buscaTitulo">Nova busca</h2>
-  <span class="sub">Escolha os segmentos e a cidade. Buscas já feitas não gastam consultas.</span>
+  <span class="sub">Escolha os segmentos e a cidade. As empresas entram na fila e só recebem mensagem com a campanha ligada.</span>
   <label for="filtroSeg">Segmentos</label>
   <input id="filtroSeg" placeholder="Filtrar a lista…">
   <div id="segs"></div>
@@ -186,6 +192,7 @@
 <script src="/static/js/detalhe.js"></script>
 <script src="/static/js/ia.js"></script>
 <script src="/static/js/hoje.js"></script>
+<script src="/static/js/conversas.js"></script>
 <script src="/static/js/prospeccao/api.js"></script>
 <script src="/static/js/prospeccao/templates.js"></script>
 <script src="/static/js/prospeccao/biblioteca.js"></script>

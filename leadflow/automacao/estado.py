@@ -2,7 +2,7 @@
 import json
 import random
 from contextlib import nullcontext
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from leadflow import relogio
 from leadflow.prospeccao import config as cfg_prosp
@@ -25,9 +25,21 @@ def gravar_estado(con, chave: str, valor) -> None:
 FERIADOS = {"01-01", "04-21", "05-01", "09-07", "10-12", "11-02", "11-15", "11-20", "12-25"}
 
 
+def dia_de_envio(config: dict, data: date) -> bool:
+    return data.strftime("%m-%d") not in FERIADOS and data.isoweekday() in cfg_prosp.dias_config(config["auto_dias"])
+
+
+def proximo_dia_de_envio(config: dict, data: date) -> date:
+    for _ in range(15):  # sempre há um dia de envio em duas semanas
+        if dia_de_envio(config, data):
+            break
+        data += timedelta(days=1)
+    return data
+
+
 def dentro_da_janela(config: dict, instante: datetime) -> bool:
     hora = instante.strftime("%H:%M")
-    return instante.strftime("%m-%d") not in FERIADOS and instante.isoweekday() in cfg_prosp.dias_config(config["auto_dias"]) and any(
+    return dia_de_envio(config, instante) and any(
         inicio <= hora < fim for inicio, fim in cfg_prosp.janelas_config(config["auto_janelas"])
     )
 

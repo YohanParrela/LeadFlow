@@ -96,8 +96,10 @@ async function api(url, corpo) {
 }
 
 // estado de navegação e formatação
-let tela = "hoje";  // hoje | leads | config | prospeccao | biblioteca | vendas
-const TELAS = {hoje:"telaHoje", leads:"telaLeads", config:"telaConfig", prospeccao:"telaProsp", biblioteca:"telaBiblio", vendas:"telaVendas"};
+let tela = "hoje";  // hoje | leads | conversas | config | prospeccao | biblioteca | vendas
+const TELAS = {hoje:"telaHoje", leads:"telaLeads", conversas:"telaConversas", config:"telaConfig", prospeccao:"telaProsp", biblioteca:"telaBiblio", vendas:"telaVendas"};
+// telas sem botão no menu: qual item fica marcado
+const MENU_DE = {prospeccao:"hoje", vendas:"conversas", biblioteca:"config"};
 let filtroStatus = "";  // "" | "novo" | "quentes" | "contatado" | "sem interesse" | "vendido"
 const dataHoje = () => new Date().toLocaleDateString("sv");  // AAAA-MM-DD no fuso local
 const dataBr = s => s ? s.split("-").reverse().join("/") : "";
@@ -172,10 +174,10 @@ function confirmarMinimo(l) {
 // navegação
 function irPara(v) {
   tela = v;
-  const navAlvo = v === "biblioteca" ? "prospeccao" : v;
+  const navAlvo = MENU_DE[v] || v;
   document.querySelectorAll(".nav").forEach(b => b.dataset.view === navAlvo ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   for (const [nome, id] of Object.entries(TELAS)) $(id).hidden = nome !== v;
-  if (v === "hoje") { window.carregarHoje?.(); return; }
+  if (v === "hoje" || v === "conversas") { window.carregarHoje?.(); return; }
   if (v === "leads") { carregarResumo(); carregarLeads(); carregarAbordados(); return; }
   window.aoAbrirTela?.(v);
 }

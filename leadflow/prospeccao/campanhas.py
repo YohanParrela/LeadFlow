@@ -222,7 +222,8 @@ def _tem_item_sem_confirmacao(con, campanha_id):
 
 
 def criar_campanha(con, nome, modelo_id, audio_id, filtros, limite_diario, filtrar: Callable,
-                   modo: str = "manual") -> dict:
+                   modo: str = "manual", pausada: bool = False) -> dict:
+    """`pausada`: a fila é montada, mas nada sai até o Iniciar."""
     filtros = _filtros_campanha(filtros)
     dados = {"nome": nome, "modelo_id": modelo_id, "audio_id": audio_id, "limite_diario": limite_diario, "modo": modo}
     with con:
@@ -231,10 +232,11 @@ def criar_campanha(con, nome, modelo_id, audio_id, filtros, limite_diario, filtr
         candidatos, _ = _candidatos_campanha(con, filtros, filtrar)
         agora_str = relogio.agora().isoformat(" ", "seconds")
         campanha_id = con.execute("""
-            INSERT INTO campanhas (nome, modelo_id, audio_id, filtros, limite_diario, criada_em, atualizada_em, modo)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO campanhas (nome, modelo_id, audio_id, filtros, limite_diario, criada_em, atualizada_em, modo,
+                                   estado, pausa_motivo)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (dados["nome"], modelo_id, audio_id, json.dumps(filtros, ensure_ascii=False), limite_diario,
-              agora_str, agora_str, modo)).lastrowid
+              agora_str, agora_str, modo, *(("pausada", "manual") if pausada else ("ativa", "")))).lastrowid
         _inserir_fila(con, campanha_id, candidatos)
     return {"id": campanha_id, "entram": len(candidatos)}
 
@@ -292,6 +294,31 @@ def atualizar_fila(con, id: int, filtrar: Callable) -> int:
         candidatos, _ = _candidatos_campanha(con, json.loads(campanha["filtros"]), filtrar, id)
         _inserir_fila(con, id, candidatos)
         return len(candidatos)
+
+
+def enfileirar_novos(con, filtrar: Callable) -> int:
+    """Põe os leads novos na fila do disparo automático, sem você montar campanha.
+
+    Quem não cabe nos filtros das campanhas que já existem vai para a "Novos leads", sem filtro. Ela só nasce
+    ligada se o disparo já estava ligado: uma busca nunca começa os envios.
+    """
+    automaticas = con.execute("""
+        SELECT id, estado, filtros, modelo_id FROM campanhas
+        WHERE modo='automatico' AND estado IN ('ativa', 'pausada') ORDER BY id
+    """).fetchall()
+    entraram = sum(atualizar_fila(con, c["id"], filtrar) for c in automaticas)
+    if any(json.loads(c["filtros"]) == {} for c in automaticas):
+        return entraram
+    if not previa_campanha(con, {}, filtrar)["entram"]:
+        return entraram
+    ativos = [r[0] for r in con.execute("SELECT id FROM modelos WHERE etapa='abordagem' AND arquivado=0 ORDER BY id")]
+    if not ativos:
+        raise ValueError("Crie a primeira mensagem em Ajustes para os leads entrarem na fila.")
+    usado = automaticas[-1]["modelo_id"] if automaticas else None
+    return entraram + criar_campanha(
+        con, "Novos leads", usado if usado in ativos else ativos[0], None, {},
+        cfg_prosp.ler_config(con)["auto_limite_diario"], filtrar, modo="automatico",
+        pausada=not any(c["estado"] == "ativa" for c in automaticas))["entram"]
 
 
 def excluir_campanha(con, id: int) -> bool:

@@ -72,7 +72,7 @@ Transições automáticas importantes:
     - **Aprovação:** com `ia_sozinha` desligada, nada sai sem o usuário aprovar. Com `ia_sozinha` ligada, a sugestão que passa nas regras fixas é aprovada na hora, sem Telegram. O aprovado entra na `fila` (`tipo='followup'`, `rascunho_id`) e usa a mesma reserva, confirmação e regra de `incerto`. Sai antes dos outros envios, só na janela do chip, sem depender de campanha ativa, intervalo ou limite diário. Se a conversa andou depois da aprovação, o item vira `pulado` (`conversa_andou`) e o usuário é avisado.
     - **Desligar:** gravar `ia_conversa` ou `ia_sozinha` como falso cancela as respostas que ainda não saíram (`pulado`, `ia_desligada`); religar não as solta.
     - **Usuário no celular:** o que ele escreve direto no chip chega por `/api/auto/resposta` com `propria: true` e é guardado como `origem='celular'`, só em conversa que o cliente já respondeu. A IA para nessa conversa. O eco dos envios do próprio LeadFlow é ignorado (mesmo `id_externo`, ou mesmo texto de um item `aberto`/`incerto`). Saudação ou ausência automática do WhatsApp Business também conta como mensagem do usuário.
-    - Depois que uma `recusa` saiu, a IA não escreve mais nesse número. A tela Hoje mostra em cada lead quente se a conversa está com a IA ou com o usuário (`conversa.situacao_na_tela`).
+    - Depois que uma `recusa` saiu, a IA não escreve mais nesse número. A tela Conversas mostra em cada lead quente se a conversa está com a IA ou com o usuário (`conversa.situacao_na_tela`).
 - **Mudança manual para `sem interesse` (`atualizar_lead`):** se o payload não trouxer `proximo_contato` explícito e o lead estiver sem retorno ou vencido, agenda automaticamente via `dias_proximo_followup`. Passar `proximo_contato: ""` explicitamente desativa retornos futuros ("Sem retorno").
 - **Mudança para `vendido` (`atualizar_lead`):** exige `venda` válida no payload ou registro prévio em `vendas`; caso contrário levanta `VendaInvalida("venda_sem_valor")` sem alterar o status.
 
@@ -128,6 +128,9 @@ Regras da revisão de site (`site_ruim`):
 ---
 
 ## 5. Disparo Automático: Prioridade, Limites, Janelas e Pausas (`leadflow/automacao/`)
+
+### Busca põe os leads na fila (`campanhas.enfileirar_novos`)
+Ao terminar uma busca, `atualizar_fila` roda em toda campanha automática não encerrada. Se sobrarem candidatos e nenhuma delas aceitar todos os leads (filtros vazios), nasce a campanha "Novos leads". Ela nasce pausada, a não ser que já exista uma campanha automática ativa. Sem modelo de primeira mensagem, a busca avisa e nada entra na fila.
 
 ### Ordem exata de `automacao.reservar(con, instante, rng)`
 1. `marcar_incertos(con, instante)`: itens `automatico=1, estado='aberto'` com `aberto_em < instante - 10 min`:
@@ -200,12 +203,13 @@ garante isso.
 - **Só abre a situação quem tem modelo:** a primeira mensagem e o áudio só registram `contexto_followup` quando existe modelo ativo daquela situação. Sem modelo, o envio segue a cadência por dia ou o modelo padrão. Prévia e proposta são sempre registradas.
 - **Status permitido por situação:** primeira mensagem → só `contatado` (mudar o status na mão, ex.: para Interessado depois de uma ligação, encerra a espera); áudio → `contatado` ou `respondeu`; prévia e proposta → `contatado`, `respondeu`, `interessado` ou `negociando`.
 - Uma resposta registrada ou um novo envio (que não seja o próprio follow-up) encerra a situação anterior. Quando uma resposta ou um avanço chega durante uma reserva de abordagem/áudio, a confirmação tardia preserva o andamento da conversa.
-- O follow-up usa um modelo ativo do passo. Versões que usam um dado que o lead não tem (`{cidade}` vazio, por exemplo) ficam de fora; se nenhuma serve, o lead aparece em "deviam receber, mas não vão" na tela Hoje (`campo_faltando`) e não conta como pronto.
-- Se a situação ficar sem nenhum modelo ativo (arquivado), o lead volta para os retornos por dia/modelo padrão quando eles o cobrem; se não cobrem, aparece como `sem_modelo` na tela Hoje.
+- O follow-up usa um modelo ativo do passo. Versões que usam um dado que o lead não tem (`{cidade}` vazio, por exemplo) ficam de fora; se nenhuma serve, o lead aparece em "deviam receber, mas não vão" na tela Conversas (`campo_faltando`) e não conta como pronto.
+- Se a situação ficar sem nenhum modelo ativo (arquivado), o lead volta para os retornos por dia/modelo padrão quando eles o cobrem; se não cobrem, aparece como `sem_modelo` na tela Conversas.
 - **Situação em andamento** = aberta (nenhuma resposta nem envio novo depois dela), com modelo ativo e com o lead num status que ela atende. Só enquanto está em andamento ela tira o lead dos retornos por dia/modelo padrão. Por isso: quem ficou **Sem interesse** (por resposta ou marcando na mão) volta a receber o retorno frio de `auto_followup_sem_interesse_min_dias`; e uma mensagem manual sua depois da primeira mensagem encerra a situação e o lead segue os retornos por dia (`followup._numeros_em_situacao`).
 - A reserva só é liberada uma vez, após conferir de novo que o mesmo passo continua devido e que o texto continua valendo, imediatamente antes do envio.
 - Reserva incerta exige resolução manual. Uma reserva cancelada antes da liberação, uma falha conhecida antes de enviar ou a confirmação manual de que o envio incerto não saiu permitem nova reserva do mesmo passo quando a situação continuar devida. Número sem WhatsApp trava a situação.
-- `Sem retorno` (cancelar na tela Hoje ou no detalhe do lead), descadastro, status fora do permitido, nota/avaliações mínimas, limites e pausas do chip impedem o envio.
+- A data prevista mostrada na tela é sempre um dia de envio: pula fim de semana e feriado (`estado.proximo_dia_de_envio`).
+- `Sem retorno` (cancelar na tela Conversas ou no detalhe do lead), descadastro, status fora do permitido, nota/avaliações mínimas, limites e pausas do chip impedem o envio.
 
 ### Retornos por dia e modelo padrão (leads sem situação com modelo)
 

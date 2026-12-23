@@ -123,6 +123,7 @@ function linhaVenda(l) {
 }
 
 $("telaVendas").innerHTML = `
+  ${VOLTAR("conversas", "Conversas")}
   <header>
     <div class="titulo">
       <h1>Vendas</h1>
@@ -132,6 +133,8 @@ $("telaVendas").innerHTML = `
   <div class="kpis" id="vKpis"></div>
   <div id="vSemValor"></div>
   <div id="vLista"></div>`;
+
+$("telaVendas").querySelector("[data-ir]").onclick = $("verVendas").onclick = () => irPara(tela === "vendas" ? "conversas" : "vendas");
 
 const kpi = (rotulo, valor, sub, icone, destaque = false) => el("div", {className: "kpi" + (destaque ? " destaque" : "")}, ico(icone),
   el("div", {}, el("span", {textContent: rotulo}), el("b", {textContent: valor}), sub && el("small", {textContent: sub})));

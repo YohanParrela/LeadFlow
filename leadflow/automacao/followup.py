@@ -397,7 +397,7 @@ def _frase(p: dict, config: dict) -> str:
     estado, motivo, lead = p["estado"], p.get("motivo"), p["lead"]
     situacao = NOME_SITUACAO.get(p.get("situacao"), "")
     if estado in ("pronto", "agendado"):
-        quando = "hoje (dentro do horário do chip)" if estado == "pronto" else f"em {_br(p['data'])}"
+        quando = "hoje (dentro do horário do chip)" if p["hoje"] else f"em {_br(p['data'])}"
         if p["sistema"] == "situacao":
             ordem = f"o {p['indice']}º follow-up de {p['total']}" if p["total"] > 1 else "o follow-up"
             return (f"Vai receber {ordem} {quando}: {p['passo']} dias depois "
@@ -454,7 +454,13 @@ class _Avaliador:
             # o motivo da situação explica melhor o que falta.
             if situacao is not None and p["estado"] not in ("pronto", "agendado"):
                 p = situacao
-        resultado = {k: v for k, v in p.items() if k not in ("lead", "opcoes")}
+        if p["estado"] in ("pronto", "agendado"):
+            from leadflow.automacao import estado as est
+            # a data prometida na tela é a de um dia em que o chip trabalha
+            dia = est.proximo_dia_de_envio(self.config, max(date.fromisoformat(p["data"]), self.hoje))
+            p["hoje"] = dia == self.hoje and p["estado"] == "pronto"
+            p["data"] = dia.isoformat()
+        resultado = {k: v for k, v in p.items() if k not in ("lead", "opcoes", "hoje")}
         resultado["place_id"] = lead["place_id"]
         resultado["vai"] = p["estado"] in ("pronto", "agendado")
         resultado["texto"] = _frase(p, self.config)

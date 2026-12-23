@@ -55,10 +55,10 @@ Ferramenta local (rodando no PC do usuário) para prospectar empresas no Google 
 | --- | --- | --- | --- |
 | Entrypoint & config | `app.py`, `leadflow/servidor.py`, `config.py`, `relogio.py` | `index.html`, `js/core.js`, `js/init.js` | `test_arquitetura.py` |
 | Banco & migrações | `leadflow/db.py`, `leadflow/migracoes.py` | — | `test_prospeccao.py` |
-| Leads, Busca & Hoje | `leadflow/leads/{classificacao,busca,repositorio,hoje,exemplo}.py` | `js/leads.js`, `js/detalhe.js`, `js/hoje.js` | `test_app.py` |
+| Leads, Busca & Hoje | `leadflow/leads/{classificacao,busca,repositorio,hoje,exemplo}.py` | `js/leads.js`, `js/detalhe.js`, `js/hoje.js`, `js/conversas.js` | `test_app.py` |
 | Assistente de IA | `leadflow/ia/{prompts,cliente}.py` | `js/ia.js` | `test_app.py` |
 | Prospecção manual | `leadflow/prospeccao/{erros,config,modelos,audios,fila,campanhas}.py` | `js/prospeccao/{api,templates,biblioteca,campanhas,rapida,config}.js` | `test_prospeccao.py` |
-| Disparo automático & follow-up | `leadflow/automacao/{estado,respostas,disparo,followup,conversa}.py` | `js/prospeccao/{campanhas,config}.js` | `test_automacao.py`, `test_conversa.py`, `test_app.py` |
+| Disparo automático & follow-up | `leadflow/automacao/{estado,respostas,disparo,followup,conversa,plano}.py` | `js/prospeccao/{campanhas,config}.js` | `test_automacao.py`, `test_conversa.py`, `test_app.py` |
 | Vendas | `leadflow/vendas.py` | `js/vendas.js` | `test_vendas.py` |
 | Camada HTTP | `leadflow/http/{base,rotas_leads,rotas_prospeccao,painel,automacao_api,telegram}.py` | `css/{base,prospeccao}.css` | `test_app.py`, `test_prospeccao.py` |
 

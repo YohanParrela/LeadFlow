@@ -81,6 +81,7 @@ LeadFlow/
 │   │   ├── respostas.py          # Webhook de resposta, descadastro, JID BR e enfileiramento PTT
 │   │   ├── conversa.py           # IA que continua a conversa: regras, rascunhos e reserva da resposta aprovada
 │   │   ├── followup.py           # Quem recebe follow-up, quando e por quê: reserva, revalidação e previsão da tela
+│   │   ├── plano.py              # O que o disparo vai fazer em seguida, para a tela Início (só leitura)
 │   │   └── disparo.py            # reservar(), preparar_audio(), confirmar(), falhou(), resolver_incerto()
 │   └── http/
 │       ├── base.py               # ESTATICOS allowlist, LIMITE_JSON, ErroHTTP, BaseHandler

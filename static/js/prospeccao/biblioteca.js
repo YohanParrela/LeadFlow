@@ -58,7 +58,7 @@ function renderizarFollowups(ativos) {
   $("bFollowups").replaceChildren(
     el("h2", {textContent:"Follow-ups"}),
     el("p", {className:"sub"}, "Saem sozinhos se o cliente não responder, contando os dias depois de cada envio. ",
-      cfgProsp.auto_followup_ativo ? "Ligado." : el("button", {type:"button", className:"link", textContent:"Está desligado: ligar em Configurações", onclick:() => irPara("config")})),
+      cfgProsp.auto_followup_ativo ? "Ligado." : el("button", {type:"button", className:"link", textContent:"Está desligado: ligar", onclick: async () => { await guardarCfg({auto_followup_ativo:true}); carregarBiblioteca(); }})),
     ...linhas);
 }
 
@@ -100,6 +100,7 @@ async function arquivarAudio(a, arquivar) {
 
 function renderizarAudiosBiblioteca(audios) {
   const arquivados = $("bVer").value === "1";
+  $("bAudiosSec").hidden = !audios.length;  // nunca usou áudio: não ocupa a tela
   if (!audios.length) {
     $("bAudiosLista").replaceChildren(el("div", {className:"vazio-audio"},
       el("span", {className:"sub", textContent: arquivados
@@ -299,7 +300,7 @@ $("mForm").onsubmit = async ev => {
   aviso("Mensagem salva.");
   await window.recarregarMensagens();
   if (tela === "biblioteca") carregarBiblioteca();
-  if (tela === "config") carregarModelosFollowupAuto();
+  if (tela === "config") carregarTextos();
   depois?.(id, dados.etapa);
 };
 $("bNova").onclick = () => editarModelo();

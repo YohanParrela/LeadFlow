@@ -163,6 +163,19 @@ class TesteBusca(unittest.TestCase):
         self.assertFalse(busca.progresso["rodando"])
         self.assertIn("database is locked", busca.progresso["mensagem"])
 
+    def test_erro_ao_montar_a_fila_aparece_e_libera_nova_busca(self):
+        def falha(con):
+            con.execute("SELECT 1")
+            raise ValueError("sem mensagem")
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "DB", Path(d) / "t.db"), \
+             mock.patch.object(busca, "chamar_google", return_value={}), mock.patch.dict(busca.progresso, rodando=True):
+            busca.executar_busca(["dentista"], "SP", ["Bauru"], ao_terminar=falha)
+            self.assertFalse(busca.progresso["rodando"])
+            self.assertEqual(busca.progresso["mensagem"], "Erro ao montar a fila: sem mensagem")
+            busca.executar_busca(["dentista"], "SP", ["Bauru"], ao_terminar=lambda con: 3)
+            self.assertEqual((busca.progresso["na_fila"], busca.progresso["mensagem"]), (3, "Concluído."))
+
     def test_busca_nao_bloqueia_gravacao(self):
         def checar_falso(_url):
             with closing(sqlite3.connect(config.DB, timeout=0.2)) as con, con:

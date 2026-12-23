@@ -31,7 +31,7 @@ function abrirIA(l) {
   $("iaFollowup").classList.toggle("primario", !ehNovo);
   $("iaFollowup").textContent = l.status === "sem interesse" ? "Escrever follow-up de reabordagem" : "Escrever follow-up";
   $("iaCliente").value = ""; $("iaTexto").value = ""; $("iaStatus").className = ""; $("iaVersoes").replaceChildren();
-  $("iaStatus").textContent = $("vendedor").value.trim() ? "" : "Dica: preencha \"Seu perfil para a IA\" em Configurações para a mensagem se apresentar com seu nome.";
+  $("iaStatus").textContent = $("vendedor").value.trim() ? "" : "Dica: preencha \"Seu perfil\" em Ajustes para a mensagem se apresentar com seu nome.";
   $("iaZap").hidden = !l.whatsapp;
   const site = localStorage.getItem("siteExemplo:" + l.place_id);  // null = não tem
   $("iaTemSite").checked = site !== null; $("iaSite").value = site || ""; $("iaSite").hidden = site === null;

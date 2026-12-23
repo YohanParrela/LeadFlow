@@ -321,7 +321,7 @@ async function abrirCampanha(c = null) {
   $("cMinAval").value = c ? (f.min_avaliacoes || 0) : (cfgProsp.min_avaliacoes ?? 50);
   $("cQuem").disabled = !!c; $("cFixos").hidden = !c;
   $("cLimite").value = c ? c.limite_diario : Math.min(30, cfgProsp.limite_global);
-  $("cLimiteSub").textContent = `Vale também o limite geral de ${cfgProsp.limite_global} por dia (Configurações), somando todas as campanhas e os envios fora delas.`;
+  $("cLimiteSub").textContent = `Vale também o limite geral de ${cfgProsp.limite_global} por dia (Ajustes), somando todas as campanhas e os envios fora delas.`;
   previaCampanha();
   $("cDlg").showModal();
   $("cNome").focus();
@@ -330,7 +330,7 @@ async function abrirCampanha(c = null) {
 
 function explicarModo() {
   $("cModoSub").textContent = $("cModo").value === "automatico"
-    ? "O chip conectado manda sozinho, nos dias, horários e intervalos das Configurações. Quem responder, você atende pelo celular do chip."
+    ? "O chip conectado manda sozinho, nos dias, horários e intervalos de Ajustes. Quem responder, você atende pelo celular do chip."
     : "Você abre cada conversa na Prospecção rápida, envia pelo seu WhatsApp e confirma.";
 }
 $("cModo").onchange = () => { explicarModo(); previaCampanha(); };

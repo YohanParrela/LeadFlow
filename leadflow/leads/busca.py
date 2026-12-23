@@ -11,7 +11,7 @@ from leadflow.leads import classificacao
 from leadflow.prospeccao import config as cfg_prosp
 
 _cidades: dict[str, list[str]] = {}
-progresso = {"rodando": False, "feitas": 0, "total": 0, "novos": 0, "pulados": 0, "mensagem": ""}
+progresso = {"rodando": False, "feitas": 0, "total": 0, "novos": 0, "pulados": 0, "na_fila": 0, "mensagem": ""}
 trava = threading.Lock()
 
 
@@ -48,7 +48,8 @@ def cidades(uf: str) -> list[str]:
 
 
 def executar_busca(segmentos: list[str], uf: str, lista_cidades: list[str], refazer: bool = False,
-                   nota_min: float | None = None, avaliacoes_min: int = 0) -> None:
+                   nota_min: float | None = None, avaliacoes_min: int = 0, ao_terminar=None) -> None:
+    """`ao_terminar(con)` recebe os leads salvos, mesmo se a busca parou no meio, e devolve quantos entraram na fila."""
     con = None
     descartados = 0
     try:
@@ -123,6 +124,11 @@ def executar_busca(segmentos: list[str], uf: str, lista_cidades: list[str], refa
     except Exception as e:  # mostra na página em vez de morrer calado
         progresso["mensagem"] = f"Erro: {e}"
     finally:
+        if ao_terminar is not None and con is not None:
+            try:
+                progresso["na_fila"] = ao_terminar(con)
+            except Exception as e:
+                progresso["mensagem"] = f"Erro ao montar a fila: {e}"
         progresso["rodando"] = False
         if con is not None:
             con.close()

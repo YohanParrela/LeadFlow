@@ -14,7 +14,7 @@ Outras ajudas:
 - **Conversa:** o que você manda pelo LeadFlow e as respostas que cola no assistente ficam guardadas em cada lead. A IA lê essa conversa para sugerir a próxima resposta.
 - **Qual mensagem responde mais:** na Biblioteca, cada tipo de primeira mensagem mostra quantas empresas receberam e quantas responderam.
 - **Nota acima de 4,5:** a lista, a fila e o CSV vêm só com essas empresas, com as estrelas ao lado do nome. Desmarque a opção para ver todas. A tela "Para hoje" mostra os retornos com qualquer nota.
-- **Vendas:** ao marcar um lead como Vendido, o app pergunta o valor do site e a mensalidade (se tiver). O cartão **Ganho este mês** e a tela **Vendas** mostram quanto entrou no mês, o total e as mensalidades ativas. A mensalidade conta todo mês, a partir do mês seguinte à venda, até você clicar em **Encerrar mensalidade**.
+- **Vendas:** ao marcar um lead como Vendido, o app pergunta o valor do site e a mensalidade (se tiver). O cartão **Ganho este mês** e a tela **Vendas** (botão no topo de **Conversas**) mostram quanto entrou no mês, o total e as mensalidades ativas. A mensalidade conta todo mês, a partir do mês seguinte à venda, até você clicar em **Encerrar mensalidade**.
 - **Exemplo grátis:** nos detalhes do lead, abre um site de demonstração com o nome, a nota, o telefone e o mapa da empresa. Tire um print e mande. Com a IA ligada, "Textos do exemplo com IA" escreve a frase de destaque e os cartões para aquele segmento.
 
 Tudo roda no seu computador. Os dados ficam na pasta `dados/` do projeto (banco `leads.db`, áudios e backups).
@@ -73,7 +73,7 @@ Para fechar o app, aperte **Ctrl+C** no terminal.
 
 ## IA (para escrever as mensagens)
 
-O botão **WhatsApp** abre a conversa com a mensagem marcada como **No botão WhatsApp** em **Prospecção → Biblioteca**. O botão **IA** abre o assistente, que escreve a primeira mensagem em 3 versões para você escolher, analisa o site ruim e sugere respostas para o cliente. Sem a chave, o resto do app funciona e o botão WhatsApp continua usando a mensagem da Biblioteca. Ele usa a API da River, que é compatível com a da OpenAI.
+Em **Buscar**, clique em **Abrir** na empresa. O botão **WhatsApp** abre a conversa com a mensagem marcada como **No botão WhatsApp** em **Ajustes → Textos**. O botão **Assistente IA** abre o assistente, que escreve a primeira mensagem em 3 versões para você escolher, analisa o site ruim e sugere respostas para o cliente. Sem a chave, o resto do app funciona e o botão WhatsApp continua usando a mensagem da Biblioteca. Ele usa a API da River, que é compatível com a da OpenAI.
 
 A IA segue um roteiro de vendas (diagnóstico antes do preço, uma pergunta por mensagem, quebra de objeções). Se você já montou um site exemplo para a empresa, marque **Já tenho um site exemplo pronto** no assistente, cole o link público (ou deixe vazio para só oferecer o print) e clique de novo no botão de escrever. A escolha fica salva neste navegador, por empresa.
 
@@ -83,11 +83,11 @@ Para ativar, guarde a chave:
 setx RIVER_API_KEY "SUA_CHAVE_AQUI"
 ```
 
-Depois preencha **"Seu perfil para a IA"** em Configurações: seu nome, cidade, o que você oferece e, se quiser, preço e prazo. Cada clique no botão é uma chamada paga à API. Leia o texto antes de enviar.
+Depois preencha **"Seu perfil"** em Ajustes: seu nome, cidade, o que você oferece e, se quiser, preço e prazo. Cada clique no botão é uma chamada paga à API. Leia o texto antes de enviar.
 
 ## Disparo automático (opcional)
 
-Uma campanha pode ser **automática**: o LeadFlow manda sozinho a primeira mensagem curta (por exemplo, "Oi! Aqui é o Yohan. Falo com o responsável pela {empresa}?") pelo WhatsApp de um **chip só para isso**, nos dias, horários e intervalos que você escolher em Configurações. Quem responder, você atende pelo celular desse chip.
+Uma campanha pode ser **automática**: o LeadFlow manda sozinho a primeira mensagem curta (por exemplo, "Oi! Aqui é o Yohan. Falo com o responsável pela {empresa}?") pelo WhatsApp de um **chip só para isso**, de segunda a sexta, no horário que você escolher em Ajustes. As empresas de cada busca entram sozinhas na fila, e nada sai até você clicar em **Iniciar** na tela **Início**, que mostra o que será enviado. Quem responder aparece em **Conversas**, e você atende pelo celular desse chip.
 
 **Risco:** o envio usa a Evolution API, que conecta o WhatsApp como se fosse o WhatsApp Web. Não é oficial e vai contra os termos do WhatsApp. Mensagem para quem não conhece o número pode levar ao bloqueio do chip. Por isso: **nunca use seu número principal**, comece com poucos envios por dia e aumente aos poucos.
 
@@ -148,13 +148,13 @@ docker compose exec n8n n8n import:workflow --input=/fluxos/respostas.json
 
 Abra <http://127.0.0.1:5679>, crie seu usuário do n8n (fica só no seu PC), abra **LeadFlow · Disparo** e **LeadFlow · Respostas** e ative os dois.
 
-Para a Evolution avisar o n8n quando um cliente responder (colocando o lead automaticamente em **Respondeu** na tela **Hoje**, salvando na conversa e detectando pedidos de descadastro), rode uma vez trocando `SUA_EVOLUTION_API_KEY`:
+Para a Evolution avisar o n8n quando um cliente responder (colocando o lead automaticamente em **Respondeu** na tela **Conversas**, salvando na conversa e detectando pedidos de descadastro), rode uma vez trocando `SUA_EVOLUTION_API_KEY`:
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/webhook/set/leadflow -Headers @{apikey="SUA_EVOLUTION_API_KEY"} -ContentType "application/json" -Body '{"webhook":{"enabled":true,"url":"http://n8n:5678/webhook/leadflow-respostas","byEvents":false,"base64":false,"events":["MESSAGES_UPSERT"]}}'
 ```
 
-Para ativar o **follow-up automático** (opcional, desligado por padrão), crie os follow-ups em **Prospecção → Biblioteca** (ex.: 3, 7 e 15 dias) e ligue em **Configurações → Follow-up**. Ele só envia para leads em **Contatado** que ainda não responderam e respeita o limite diário do chip.
+Para ativar o **follow-up automático** (opcional, desligado por padrão), abra **Ajustes → Textos → Criar, arquivar e ver qual responde mais**, crie os retornos (ex.: 3, 7 e 15 dias) e clique em **Está desligado: ligar**. Ele só envia para leads em **Contatado** que ainda não responderam e respeita o limite diário do chip.
 
 **Nunca use "Retry" numa execução que falhou nem ligue "Retry On Fail" no nó de envio:** repetir pode mandar a mesma mensagem duas vezes. Se o envio der erro sem a certeza de que a mensagem não saiu (tempo esgotado, rede caída), o fluxo não devolve o lead para a fila. Depois de 10 minutos ele aparece em **Não sei se saiu** para você conferir no celular do chip.
 
@@ -164,15 +164,15 @@ Para ativar o **follow-up automático** (opcional, desligado por padrão), crie 
 python app.py
 ```
 
-O terminal deve mostrar `Disparo automático ligado em http://127.0.0.1:8001`. Crie uma campanha com **Envio: Automático** e clique em **Iniciar**. O cartão do chip, no topo da tela Prospecção, mostra se está conectado, se está no horário, o próximo envio e quantos já saíram hoje.
+O terminal deve mostrar `Disparo automático ligado em http://127.0.0.1:8001`. Crie a primeira mensagem em **Ajustes**, faça uma busca e clique em **Iniciar** na tela **Início**. Ela mostra se está enviando, se o chip desconectou, quem são os próximos e quantas mensagens já saíram hoje.
 
 Para escrever várias versões da mensagem, separe-as na Biblioteca com uma linha só com `---`. Cada envio sorteia uma.
 
-O sistema mostra que usa a Evolution API (condição da licença dela) em Configurações.
+O sistema mostra que usa a Evolution API (condição da licença dela) no cartão do chip, na tela Campanhas.
 
 ### Áudio nas campanhas automáticas
 
-Em **Prospecção → Biblioteca** ou ao criar/editar uma campanha, clique em
+A tela **Campanhas** não fica no menu: ela abre pelo aviso de mensagens sem confirmação, no Início. Ao criar ou editar uma campanha nela, clique em
 **Anexar áudio** e selecione o áudio na campanha. Use OGG, OPUS, MP3, M4A ou WAV de até 10 MB.
 O LeadFlow salva o arquivo na pasta `dados/audios/`.
 
@@ -193,7 +193,7 @@ Quando alguém responde, a IA lê a conversa e sugere a próxima mensagem no seu
 1. No Telegram, crie um bot com o **@BotFather** e mande "oi" para ele.
 2. Guarde `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` (o número da sua conta) do mesmo jeito que a `RIVER_API_KEY` e reinicie o LeadFlow.
 3. Preencha **"Seu perfil para a IA"** com seu nome e o que você faz.
-4. Em **Configurações > Seu perfil para a IA**, escolha **IA sugere a resposta e pede minha aprovação no Telegram**.
+4. Envie `{"ia_conversa": true, "ia_sozinha": false}` para `POST /api/config` do painel. A tela Ajustes só oferece a IA respondendo sozinha ou desligada.
 
 Use um bot só para isso. Se você responder direto no celular do chip, toque também em **Eu respondo**: o LeadFlow não vê o que é digitado no celular.
 

@@ -51,6 +51,11 @@ def get_leads(handler, url, q: dict) -> bool:
             dados = hoje.painel_hoje(con)
         handler.responder(200, dados)
         return True
+    if url.path == "/api/inicio":
+        with closing(db.conectar()) as con:
+            dados = automacao.plano_disparo(con, relogio.agora())
+        handler.responder(200, dados)
+        return True
     if url.path == "/api/followups":
         with closing(db.conectar()) as con:
             dados = hoje.painel_followups(con)
@@ -131,11 +136,13 @@ def _post_buscar(handler) -> None:
         if busca.progresso["rodando"]:
             return handler.erro(409, "busca_em_andamento", "Já tem uma busca rodando.")
         busca.progresso.update(
-            rodando=True, feitas=0, total=len(segmentos) * len(lista), novos=0, pulados=0, mensagem="Iniciando..."
+            rodando=True, feitas=0, total=len(segmentos) * len(lista), novos=0, pulados=0, na_fila=0,
+            mensagem="Iniciando..."
         )
     threading.Thread(
         target=busca.executar_busca,
-        args=(segmentos, uf, lista, bool(d.get("refazer")), nota_min, avaliacoes_min),
+        args=(segmentos, uf, lista, bool(d.get("refazer")), nota_min, avaliacoes_min,
+              lambda con: campanhas.enfileirar_novos(con, repositorio.filtrar_leads)),
         daemon=True,
     ).start()
     handler.responder(200, {"ok": True})

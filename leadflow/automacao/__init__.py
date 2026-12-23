@@ -22,6 +22,7 @@ from leadflow.automacao.estado import (
     sortear_proximo_envio,
 )
 from leadflow.automacao.followup import painel_followups, previsao_lead
+from leadflow.automacao.plano import plano_disparo
 from leadflow.automacao.respostas import (
     aplicar_classificacao,
     conversa_para_classificar,
@@ -34,6 +35,6 @@ __all__ = [
     "conversa", "disparo", "estado", "followup", "respostas",
     "aplicar_classificacao", "confirmar", "contar_elegiveis_followup", "conversa_para_classificar", "dentro_da_janela", "eh_descadastro",
     "estado_automacao", "falhou", "gravar_estado", "iniciar_campanha", "ler_estado",
-    "marcar_incertos", "painel_followups", "pausar_automaticas", "previsao_lead", "pausar_campanha", "preparar_audio",
+    "marcar_incertos", "painel_followups", "pausar_automaticas", "plano_disparo", "previsao_lead", "pausar_campanha", "preparar_audio",
     "registrar_conexao", "registrar_propria", "registrar_resposta", "reservar", "revalidar_followup", "resolver_incerto", "sortear_proximo_envio",
 ]

@@ -23,6 +23,138 @@ class TesteVersoes(unittest.TestCase):
         self.assertEqual(prospeccao.escolher_versao("a\n---\nb", random.Random(1)), "a")
 
 
+class TestePlano(BancoCampanhas):
+    """O que a tela Início promete tem que ser o que o disparo faz."""
+
+    def setUp(self):
+        super().setUp()
+        with self.con:
+            automacao.gravar_estado(self.con, "conexao_estado", "open")
+        prospeccao.salvar_config(self.con, {"auto_janelas": "08:00-18:00", "auto_limite_diario": 40, "limite_global": 40})
+
+    def criar(self, pausada=True, limite=40):
+        return prospeccao.criar_campanha(self.con, "Teste", self.modelo, None, {}, limite, repositorio.filtrar_leads,
+                                         modo="automatico", pausada=pausada)["id"]
+
+    def plano(self, *quando):
+        instante = datetime(*quando)
+        with mock.patch.object(relogio, "agora", return_value=instante):
+            return automacao.plano_disparo(self.con, instante)
+
+    def test_fila_criada_pausada_nao_envia(self):
+        self.lead("a", 1)
+        campanha = self.criar()
+        self.assertEqual(automacao.reservar(self.con, datetime(2026, 12, 7, 10), random.Random(1))["motivo"], "sem_campanha")
+        automacao.iniciar_campanha(self.con, campanha)
+        self.assertIn("item", automacao.reservar(self.con, datetime(2026, 12, 7, 10), random.Random(1)))
+
+    def test_conta_so_quem_pode_receber(self):
+        for i in range(3):
+            self.lead(f"ok{i}", i)
+        self.lead("nota_baixa", 10, nota=3.0)
+        self.lead("sem_revisao", 11)
+        self.lead("recusado", 12)
+        with self.con:
+            self.con.execute("UPDATE leads SET tipo='site_ruim' WHERE place_id IN ('sem_revisao', 'recusado')")
+            self.con.execute("UPDATE leads SET site_decisao='nao_mandar' WHERE place_id='recusado'")
+        self.criar()
+        p = self.plano(2026, 12, 7, 10)
+        self.assertEqual((p["prontos"], p["quantas"], p["agora"], p["rodando"], p["fim"]), (3, 3, True, False, "18:00"))
+
+    def test_limite_e_tempo_que_falta(self):
+        for i in range(60):
+            self.lead(f"l{i}", i)
+        self.criar(pausada=False)
+        self.assertEqual(self.plano(2026, 12, 7, 8)["quantas"], 40)
+        # 11 minutos com 5,5 em média: agora, +5,5 e +11
+        self.assertEqual(self.plano(2026, 12, 7, 17, 49)["quantas"], 3)
+        prospeccao.salvar_config(self.con, {"auto_limite_diario": 10})
+        self.assertEqual(self.plano(2026, 12, 7, 8)["quantas"], 10)
+
+    def test_pula_feriado_e_fim_de_semana(self):
+        self.lead("a", 1)
+        self.criar()
+        p = self.plano(2026, 12, 24, 19)  # quinta à noite; sexta é Natal
+        self.assertEqual((p["data"], p["inicio"], p["agora"]), ("2026-12-28", "08:00", False))
+
+    def test_previsao_do_retorno_pula_feriado_e_fim_de_semana(self):
+        prospeccao.criar_modelo(self.con, "Retorno", "retorno", "Oi de novo", dias_retorno=3)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True})
+        telefone = self.lead("a", 1, status="contatado")
+        with self.con:
+            self.con.execute("UPDATE leads SET ultimo_contato='2026-12-22', proximo_contato='2026-12-25' WHERE place_id='a'")
+            self.con.execute("UPDATE destinatarios SET primeira_abordagem_em='2026-12-22 10:00:00' WHERE telefone=?", (telefone,))
+            self.con.execute("""
+                INSERT INTO mensagens (place_id, destinatario, autor, texto, quando, canal, situacao, etapa)
+                VALUES ('a', ?, 'eu', 'Oi', '2026-12-22 10:00:00', 'evolution', 'enviada', 'abordagem')
+            """, (telefone,))
+        for agora in (datetime(2026, 12, 23, 10), datetime(2026, 12, 25, 10)):  # 25 é Natal, sexta
+            previsto = automacao.painel_followups(self.con, agora)["proximos"][0]
+            self.assertEqual(previsto["data"], "2026-12-28")
+            self.assertIn("em 28/12", previsto["texto"])
+
+    def test_limite_de_hoje_gasto_passa_para_o_proximo_dia(self):
+        self.lead("a", 1)
+        self.lead("b", 2)
+        self.criar(pausada=False)
+        prospeccao.salvar_config(self.con, {"auto_limite_diario": 1})
+        self.assertIn("item", automacao.reservar(self.con, datetime(2026, 12, 7, 10), random.Random(1)))
+        p = self.plano(2026, 12, 7, 11)
+        self.assertEqual((p["data"], p["quantas"], p["enviadas_hoje"]), ("2026-12-08", 1, 1))
+
+    def test_sem_campanha(self):
+        p = self.plano(2026, 12, 7, 10)
+        self.assertEqual((p["automaticas"], p["quantas"], p["rodando"]), ([], 0, False))
+
+    def test_nao_promete_quem_o_disparo_bloquearia(self):
+        self.lead("a", 1)
+        parou = self.lead("parou", 2)
+        self.criar()
+        with self.con:
+            self.con.execute("UPDATE destinatarios SET contato='negada' WHERE telefone=?", (parou,))
+        self.assertEqual(self.plano(2026, 12, 7, 10)["proximos"], ["A"])
+
+    def enfileirar(self):
+        return prospeccao.enfileirar_novos(self.con, repositorio.filtrar_leads)
+
+    def filas(self):
+        return [tuple(r) for r in self.con.execute("""
+            SELECT c.estado, COUNT(f.id) FROM campanhas c LEFT JOIN fila f ON f.campanha_id=c.id GROUP BY c.id ORDER BY c.id
+        """)]
+
+    def test_leads_da_busca_entram_na_fila_sem_comecar_a_enviar(self):
+        self.lead("a", 1)
+        self.assertEqual(self.enfileirar(), 1)
+        self.assertEqual(self.filas(), [("pausada", 1)])
+        self.lead("b", 2)
+        self.assertEqual(self.enfileirar(), 1)
+        self.assertEqual(self.enfileirar(), 0)
+        self.assertEqual(self.filas(), [("pausada", 2)])
+
+    def test_nicho_novo_entra_mesmo_com_campanha_de_outro_nicho(self):
+        self.lead("a", 1)
+        prospeccao.criar_campanha(self.con, "Bauru", self.modelo, None, {"cidade": "Bauru"}, 40,
+                                  repositorio.filtrar_leads, modo="automatico")
+        self.lead("b", 2)
+        self.lead("c", 3, cidade="Jaú")
+        self.assertEqual(self.enfileirar(), 2)
+        self.assertEqual(self.filas(), [("ativa", 2), ("ativa", 1)])  # você já tinha clicado em Iniciar
+
+    def test_campanha_pausada_por_voce_nao_e_ligada_por_uma_busca(self):
+        self.lead("a", 1)
+        campanha = self.criar(pausada=False)
+        automacao.pausar_campanha(self.con, campanha)
+        self.lead("b", 2)
+        self.enfileirar()
+        self.assertEqual(self.filas(), [("pausada", 2)])
+
+    def test_sem_mensagem_cadastrada_nao_monta_fila(self):
+        self.lead("a", 1)
+        prospeccao.editar_modelo(self.con, self.modelo, {"arquivado": True})
+        with self.assertRaises(ValueError):
+            self.enfileirar()
+
+
 class TesteAutomacao(BancoCampanhas):
     def setUp(self):
         super().setUp()

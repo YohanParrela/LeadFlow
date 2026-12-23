@@ -1,15 +1,12 @@
 /* LeadFlow: marcação estrutural das telas Prospecção/Biblioteca e diálogos (#mDlg, #cDlg, #eDlg, #sDlg, #rDlg). */
 
-const ABAS_PROSP = ativa => `
-  <div class="abas-sub" role="tablist" aria-label="Seções de prospecção">
-    <button type="button" role="tab" aria-selected="${ativa === "prospeccao"}" data-ir="prospeccao">Campanhas</button>
-    <button type="button" role="tab" aria-selected="${ativa === "biblioteca"}" data-ir="biblioteca">Biblioteca</button>
-  </div>`;
+const VOLTAR = (tela, nome) => `<button type="button" class="link voltar" data-ir="${tela}">Voltar para ${nome}</button>`;
 
 $("telaProsp").innerHTML = `
+  ${VOLTAR("hoje", "Início")}
   <header>
     <div class="titulo">
-      <h1>Prospecção</h1>
+      <h1>Campanhas</h1>
       <p class="lead-sub">Primeira mensagem para leads novos. Nas campanhas manuais você envia pelo seu WhatsApp e confirma aqui; nas automáticas o chip conectado envia sozinho, no horário configurado.</p>
     </div>
     <div class="acoes-topo">
@@ -17,22 +14,21 @@ $("telaProsp").innerHTML = `
       <button class="btn primario" id="pNova" data-ico="alvo">Nova campanha</button>
     </div>
   </header>
-  ${ABAS_PROSP("prospeccao")}
   <section class="chip" id="pChip" aria-label="Chip do envio automático" hidden></section>
   <div class="grade" id="pLista"></div>`;
 
 $("telaBiblio").innerHTML = `
+  ${VOLTAR("config", "Ajustes")}
   <header>
     <div class="titulo">
-      <h1>Prospecção</h1>
-      <p class="lead-sub">Tudo que o LeadFlow manda: primeira mensagem, follow-ups e áudios.</p>
+      <h1>Textos</h1>
+      <p class="lead-sub">Tudo que o LeadFlow manda: a primeira mensagem e os retornos.</p>
     </div>
     <div class="acoes-topo">
       <input id="bArquivoAudio" type="file" accept=".ogg,.opus,.mp3,.m4a,.wav" hidden>
       <button class="btn primario" id="bNova" data-ico="livro">Nova mensagem</button>
     </div>
   </header>
-  ${ABAS_PROSP("biblioteca")}
   <section class="cartao fu-painel" id="bFollowups" aria-label="Follow-ups"></section>
   <div class="ferramentas">
     <select id="bEtapa" aria-label="Etapa"><option value="">Todas as etapas</option></select>

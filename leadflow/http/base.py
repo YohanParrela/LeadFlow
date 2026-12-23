@@ -16,6 +16,7 @@ ESTATICOS = {
     "js/detalhe.js": "text/javascript; charset=utf-8",
     "js/ia.js": "text/javascript; charset=utf-8",
     "js/hoje.js": "text/javascript; charset=utf-8",
+    "js/conversas.js": "text/javascript; charset=utf-8",
     "js/vendas.js": "text/javascript; charset=utf-8",
     "js/prospeccao/api.js": "text/javascript; charset=utf-8",
     "js/prospeccao/templates.js": "text/javascript; charset=utf-8",

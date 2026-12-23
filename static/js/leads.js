@@ -1,4 +1,4 @@
-/* LeadFlow: tela Leads (filtros, tabela, etapas rápidas, busca Google Maps e progresso). */
+/* LeadFlow: tela Buscar (filtros, tabela, etapas rápidas, busca Google Maps e progresso). */
 
 // nova busca
 SEGMENTOS.forEach(s => $("segs").append(el("label", {}, el("input", {type:"checkbox", value:s}), s)));
@@ -69,7 +69,8 @@ async function acompanhar() {
   $("buscar").disabled = p.rodando;
   if (p.total) {
     $("prog").replaceChildren(
-      el("p", {textContent:`${p.feitas} de ${p.total} buscas, ${p.novos} leads novos, ${p.pulados} já feitas antes. ${p.mensagem}`,
+      el("p", {textContent:`${p.feitas} de ${p.total} buscas, ${p.novos} empresas novas, ${p.pulados} já feitas antes. ${p.mensagem}` +
+                 (p.rodando ? "" : ` ${plural(p.na_fila, "entrou", "entraram")} na fila de envio.`),
                className: /^(Erro|Parado)/.test(p.mensagem) ? "erro" : ""}),
       el("div", {className:"barra"}, el("div", {style:`width:${Math.round(100 * p.feitas / p.total)}%`})));
   }
@@ -113,7 +114,6 @@ function montarEtapasLeads(r) {
 
 async function carregarResumo() {
   const r = await (await fetch("/api/resumo")).json();
-  document.querySelectorAll(".conta-hoje").forEach(e => { e.textContent = r.hoje; e.hidden = !r.hoje; });
   montarEtapasLeads(r);
   opcoes($("fSeg"), "Segmento", r.segmento, cap);
   opcoes($("fCidade"), "Cidade", r.cidade || {});
@@ -149,8 +149,8 @@ function botaoZap(l) {
       if (!confirmarMinimo(l)) return;
       const msg = window.mensagemParaLead(l);
       if (!msg) {
-        aviso("Crie uma mensagem de Primeira mensagem na Biblioteca para usar este botão.",
-          {erro: true, acao: {rotulo: "Abrir Biblioteca", fn: () => { $("detalhe").close(); irPara("biblioteca"); }}});
+        aviso("Crie a primeira mensagem em Ajustes para usar este botão.",
+          {erro: true, acao: {rotulo: "Abrir textos", fn: () => { $("detalhe").close(); irPara("biblioteca"); }}});
         return;
       }
       if (!abrirWhatsApp(l, msg.texto)) return;
@@ -206,32 +206,39 @@ function linha(l) {
     el("td", {className:"t-prio c"}, el("span", {className:"prio " + nivel(l.prioridade), title:"Prioridade de 0 a 100", style:`--p:${l.prioridade}%`}, String(l.prioridade), el("i", {ariaHidden:"true"}))),
     el("td", {className:"t-st"}, seletorStatus(l)),
     el("td", {className:"t-quando quando" + atraso, textContent:quando(d), title: atraso === " atrasado" ? "Retorno atrasado" : ""}),
-    el("td", {className:"t-acoes"}, el("div", {className:"acoes"}, botaoZap(l), botaoIA(l), botaoDescartar(l),
-      el("button", {className:"btn icone", ariaLabel:"Detalhes de " + l.nome, title:"Detalhes", onclick: () => abrirDetalhe(l)}, ico("mais")))));
+    el("td", {className:"t-acoes"}, el("div", {className:"acoes"}, botaoDescartar(l),
+      el("button", {className:"btn suave", textContent:"Abrir", ariaLabel:"Abrir " + l.nome, onclick: () => abrirDetalhe(l)}))));
 }
 
 const esconderAbordados = () => $("fAbordados").checked && (!filtroStatus || filtroStatus === "novo");
 const foiAbordado = l => l.status !== "novo" || abordados.has(l.whatsapp);
 const linhasPorSegmento = ls => Object.entries(Object.groupBy(ls, l => l.segmento)).flatMap(([seg, grupo]) => [
   ...($("fSeg").value ? [] : [el("tr", {className:"grupo"}, el("th", {colSpan:6, scope:"colgroup"}, cap(seg),
-    el("span", {textContent:`${grupo.length} ${grupo.length === 1 ? "lead" : "leads"}`})))]),
+    el("span", {textContent:`${plural(grupo.length, "empresa", "empresas")}`})))]),
   ...grupo.map(linha),
 ]);
+
+// os filtros ficam recolhidos: o número evita achar que a lista está completa
+function contarFiltros() {
+  const n = ["fNota", "fAval", "fZap", "fAbordados"].filter(id => $(id).checked).length + ($("fTipo").value ? 1 : 0);
+  $("fMais").textContent = n ? `Mais filtros (${plural(n, "ligado", "ligados")})` : "Mais filtros";
+}
 
 let pedidoLista = 0;  // trocar filtro ou tela rápido: só a resposta do último pedido preenche a lista
 async function carregarLeads() {
   const pedido = ++pedidoLista;
+  contarFiltros();
   const [todos] = await Promise.all([fetch("/api/leads?" + filtros()).then(r => r.json()), esconderAbordados() && carregarAbordados()]);
   if (pedido !== pedidoLista) return;
   const leads = esconderAbordados() ? todos.filter(l => !foiAbordado(l)) : todos;
   const escondidos = todos.length - leads.length;
-  $("total").textContent = `${leads.length} lead(s)`
-    + (escondidos ? `, ${escondidos} já abordado(s) escondido(s)` : "")
+  $("total").textContent = plural(leads.length, "empresa", "empresas")
+    + (escondidos ? `, ${plural(escondidos, "já abordada escondida", "já abordadas escondidas")}` : "")
     + (todos.length >= 2000 ? ", mostrando os 2000 primeiros" : "");
   if (!leads.length) {
     $("lista").replaceChildren(el("tr", {className:"vazio-tr"}, el("td", {colSpan:6, className:"vazio",
       textContent: escondidos ? "Todos os leads com esses filtros já foram abordados. Desmarque \"Esconder já abordados\" para vê-los." :
-        "Nenhum lead com esses filtros. Clique em Nova busca ou limpe os filtros."})));
+        "Nenhuma empresa com esses filtros. Clique em Nova busca ou limpe os filtros."})));
     return;
   }
   $("lista").replaceChildren(...linhasPorSegmento(leads));
@@ -239,7 +246,7 @@ async function carregarLeads() {
 
 function atualizar() {
   carregarResumo();
-  if (tela === "hoje") window.carregarHoje?.();
+  if (tela === "hoje" || tela === "conversas") window.carregarHoje?.();
   else if (tela === "leads") { carregarLeads(); carregarAbordados(); }
 }
 
