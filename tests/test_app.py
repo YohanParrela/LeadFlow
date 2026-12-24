@@ -1128,7 +1128,7 @@ class TesteAutomacaoHTTP(BancoCampanhas):
             self.assertEqual(r.status, 200)
             self.assertEqual(r.getheader("Content-Type"), "audio/ogg")
             self.assertEqual(r.read(), conteudo)
-            c.request("GET", "/static/js/prospeccao/campanhas.js")
+            c.request("GET", "/static/js/prospeccao/conferir.js")
             js = c.getresponse()
             self.assertEqual(js.status, 200)
             self.assertEqual(js.getheader("Cache-Control"), "no-store")

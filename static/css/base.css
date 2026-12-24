@@ -220,8 +220,6 @@ tbody tr:not(.grupo):not(.vazio-tr):hover td { background:#FAFBFD; }
 th.c, td.c { text-align:center; }
 tr.grupo th { background:var(--lateral); font-size:13px; font-weight:700; color:var(--tinta); padding:9px 16px; border-bottom:1px solid var(--linha); }
 tr.grupo th span { margin-left:8px; font-weight:500; color:var(--suave); }
-tr.grupo.frio th { background:#F8FAFC; color:var(--suave); border-top:2px solid var(--campo); }
-tr.grupo.frio th::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:#94A3B8; margin-right:8px; vertical-align:1px; }
 .emp { display:flex; align-items:center; gap:14px; min-width:220px; }
 .avatar { width:42px; height:42px; border-radius:11px; background:var(--marinho); color:#fff; font-weight:700; font-size:15px; letter-spacing:.02em;
           display:grid; place-items:center; flex:none; }
@@ -312,7 +310,6 @@ dl.dados dd { margin:0; }
 .conversa .sub { font-size:12px; margin-bottom:2px; white-space:normal; }
 .conversa .desfazer { float:right; background:none; border:0; padding:0; font:inherit; font-size:12px; color:var(--azul); text-decoration:underline; cursor:pointer; }
 .vazio-conv, .conversa li.vazio-conv { font-size:13.5px; color:var(--suave); margin:0; background:none; padding:0; }
-.fila-aviso { font-size:13px; font-weight:700; color:var(--azul); margin:0 0 10px; }
 .tab-versoes { border-collapse:collapse; margin-top:10px; font-size:14px; }
 .tab-versoes th, .tab-versoes td { padding:6px 16px 6px 0; border:0; }
 .tab-versoes th { font-weight:600; color:var(--suave); }
@@ -396,7 +393,6 @@ kbd { font:600 11px/1 inherit; padding:3px 6px; border:1px solid currentColor; b
   tbody tr:not(.grupo):not(.vazio-tr):hover td { background:none; }
   tr.grupo, tr.vazio-tr { display:block; border:0; padding:6px 2px; margin:0; background:none; box-shadow:none; }
   tr.grupo th { display:block; background:none; padding:0; border:0; }
-  tr.grupo.frio th { padding-top:8px; }
   .t-emp { grid-area:emp; } .t-tipo { grid-area:tipo; } .t-prio { grid-area:prio; } .t-st { grid-area:st; } .t-acoes { grid-area:acoes; }
   .t-quando { grid-area:quando; font-size:13.5px; }
   .t-quando::before { content:"Retorno: "; color:var(--suave); font-weight:400; }

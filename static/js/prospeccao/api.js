@@ -15,33 +15,6 @@ const CONTEXTOS_RETORNO = {
 };
 const DIAS_RETORNO_PRESETS = [3, 5, 7, 15, 30];
 const VARIAVEIS = ["empresa", "nome", "segmento", "cidade", "nota", "avaliacoes", "previa"];
-const FORA = {
-  descadastrado: ["descadastrado", "descadastrados"],
-  ja_abordado: ["já abordado", "já abordados"],
-  sem_celular: ["sem telefone", "sem telefone"],
-  repetido: ["telefone repetido", "telefones repetidos"],
-  em_outra_campanha: ["em outra campanha", "em outra campanha"],
-  status: ["fora do status Novo", "fora do status Novo"],
-};
-// ja_falei não é motivo da rota de pular: marca o lead como Contatado (ver jaFalei)
-const PULAR = [
-  ["numero_errado", "Número errado"],
-  ["fora_do_perfil", "Não é o perfil"],
-  ["depois", "Depois"],
-  ["ja_falei", "Já falei com ele antes"],
-];
-const ESTADOS = {ativa: "Ativa", pausada: "Pausada", encerrada: "Encerrada"};
-// por que uma campanha automática parou (campanhas.pausa_motivo)
-const PAUSAS = {
-  manual: "Pausada por você.",
-  desconectado: "Pausada: o chip desconectou. Conecte de novo e clique em Iniciar.",
-  erros: "Pausada: 3 falhas de envio seguidas. Confira o chip e clique em Iniciar.",
-  descadastros: "Pausada: muitos pedidos para parar hoje.",
-  arquivo_audio: "Pausada: confira o arquivo original na pasta audios e clique em Iniciar.",
-};
-const CONEXAO = {open: ["Conectado", "ok"], connecting: ["Conectando…", "medio"], close: ["Desconectado", "ruim"]};
-// a fila recusou o item por uma regra: ele sai da fila e vem o próximo
-const BLOQUEIOS = ["descadastrado", "ja_abordado", "sem_celular", "status", "lead_inexistente", "numero_alterado", "item_finalizado"];
 
 let cfgProsp = {limite_global: 30, auto_dias: "1-5", auto_janelas: "09:00-12:00,14:00-17:00", abrir_em: "desktop"};
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;

@@ -1,4 +1,4 @@
-/* LeadFlow: detalhes do lead, histórico de conversa, confirmação "Você enviou?", desfazer envio e modo fila. */
+/* LeadFlow: detalhes do lead, histórico de conversa, confirmação "Você enviou?" e desfazer envio. */
 
 // "Sim, enviei" clicado por engano: a mensagem deixa de contar e, se era o único envio, o lead volta a Novo e para a fila
 async function desfazerEnvio(chave) {
@@ -17,10 +17,10 @@ const avisoDesfeito = (nome, d) => aviso(`Envio para ${nome} desfeito.` +
   (d.status === "novo" ? " O lead voltou a Novo" + (d.voltou_para_fila ? " e para a fila." : ".") : ""));
 
 // abrir o WhatsApp não é enviar: o LeadFlow pergunta "Você enviou?" e só registra com o "Sim"
-let envio = null, confirmando = false;
+let envio = null;
 function pedirConfirmacao(l, texto, versao, modeloId = null, {trocarModelo = false} = {}) {
-  envio = {l, versao, modelo_id: modeloId, chave: crypto.randomUUID(), deFila: !!fila};  // mesma chave em cada tentativa: nunca grava duas vezes
-  if ($("detalhe").open) { confirmando = true; $("detalhe").close(); }
+  envio = {l, versao, modelo_id: modeloId, chave: crypto.randomUUID()};  // mesma chave em cada tentativa: nunca grava duas vezes
+  if ($("detalhe").open) $("detalhe").close();
   $("confSub").textContent = `Para ${l.nome}${versao ? " · " + versao : ""}. Só conta como enviada depois que você confirmar aqui.`;
   const modelos = trocarModelo ? window.mensagensParaTrocar(l) : [];
   $("confModeloBox").hidden = !modelos.length;
@@ -67,7 +67,6 @@ $("confSim").onclick = async () => {
     if (d.aviso === "descadastrado") aviso("Envio registrado, mas este número pediu para não receber mais mensagens.", {erro: true, acao: desfazer});
     else aviso(d.proximo_contato ? `Envio registrado. Follow-up marcado para ${dataBr(d.proximo_contato)}.` : "Envio registrado. Sequência de follow-ups concluída.", {acao: desfazer, segundos: 10});
     atualizar();
-    if (e.deFila) proximoDaFila();
   } catch {
     $("confErro").textContent = "O LeadFlow parou de responder. Confira o terminal e tente de novo.";
   } finally { $("confSim").disabled = $("confNao").disabled = false; }
@@ -78,9 +77,8 @@ $("confirmar").addEventListener("cancel", ev => {
 });
 $("confirmar").addEventListener("close", () => {  // "Não enviei", Esc ou fechar: nada é registrado
   if ($("confirmar").returnValue === "sim" || !envio) return;
-  const e = envio; envio = null;
+  envio = null;
   aviso("Nada foi registrado.");
-  if (e.deFila) abrirDetalhe(e.l);  // na fila, volta para o mesmo lead
 });
 
 function botoesMarcarEnvio(l, prox, conversa) {
@@ -186,12 +184,7 @@ function abrirDetalhe(l) {
     title:"Página pública com o nome desta empresa: copie o link e mande para o cliente", textContent:"Prévia com link"}));
   links.push(botaoExemplo(l));
   const conversa = el("ul", {className:"conversa", id:"detConversa"});
-  const avisoFila = !fila ? ""
-    : fila.modo === "hoje"
-      ? el("p", {className:"fila-aviso", textContent:`Tarefa ${fila.idx} de ${fila.lista.length} · ${STATUS[l.status]}${l.proximo_contato ? " · " + quando(l.proximo_contato) : ""}`})
-      : el("p", {className:"fila-aviso", textContent:`Fila de novos: lead ${fila.vistos.size}. Mande a mensagem ou pule para o próximo.`});
   $("detCorpo").replaceChildren(
-    avisoFila,
     el("div", {className:"emp"}, avatar(l), el("div", {},
       el("h2", {id:"detTitulo", textContent:l.nome}),
       el("span", {className:"sub", textContent:`${cap(l.segmento)} · ${l.cidade}, ${l.uf}`}))),
@@ -213,14 +206,7 @@ function abrirDetalhe(l) {
     el("label", {htmlFor:"detObs", textContent:"Observação"}), obs,
     el("label", {htmlFor:"detConversa", textContent:"Conversa"}), conversa,
     botoesMarcarEnvio(l, prox, conversa),
-    el("div", {className:"botoes"}, botaoZap(l), botaoIA(l, "Assistente IA"),
-      fila?.modo === "hoje" && (() => {
-        const passo = window.diasCadenciaLead ? window.diasCadenciaLead(l) : 3;
-        return el("button", {type:"button", className:"btn", textContent:`Adiar +${passo}d`,
-          onclick: async () => { if (await window.adiarLead(l, passo)) { avancar = true; $("detalhe").close(); } }});
-      })(),
-      fila && el("button", {type:"button", className:"btn", style:"margin-left:auto", textContent:"Pular",
-        onclick: () => { avancar = true; $("detalhe").close(); }})));
+    el("div", {className:"botoes"}, botaoZap(l), botaoIA(l, "Assistente IA")));
   obsOriginal = obs.value;
   $("detalhe").showModal();
   carregarConversa(l, conversa);
@@ -282,35 +268,5 @@ async function carregarConversa(l, lista) {
 $("detalhe").addEventListener("close", async () => {
   const obs = $("detObs").value;
   if (obs !== obsOriginal && await salvar(detLead.place_id, {observacao: obs})) detLead.observacao = obsOriginal = obs;
-  if (confirmando) confirmando = false;  // fechou para perguntar "Você enviou?": a fila continua
-  else if (fila && avancar) proximoDaFila(); else fila = null;
-  avancar = false;
   atualizar();
 });
-
-// modo fila: pode percorrer as tarefas de Hoje ("hoje") ou leads novos com WhatsApp ("novos")
-let fila = null, avancar = false;
-async function proximoDaFila() {
-  if (!fila) return;
-  if (fila.modo === "hoje") {
-    if (fila.idx >= fila.lista.length) {
-      fila = null;
-      aviso("Você passou por todas as tarefas de hoje!");
-      atualizar();
-      return;
-    }
-    const l = fila.lista[fila.idx++];
-    abrirDetalhe(l);
-    return;
-  }
-  // vale o mínimo das Configurações, não os filtros marcados na tela Leads (0 = sem mínimo no servidor)
-  const qFila = new URLSearchParams({status:"novo", com_whatsapp:"1", min_nota:String(minNotaCfg), min_avaliacoes:String(minAvalCfg)});
-  const [leads] = await Promise.all([fetch("/api/leads?" + qFila).then(r => r.json()), carregarAbordados()]);
-  const l = leads.filter(x => x.whatsapp && !fila.vistos.has(x.place_id) && !abordados.has(x.whatsapp))
-    .sort((a, b) => b.prioridade - a.prioridade)[0];
-  if (!l) { fila = null; aviso("Fila vazia: nenhum lead novo dentro do mínimo com WhatsApp."); return; }
-  fila.vistos.add(l.place_id);
-  abrirDetalhe(l);
-}
-function iniciarFilaNovos() { fila = {modo:"novos", vistos:new Set()}; proximoDaFila(); }
-window.comecarFilaLista = lista => { fila = {modo:"hoje", lista, idx:0}; proximoDaFila(); };

@@ -21,8 +21,7 @@ ESTATICOS = {
     "js/prospeccao/api.js": "text/javascript; charset=utf-8",
     "js/prospeccao/templates.js": "text/javascript; charset=utf-8",
     "js/prospeccao/biblioteca.js": "text/javascript; charset=utf-8",
-    "js/prospeccao/campanhas.js": "text/javascript; charset=utf-8",
-    "js/prospeccao/rapida.js": "text/javascript; charset=utf-8",
+    "js/prospeccao/conferir.js": "text/javascript; charset=utf-8",
     "js/prospeccao/config.js": "text/javascript; charset=utf-8",
     "js/init.js": "text/javascript; charset=utf-8",
 }

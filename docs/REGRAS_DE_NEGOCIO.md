@@ -81,7 +81,7 @@ Transições automáticas importantes:
 ## 3. Regra de Ouro de Envio e Anti-Duplicação
 
 1. **Abrir WhatsApp ou copiar texto NUNCA conta como envio:**
-   - No modo manual (WhatsApp / Assistente IA / Prospecção rápida), abrir o link gera apenas intenção; o banco só marca `situacao='enviada'` e `destinatarios.primeira_abordagem_em` quando o usuário clica **"Sim, enviei"** (`confirmar_envio` / `confirmar_item`).
+   - No modo manual (WhatsApp / Assistente IA), abrir o link gera apenas intenção; o banco só marca `situacao='enviada'` e `destinatarios.primeira_abordagem_em` quando o usuário clica **"Sim, enviei"** (`confirmar_envio` / `confirmar_item`).
    - Mensagens salvas pelo rascunho do assistente entram com `origem='assistente', situacao='nao_confirmada'`.
 2. **Idempotência obrigatória:**
    - `confirmar_envio` verifica `mensagens.chave` antes de inserir; chamada repetida com a mesma `chave` retorna `repetida: True` sem duplicar linha, evento ou contador.

@@ -209,7 +209,7 @@ function itensParaVoce(d) {
       async () => { await guardarCfg({auto_followup_ativo: true}); carregarHoje(); }]);
   }
   if (p.incertos) {
-    itens.push([`${plural(p.incertos, "mensagem", "mensagens")} sem confirmação de envio.`, "Conferir", () => irPara("prospeccao")]);
+    itens.push([`${plural(p.incertos, "mensagem", "mensagens")} sem confirmação de envio.`, "Conferir", () => window.conferirIncertos()]);
   }
   if (conversas.voce.length) {
     itens.push([`${plural(conversas.voce.length, "cliente esperando", "clientes esperando")} você.`, "Abrir", () => irPara("conversas")]);

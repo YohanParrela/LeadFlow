@@ -97,7 +97,7 @@ LeadFlow/
 │   ├── css/{base,prospeccao}.css
 │   └── js/
 │       ├── {core,leads,detalhe,ia,hoje,vendas,init}.js
-│       └── prospeccao/{api,templates,biblioteca,campanhas,rapida,config}.js
+│       └── prospeccao/{api,templates,biblioteca,conferir,config}.js
 └── tests/
     ├── test_app.py               # Leads, classificação, IA, Hoje e HTTP 8000/8001
     ├── test_prospeccao.py        # Migrações, config, modelos, campanhas, fila manual, HTTP

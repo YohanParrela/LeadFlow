@@ -269,3 +269,12 @@ Os leads saem das listas (menos os vendidos) e todas as campanhas são encerrada
   } catch (e) { aviso(e.message, {erro: true}); }
 };
 $("exportar").onclick = () => location.href = "/api/export.csv?" + filtros();
+
+// menu "⋯" do topo: fecha ao clicar fora, ao escolher uma ação ou com Esc
+document.addEventListener("click", e => {
+  document.querySelectorAll("details.mais[open]").forEach(m => { if (!m.contains(e.target) || e.target.closest(".mais-lista button")) m.open = false; });
+});
+document.addEventListener("keydown", e => {
+  const menu = e.key === "Escape" && document.querySelector("details.mais[open]");
+  if (menu) { menu.open = false; menu.querySelector("summary").focus(); }
+});

@@ -2,6 +2,8 @@
    As outras opções de /api/config continuam valendo com o valor salvo, sem aparecer aqui. */
 
 const NOME_DIAS = {"1-5": "De segunda a sexta", "1-6": "De segunda a sábado", "1-7": "Todos os dias"};
+// o aviso da Evolution API é condição da licença dela: não tirar
+$("cartaoPerfil").insertAdjacentHTML("afterend", `<p class="sub">Envio pelo chip via <b>Evolution API</b>.</p>`);
 $("cartaoPerfil").insertAdjacentHTML("beforebegin", `
   <div class="cartao ajuste">
     <div><h2><label for="aLimite">Mensagens por dia</label></h2><p class="sub">Comece com poucas: mandar demais pode bloquear o chip. Os retornos contam aqui.</p></div>
@@ -84,9 +86,7 @@ $("aIa").onchange = () => guardarCfg($("aIa").checked
   : {ia_conversa:false, ia_sozinha:false});
 
 window.aoAbrirTela = v => {
-  if (v !== "prospeccao") clearTimeout(relogioChip);
-  if (v === "prospeccao") carregarCampanhas();
-  else if (v === "biblioteca") { carregarBiblioteca(); carregarResumo(); }
+  if (v === "biblioteca") { carregarBiblioteca(); carregarResumo(); }
   else if (v === "vendas") window.aoAbrirVendas?.();
   else if (v === "config") {
     carregarTextos();

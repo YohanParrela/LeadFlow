@@ -1,6 +1,6 @@
-/* LeadFlow: Biblioteca de mensagens (modelos + sequência de retornos por dia) e áudios (upload/player). */
+/* LeadFlow: Biblioteca de mensagens (modelos + sequência de retornos por dia). */
 
-let leadExemplo = null, editando = null, aoSalvarModelo = null;
+let leadExemplo = null, editando = null;
 
 async function exemploLead() {
   if (leadExemplo) return leadExemplo;
@@ -52,7 +52,7 @@ function renderizarFollowups(ativos) {
   for (const [contexto, rotulo] of Object.entries(CONTEXTOS_RETORNO)) {
     const doCtx = ativos.filter(m => m.contexto_retorno === contexto).sort((a, b) => passoSituacao(a) - passoSituacao(b) || a.id - b.id);
     passosPorSituacao[contexto] = doCtx.map(passoSituacao);
-    if (contexto === "abordagem" && !doCtx.length) continue;  // repetiria a linha da primeira mensagem
+    if (["abordagem", "audio"].includes(contexto) && !doCtx.length) continue;  // só para quem já usa
     linhas.push(linhaFu(rotulo, ...doCtx.map(m => chip(m, passoSituacao(m))), novo(`+ ${sugerirPasso(contexto)}d`, null, contexto)));
   }
   $("bFollowups").replaceChildren(
@@ -62,100 +62,19 @@ function renderizarFollowups(ativos) {
     ...linhas);
 }
 
-function formatarBytes(n) {
-  if (!n || n < 1024) return `${n || 0} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
-}
-
-function cartaoAudio(a) {
-  const info = [a.formato && a.formato.toUpperCase(), a.bytes && formatarBytes(a.bytes)].filter(Boolean).join(" · ");
-  return el("article", {className:"cartao-p audio-card" + (a.arquivado ? " apagado" : "")},
-    el("div", {className:"topo"},
-      el("h3", {textContent:a.nome}),
-      info && el("span", {className:"selo etapa", textContent:info})),
-    el("audio", {className:"audio-player", controls:true, preload:"none", src:`/api/audios/${a.id}/arquivo`}),
-    el("div", {className:"botoes"},
-      el("button", {className:"btn", type:"button", textContent:"Renomear", onclick: () => renomearAudio(a)}),
-      el("button", {className:"btn", type:"button", textContent:a.arquivado ? "Restaurar" : "Arquivar",
-        onclick: () => arquivarAudio(a, !a.arquivado)})));
-}
-
-async function renomearAudio(a) {
-  const novo = prompt("Novo nome para o áudio:", a.nome);
-  if (novo === null || !novo.trim() || novo.trim() === a.nome) return;
-  try { await api(`/api/audios/${a.id}`, {nome:novo.trim()}); }
-  catch (e) { aviso(e.message, {erro:true}); return; }
-  aviso(`Áudio renomeado para "${novo.trim()}".`);
-  carregarBiblioteca();
-}
-
-async function arquivarAudio(a, arquivar) {
-  try { await api(`/api/audios/${a.id}`, {arquivado:arquivar}); }
-  catch (e) { aviso(e.message, {erro:true}); return; }
-  carregarBiblioteca();
-  aviso(arquivar ? `Áudio "${a.nome}" arquivado.` : `Áudio "${a.nome}" restaurado.`,
-        {acao:{rotulo:"Desfazer", fn: () => arquivarAudio(a, !arquivar)}});
-}
-
-function renderizarAudiosBiblioteca(audios) {
-  const arquivados = $("bVer").value === "1";
-  $("bAudiosSec").hidden = !audios.length;  // nunca usou áudio: não ocupa a tela
-  if (!audios.length) {
-    $("bAudiosLista").replaceChildren(el("div", {className:"vazio-audio"},
-      el("span", {className:"sub", textContent: arquivados
-        ? "Nenhum áudio arquivado."
-        : "Nenhum áudio anexado ainda. Clique em \"Anexar áudio\" para subir seu arquivo (.ogg, .mp3, .m4a ou .wav)."})));
-    return;
-  }
-  $("bAudiosLista").replaceChildren(...audios.map(cartaoAudio));
-}
-
-async function enviarAudioBiblioteca(arquivo) {
-  if (!arquivo) return;
-  const estado = $("bAudioEstado");
-  if (!arquivo.size || arquivo.size > 10 * 1024 * 1024) {
-    estado.textContent = "Escolha um arquivo de áudio de até 10 MB.";
-    return;
-  }
-  $("bNovoAudio").disabled = true;
-  estado.textContent = `Enviando "${arquivo.name}"…`;
-  try {
-    const audio = await api(`/api/audios?${new URLSearchParams({arquivo:arquivo.name})}`, arquivo);
-    estado.textContent = "";
-    aviso(`Áudio "${audio.nome}" anexado! Agora você já pode escolher ele em qualquer campanha.`);
-    if ($("bVer").value === "1") $("bVer").value = "0";
-    carregarBiblioteca();
-  } catch (e) {
-    estado.textContent = e.message;
-    aviso(e.message, {erro:true});
-  } finally {
-    $("bNovoAudio").disabled = false;
-  }
-}
-
-$("bNovoAudio").onclick = () => $("bArquivoAudio").click();
-$("bArquivoAudio").onchange = () => {
-  const arquivo = $("bArquivoAudio").files[0];
-  $("bArquivoAudio").value = "";
-  enviarAudioBiblioteca(arquivo);
-};
-
 async function carregarBiblioteca() {
-  let modelos, retornosAtivos = [], audios = [];
+  let modelos, retornosAtivos = [];
   try {
     const q = new URLSearchParams({arquivados:$("bVer").value});
     if ($("bEtapa").value) q.set("etapa", $("bEtapa").value);
-    [modelos, retornosAtivos, audios] = await Promise.all([
+    [modelos, retornosAtivos] = await Promise.all([
       api("/api/modelos?" + q),
       api("/api/modelos?etapa=retorno"),
-      api(`/api/audios?arquivados=${$("bVer").value}`),
     ]);
   } catch (e) {
     $("bLista").replaceChildren(el("p", {className:"vazio-p erro", textContent:e.message}));
     return;
   }
-  renderizarAudiosBiblioteca(audios);
   renderizarFollowups(retornosAtivos);
   if (!modelos.length) {
     const arquivadas = $("bVer").value === "1";
@@ -270,7 +189,6 @@ for (const v of VARIAVEIS) $("mDlg").querySelector(".vars").append(el("button", 
   onclick: () => { const t = $("mTexto"); t.setRangeText(`{${v}}`, t.selectionStart, t.selectionEnd, "end"); t.focus(); previaModelo(); }}));
 $("mTexto").oninput = previaModelo;
 $("mDlg").addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.ctrlKey) { ev.preventDefault(); $("mForm").requestSubmit(); } });
-$("mDlg").addEventListener("close", () => { aoSalvarModelo = null; });
 
 $("mForm").onsubmit = async ev => {
   ev.preventDefault();
@@ -289,19 +207,16 @@ $("mForm").onsubmit = async ev => {
   if (!dados.nome) { $("mErro").textContent = "Dê um nome para a mensagem."; $("mNome").focus(); return; }
   if (!dados.texto.trim()) { $("mErro").textContent = "Escreva o texto da mensagem."; $("mTexto").focus(); return; }
   $("mSalvar").disabled = true;
-  let id = editando?.id;
   try {
     if (editando) await api(`/api/modelos/${editando.id}`, dados);
-    else id = (await api("/api/modelos", dados)).id;
+    else await api("/api/modelos", dados);
   } catch (e) { $("mErro").textContent = e.message; return; }
   finally { $("mSalvar").disabled = false; }
-  const depois = aoSalvarModelo;
   $("mDlg").close();
   aviso("Mensagem salva.");
   await window.recarregarMensagens();
   if (tela === "biblioteca") carregarBiblioteca();
   if (tela === "config") carregarTextos();
-  depois?.(id, dados.etapa);
 };
 $("bNova").onclick = () => editarModelo();
 $("bEtapa").onchange = $("bVer").onchange = carregarBiblioteca;

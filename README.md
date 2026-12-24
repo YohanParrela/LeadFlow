@@ -91,7 +91,7 @@ Uma campanha pode ser **automática**: o LeadFlow manda sozinho a primeira mensa
 
 **Risco:** o envio usa a Evolution API, que conecta o WhatsApp como se fosse o WhatsApp Web. Não é oficial e vai contra os termos do WhatsApp. Mensagem para quem não conhece o número pode levar ao bloqueio do chip. Por isso: **nunca use seu número principal**, comece com poucos envios por dia e aumente aos poucos.
 
-Como funciona: o n8n roda um fluxo a cada minuto. Ele confere se o chip está conectado, pede ao LeadFlow o próximo lead, manda a mensagem pela Evolution e avisa o LeadFlow do resultado. As regras (horário, intervalo, limite, quem pode receber, nunca repetir) ficam no LeadFlow. Se o chip desconectar ou der 3 erros seguidos, as campanhas automáticas pausam e só voltam quando você clicar em **Iniciar**. Se um envio ficar sem confirmação por 10 minutos, ele aparece em **Não sei se saiu** para você conferir no celular do chip. O LeadFlow nunca reenvia sozinho.
+Como funciona: o n8n roda um fluxo a cada minuto. Ele confere se o chip está conectado, pede ao LeadFlow o próximo lead, manda a mensagem pela Evolution e avisa o LeadFlow do resultado. As regras (horário, intervalo, limite, quem pode receber, nunca repetir) ficam no LeadFlow. Se o chip desconectar ou der 3 erros seguidos, as campanhas automáticas pausam e só voltam quando você clicar em **Iniciar**. Se um envio ficar sem confirmação por 10 minutos, ele aparece em **Precisa de você**, na tela Início, para você conferir no celular do chip. O LeadFlow nunca reenvia sozinho.
 
 ### 1. Instale o Docker Desktop
 
@@ -156,7 +156,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/webhook/set/leadflow -
 
 Para ativar o **follow-up automático** (opcional, desligado por padrão), abra **Ajustes → Textos → Criar, arquivar e ver qual responde mais**, crie os retornos (ex.: 3, 7 e 15 dias) e clique em **Está desligado: ligar**. Ele só envia para leads em **Contatado** que ainda não responderam e respeita o limite diário do chip.
 
-**Nunca use "Retry" numa execução que falhou nem ligue "Retry On Fail" no nó de envio:** repetir pode mandar a mesma mensagem duas vezes. Se o envio der erro sem a certeza de que a mensagem não saiu (tempo esgotado, rede caída), o fluxo não devolve o lead para a fila. Depois de 10 minutos ele aparece em **Não sei se saiu** para você conferir no celular do chip.
+**Nunca use "Retry" numa execução que falhou nem ligue "Retry On Fail" no nó de envio:** repetir pode mandar a mesma mensagem duas vezes. Se o envio der erro sem a certeza de que a mensagem não saiu (tempo esgotado, rede caída), o fluxo não devolve o lead para a fila. Depois de 10 minutos ele aparece em **Precisa de você**, na tela Início, para você conferir no celular do chip.
 
 ### 6. Rode o LeadFlow
 
@@ -168,12 +168,12 @@ O terminal deve mostrar `Disparo automático ligado em http://127.0.0.1:8001`. C
 
 Para escrever várias versões da mensagem, separe-as na Biblioteca com uma linha só com `---`. Cada envio sorteia uma.
 
-O sistema mostra que usa a Evolution API (condição da licença dela) no cartão do chip, na tela Campanhas.
+O sistema mostra que usa a Evolution API (condição da licença dela) no fim da tela Ajustes.
 
 ### Áudio nas campanhas automáticas
 
-A tela **Campanhas** não fica no menu: ela abre pelo aviso de mensagens sem confirmação, no Início. Ao criar ou editar uma campanha nela, clique em
-**Anexar áudio** e selecione o áudio na campanha. Use OGG, OPUS, MP3, M4A ou WAV de até 10 MB.
+O painel não tem tela para isso: o áudio é enviado por `POST /api/audios` e ligado à campanha pelo campo
+`audio_id` de `POST /api/campanhas/<id>` (veja `docs/API_E_CONTRATOS.md`). Use OGG, OPUS, MP3, M4A ou WAV de até 10 MB.
 O LeadFlow salva o arquivo na pasta `dados/audios/`.
 
 Assim que o lead responder à primeira mensagem da campanha (exceto descadastro ou recusa explícita
