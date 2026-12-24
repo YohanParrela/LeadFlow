@@ -64,11 +64,10 @@ LeadFlow/
 │   │   ├── classificacao.py      # classificar(), checar_site(), whatsapp(), extrair_leads()
 │   │   ├── busca.py              # Google Places API, cidades IBGE, thread executar_busca()
 │   │   ├── repositorio.py        # filtrar_leads(), resumo(), atualizar_lead(), mensagens
-│   │   ├── hoje.py               # painel_hoje() (central de ação diária)
-│   │   └── exemplo.py            # pagina_exemplo() (demo HTML grátis do lead)
+│   │   └── hoje.py               # painel_hoje() (central de ação diária)
 │   ├── ia/
 │   │   ├── prompts.py            # Roteiro de vendas e montar_prompt()
-│   │   └── cliente.py            # perguntar_ia() (River API), separar_versoes(), textos_exemplo()
+│   │   └── cliente.py            # perguntar_ia() (River API), separar_versoes()
 │   ├── prospeccao/
 │   │   ├── erros.py              # Exceções de domínio (ConflitoProspeccao, etc.)
 │   │   ├── config.py             # CONFIG_PADRAO, ler/salvar_config, atende_minimo, eventos
@@ -85,7 +84,7 @@ LeadFlow/
 │   │   └── disparo.py            # reservar(), preparar_audio(), confirmar(), falhou(), resolver_incerto()
 │   └── http/
 │       ├── base.py               # ESTATICOS allowlist, LIMITE_JSON, ErroHTTP, BaseHandler
-│       ├── rotas_leads.py        # Rotas /api/leads, /api/buscar, /api/hoje, /api/vendas, /api/ia, /exemplo
+│       ├── rotas_leads.py        # Rotas /api/leads, /api/buscar, /api/hoje, /api/vendas, /api/ia
 │       ├── rotas_prospeccao.py   # Rotas /api/config, /api/automacao, /api/modelos, /api/audios, /api/campanhas, /api/fila
 │       ├── painel.py             # Handler da porta 8000 (orquestra SPA + rotas)
 │       ├── telegram.py           # Aprovação das respostas da IA por long polling (sem porta aberta)
@@ -124,7 +123,7 @@ flowchart TD
     Auto["leadflow/automacao/*"] --> Prosp
     Auto --> Base
 
-    Leads["leadflow/leads/{busca,repositorio,hoje,exemplo}"] --> Classif
+    Leads["leadflow/leads/{busca,repositorio,hoje}"] --> Classif
     Leads --> Prosp
     Leads --> Auto
     Leads --> DB
@@ -157,7 +156,7 @@ Regras de acoplamento:
 | Quando liga | Sempre ao rodar `python app.py` | Somente se `LEADFLOW_TOKEN` existir com >= 32 caracteres |
 | Autenticação | `Host` e `Origin` em `{127.0.0.1:<porta>, localhost:<porta>}` | Header único `X-LeadFlow-Token` via `hmac.compare_digest` |
 | Métodos aceitos | `GET` e `POST` | Apenas `POST` (outros retornam `404 nao_encontrado`) |
-| Superfície | SPA (`/`), `/static/*` (allowlist), `/exemplo/<id>`, `/api/*` | Somente as 6 rotas `/api/auto/*` |
+| Superfície | SPA (`/`), `/static/*` (allowlist), `/api/*` | Somente as 6 rotas `/api/auto/*` |
 
 Essa separação impede que qualquer página maliciosa aberta no navegador do usuário acione rotas de disparo automático, e impede que um token vazado do n8n acesse o painel ou dados fora do contrato de automação.
 

@@ -178,11 +178,6 @@ function abrirDetalhe(l) {
   if (l.maps_url) links.push(el("a", {href:l.maps_url, target:"_blank", rel:"noopener", textContent:"Ver no Google Maps"}));
   if (/^https?:\/\//i.test(l.site_atual)) links.push(el("a", {href:l.site_atual, target:"_blank", rel:"noopener",
     textContent: l.tipo === "site_ruim" ? "Abrir site atual" : "Abrir rede social"}));
-  links.push(el("a", {href:"/exemplo/" + encodeURIComponent(l.place_id), target:"_blank", rel:"noopener",
-    title:"Site de demonstração com os dados desta empresa, para tirar print e mandar", textContent:"Exemplo grátis"}));
-  if (l.previa) links.push(el("a", {href:l.previa, target:"_blank", rel:"noopener",
-    title:"Página pública com o nome desta empresa: copie o link e mande para o cliente", textContent:"Prévia com link"}));
-  links.push(botaoExemplo(l));
   const conversa = el("ul", {className:"conversa", id:"detConversa"});
   $("detCorpo").replaceChildren(
     el("div", {className:"emp"}, avatar(l), el("div", {},
@@ -211,26 +206,6 @@ function abrirDetalhe(l) {
   $("detalhe").showModal();
   carregarConversa(l, conversa);
   carregarPrevisaoFollowup(l);
-}
-
-// a IA escreve a frase do topo e os 3 cartões do exemplo; o texto fica salvo no lead
-function botaoExemplo(l) {
-  const rotulo = () => l.exemplo ? "Gerar textos de novo com IA" : "Textos do exemplo com IA";
-  const b = el("button", {type:"button", className:"link", textContent:rotulo(),
-    title:"A IA escreve a frase de destaque e os cartões do Exemplo grátis, sem inventar fatos do negócio"});
-  b.onclick = async () => {
-    b.disabled = true; b.textContent = "A IA está escrevendo…";
-    try {
-      const r = await fetch("/api/ia", {method:"POST", headers:{"Content-Type":"application/json"},
-        body: JSON.stringify({place_id: l.place_id, acao: "exemplo"})});
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.erro);
-      l.exemplo = JSON.stringify(d.exemplo);
-      b.textContent = "Pronto. Abra o Exemplo grátis";
-    } catch (e) { b.textContent = rotulo(); alert(e.message); }
-    finally { b.disabled = false; }
-  };
-  return b;
 }
 
 async function carregarConversa(l, lista) {

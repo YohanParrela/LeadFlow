@@ -15,8 +15,7 @@ from leadflow.ia.prompts import prompt_conversa
 from tests.test_automacao import TesteClassificacaoIA
 from tests.test_prospeccao import BancoCampanhas, BancoTemporario
 
-PREVIA = "https://exemplo.test/previa/"
-CHAVES = {"LEADFLOW_PREVIA": PREVIA, "TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "42", "RIVER_API_KEY": "r"}
+CHAVES = {"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "42", "RIVER_API_KEY": "r"}
 
 
 def ia(situacao, texto="", resumo=""):
@@ -158,7 +157,7 @@ class TesteConversa(BancoCampanhas):
         self.assertEqual(tuple(self.status()), ("sem interesse", proximo))
 
     def test_insiste_uma_vez_e_no_segundo_nao_encerra(self):
-        insistencia = "Tranquilo. Posso só te mandar a prévia, sem compromisso?"
+        insistencia = "Tranquilo. Posso só te explicar como seria, sem compromisso?"
         id = self.continuar(self.respondeu("Não tenho interesse"), ia("insistir", insistencia))
         self.assertIn("Já insistiu: não", self.pedido.call_args.args[0][1]["content"])
         self.assertEqual((self.status()["status"], self.rascunho(id)["texto"]), ("respondeu", insistencia))
@@ -178,7 +177,7 @@ class TesteConversa(BancoCampanhas):
     def test_explica_uma_vez_depois_da_apresentacao(self):
         conversa.aprovar(self.con, self.continuar(self.respondeu("Sou eu"), ia("dono", "Imagina...")), self.instante)
         self.confirmar(self.reservar(), "ia-1")
-        texto = "Eu faço sites para barbearias. Posso mandar a prévia do site?"
+        texto = "Eu faço sites para barbearias. Quer saber como seria para vocês?"
         id = self.continuar(self.responder("5514999990001", "Mas você faz o quê?", "r2"), ia("quem_e", texto))
         self.assertIn("Já explicou: não", self.pedido.call_args.args[0][1]["content"])
         self.assertEqual((self.rascunho(id)["situacao"], self.rascunho(id)["texto"]), ("explicar", texto))
@@ -253,7 +252,7 @@ class TesteConversa(BancoCampanhas):
         self.assertEqual((d["texto"], d["classe"]), (conversa.ENCERRAMENTO, "sem_interesse"))
 
     def test_insistencia_nao_enviada_nao_conta(self):
-        self.continuar(self.respondeu("Não quero"), ia("insistir", "Posso só mandar a prévia?"))
+        self.continuar(self.respondeu("Não quero"), ia("insistir", "Posso só explicar como seria?"))
         r = self.responder("5514999990001", "Não tenho interesse", "r2")
         self.assertFalse(conversa.preparar(self.con, "a", r["mensagem_id"])["ja_insistiu"])
 
@@ -349,10 +348,10 @@ class TesteConversa(BancoCampanhas):
                 self.con, "/api/auto/resposta", {"telefone": "5514999990001", "texto": "Pode falar", "id_externo": "r2"})
             iniciar.assert_called_once()
             r["mensagem_id"] = iniciar.call_args.args[1]
-        self.continuar(r, ia("dono", "Posso montar uma prévia?"))
+        self.continuar(r, ia("dono", "Posso explicar como seria?"))
         self.assertFalse(self.na_tela()["com_voce"])
         reserva = self.reservar()
-        self.assertEqual(reserva["texto"], "Posso montar uma prévia?")
+        self.assertEqual(reserva["texto"], "Posso explicar como seria?")
         self.confirmar(reserva, "ia-1")
         self.assertEqual(self.telegram, [])
         self.continuar(self.responder("5514999990001", "Quanto custa?", "r3"), ia("preco", resumo="Quer o preço."))
@@ -420,23 +419,16 @@ class TesteConversa(BancoCampanhas):
         self.assertFalse(self.propria("Oi", "cel-2", telefone="5511988887777"))
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM mensagens WHERE canal='whatsapp_manual'").fetchone()[0], 0)
 
-    def test_quem_aceita_ver_recebe_o_link_e_vira_interessado(self):
+    def test_quem_aceita_saber_mais_vira_interessado_e_fica_com_o_usuario(self):
         self.sozinha()
-        self.continuar(self.respondeu("Pode mandar"), ia("pediu_exemplo", "Vou montar", "Quer ver a prévia."))
+        self.continuar(self.respondeu("Pode mandar"), ia("pediu_exemplo", "Vou montar", "Quer saber mais."))
         self.assertEqual(self.status()["status"], "interessado")
-        reserva = self.reservar()
-        self.assertIn(PREVIA + "#", reserva["texto"])
-        self.assertNotIn("Vou montar", reserva["texto"])
-        self.confirmar(reserva, "ia-1")
-        r = self.responder("5514999990001", "Gostei", "r2")
-        self.assertIn("com você", conversa.preparar(self.con, "a", r["mensagem_id"])["chamar"])
-
-    def test_sem_endereco_da_previa_chama_o_usuario(self):
-        self.sozinha()
-        with mock.patch.dict(CHAVES, {"LEADFLOW_PREVIA": ""}):
-            self.continuar(self.respondeu("Pode mandar"), ia("pediu_exemplo"))
         self.assertNotIn("item", self.reservar())
         self.assertTrue(self.na_tela()["com_voce"])
+
+    def test_oferece_a_previa_mas_nao_diz_que_esta_pronta(self):
+        self.assertTrue(conversa.texto_permitido("Posso montar uma prévia do site de vocês e te mandar?"))
+        self.assertFalse(conversa.texto_permitido("Já montei uma prévia do site de vocês."))
 
     def test_interessado_por_outro_motivo_nao_solta_resposta_velha(self):
         id = self.continuar(self.respondeu("Sou eu"), ia("dono", "Imagina..."))

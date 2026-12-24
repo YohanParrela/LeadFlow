@@ -12,7 +12,7 @@ const MOTIVOS_PAUSA_HOJE = {
 };
 
 const MSG_RETORNO_PADRAO =
-  "Olá! Passando rapidinho para saber se conseguiram ver a mensagem que enviei sobre a {nome}. Se fizer sentido, posso montar um rascunho gratuito para vocês darem uma olhada, sem compromisso.";
+  "Olá! Passando rapidinho para saber se conseguiram ver a mensagem que enviei sobre a {nome}. Se fizer sentido, posso mandar uma prévia de como ficaria o site de vocês, sem compromisso.";
 const MSG_RETORNO_FRIO =
   "Olá! Conversamos um tempo atrás sobre um site para a {nome}. Passando só para saber se algo mudou por aí ou se já resolveram essa parte — sem compromisso nenhum.";
 

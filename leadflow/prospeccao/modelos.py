@@ -7,10 +7,9 @@ from datetime import date
 
 from leadflow import relogio
 from leadflow.prospeccao import config as cfg_prosp
-from leadflow.prospeccao import previa
 from leadflow.prospeccao.erros import NomeModeloEmUso
 
-VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes", "previa")
+VARIAVEIS = ("empresa", "nome", "segmento", "cidade", "nota", "avaliacoes")
 ETAPAS_MODELO = ("abordagem", "pedido_audio", "pos_audio", "retorno", "outra")
 CONTEXTOS_RETORNO = ("abordagem", "audio", "previa", "proposta")
 DIAS_SITUACAO_PADRAO = 3  # passo de um modelo por situação sem dias definidos
@@ -152,7 +151,6 @@ def renderizar(texto: str, lead: Mapping) -> tuple[str, list[str]]:
         "cidade": lead.get("cidade"),
         "nota": str(nota).replace(".", ",") if nota is not None else None,
         "avaliacoes": lead.get("avaliacoes"),
-        "previa": previa.link(lead),
     }
     faltando = []
 

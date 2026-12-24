@@ -33,8 +33,6 @@ function abrirIA(l) {
   $("iaCliente").value = ""; $("iaTexto").value = ""; $("iaStatus").className = ""; $("iaVersoes").replaceChildren();
   $("iaStatus").textContent = $("vendedor").value.trim() ? "" : "Dica: preencha \"Seu perfil\" em Ajustes para a mensagem se apresentar com seu nome.";
   $("iaZap").hidden = !l.whatsapp;
-  const site = localStorage.getItem("siteExemplo:" + l.place_id);  // null = não tem
-  $("iaTemSite").checked = site !== null; $("iaSite").value = site || ""; $("iaSite").hidden = site === null;
   $("ia").showModal();
   if (ehNovo) pedirIA("mensagem");  // lead novo: já traz a primeira abordagem pronta
 }
@@ -52,13 +50,6 @@ function mostrarVersoes(versoesLista = []) {
   });
   $("iaVersoes").replaceChildren(...botoes);
 }
-
-function guardarSite() {
-  const tem = $("iaTemSite").checked, chaveLocal = "siteExemplo:" + leadIA.place_id;
-  $("iaSite").hidden = !tem;
-  tem ? localStorage.setItem(chaveLocal, $("iaSite").value.trim()) : localStorage.removeItem(chaveLocal);
-}
-$("iaTemSite").onchange = $("iaSite").oninput = guardarSite;
 
 // a resposta colada do cliente já chegou: grava agora; o seu texto só conta depois do "Sim, enviei"
 $("iaZap").onclick = () => {
@@ -96,7 +87,6 @@ async function pedirIA(acao) {
       method:"POST", headers:{"Content-Type":"application/json"}, signal: controle.signal,
       body: JSON.stringify({
         place_id: lead.place_id, acao, texto: $("iaCliente").value, vendedor: $("vendedor").value,
-        site_exemplo: $("iaTemSite").checked ? $("iaSite").value : null,
       }),
     });
     const d = await r.json();

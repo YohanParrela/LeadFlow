@@ -495,15 +495,6 @@ class TesteHTTP(BancoTemporario):
                                  (502, esperado))
         self.assertTrue(corpo_river.closed)
 
-    def test_ia_formato_invalido_do_exemplo(self):
-        esperado = {"codigo": "ia_formato",
-                    "erro": "a IA não devolveu os textos do exemplo no formato esperado. Tente de novo."}
-        for resposta in ("sem JSON", '{"cartoes": null}', '{"detalhe privado": }'):
-            with self.subTest(resposta=resposta), mock.patch.object(config, "chave", return_value="teste"), \
-                    mock.patch.object(ia_cliente, "perguntar_ia", return_value=resposta):
-                self.assertEqual(self.pedir_json("POST", "/api/ia", {"place_id": "p1", "acao": "exemplo"}),
-                                 (502, esperado))
-
     def test_csv_exporta_todos_os_leads_filtrados(self):
         with closing(db.conectar()) as con, con:
             con.executemany("INSERT INTO leads (place_id, segmento) VALUES (?, 'Padaria')",

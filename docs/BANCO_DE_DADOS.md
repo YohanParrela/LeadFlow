@@ -49,7 +49,7 @@ erDiagram
         TEXT proximo_contato
         TEXT problemas
         TEXT observacao
-        TEXT exemplo "JSON gerado pela IA"
+        TEXT exemplo "sem uso"
     }
     destinatarios {
         TEXT telefone PK

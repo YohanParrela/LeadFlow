@@ -12,7 +12,7 @@ from leadflow.prospeccao.erros import ConflitoProspeccao
 API = "https://api.telegram.org/bot{}/{}"
 TITULOS = {
     "dono": "É o dono ou responsável", "atendente": "É atendente", "quem_e": "Quer saber quem é", "explicar": "Não entendeu o que você faz",
-    "robo": "Perguntou se é robô", "insistir": "Disse não, insistir uma vez", "recusa": "Não quer", "pediu_exemplo": "Quer ver o exemplo",
+    "robo": "Perguntou se é robô", "insistir": "Disse não, insistir uma vez", "recusa": "Não quer", "pediu_exemplo": "Quer ver a prévia",
     "preco": "Perguntou preço", "fechar": "Quer fechar ou marcar",
 }
 

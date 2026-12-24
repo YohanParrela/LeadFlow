@@ -1,4 +1,4 @@
-"""Prompts de vendas consultivas, follow-up, resposta, análise de site e textos de demonstração."""
+"""Prompts de vendas consultivas, follow-up, resposta e análise de site."""
 from leadflow import config
 
 SISTEMA_IA = """Você é um especialista em prospecção comercial B2B, vendas consultivas, copywriting e comunicação pelo WhatsApp. Escreve para um profissional brasileiro que vende sites e soluções digitais para pequenos negócios locais; o que ele oferece de fato está no perfil do profissional. O objetivo é iniciar conversas naturais com os donos desses negócios e gerar oportunidades de venda. O leitor é o dono: ocupado, desconfiado de vendedor e recebendo a mensagem de um número que não conhece.
@@ -25,25 +25,9 @@ VERSOES = """
 
 Gere três versões diferentes, nesta ordem: natural e consultiva; curta e direta; informal e personalizada. Separe as versões com uma linha contendo apenas ---. Não coloque título, número nem rótulo nas versões."""
 
-SISTEMA_EXEMPLO = """Você escreve os textos de um site de demonstração para um pequeno negócio local brasileiro. Um profissional vai mostrar esse exemplo ao dono para oferecer um site de verdade. Escreva como se fosse o próprio negócio falando com os clientes dele: português do Brasil, frases curtas, tom acolhedor e próprio do segmento, sem jargão técnico (nunca "landing page", "SEO", "responsivo", "conversão").
-
-Regra principal: não invente nada sobre o negócio. Nada de serviços específicos, preços, horários, anos de experiência, prêmios, nomes de pessoas, depoimentos ou números. Use só o nome, o segmento e a cidade; das anotações do vendedor, aproveite apenas fatos sobre o que o negócio oferece e ignore o resto. Não cite a nota do Google: o site já mostra. Fale do que o cliente ganha com esse tipo de serviço e com o site (chamar no WhatsApp, achar o endereço, conhecer antes de ir), de um jeito que valha para qualquer negócio desse segmento.
-
-Responda só com um JSON válido, sem texto antes ou depois, neste formato:
-{"chamada": "frase para o topo do site, até 90 caracteres", "cartoes": [{"titulo": "até 30 caracteres", "texto": "até 110 caracteres"}, {"titulo": "...", "texto": "..."}, {"titulo": "...", "texto": "..."}]}"""
-
 
 def montar_prompt(lead, acao: str, extra: str = "", vendedor: str = "",
-                  historico=(), site_exemplo: str | None = None) -> list[dict]:
-    # site_exemplo: None = ainda não existe; "" = pronto, sem link; texto = pronto, com esse link
-    if acao == "exemplo":  # o site fala pelo negócio: perfil do vendedor e problemas do site atual não entram
-        return [
-            {"role": "system", "content": SISTEMA_EXEMPLO},
-            {"role": "user", "content": (
-                f"Empresa: {lead['nome']}\nSegmento: {lead['segmento']}\nCidade: {lead['cidade']} - {lead['uf']}"
-                + (f"\nAnotações do vendedor: {lead['observacao']}" if lead["observacao"] else "")
-            )},
-        ]
+                  historico=()) -> list[dict]:
     ficha = (
         f"Perfil do profissional: {vendedor.strip() or 'não informado'}\n\n"
         f"Empresa: {lead['nome']}\nSegmento: {lead['segmento']}\nCidade: {lead['cidade']} - {lead['uf']}\n"
@@ -60,19 +44,7 @@ def montar_prompt(lead, acao: str, extra: str = "", vendedor: str = "",
         ficha += "\n\nConversa até agora, da mais antiga para a mais recente:\n" + "\n".join(
             f"{'Profissional' if m['autor'] == 'eu' else 'Cliente'}: {m['texto']}" for m in historico
         )
-    if site_exemplo is not None and acao in ("mensagem", "resposta", "followup"):
-        ficha += "\nSite exemplo: o profissional JÁ MONTOU um exemplo de página para essa empresa. " + (
-            f"Link: {site_exemplo} (se enviar o link, copie exatamente como está)." if site_exemplo else
-            "Não há link: ofereça mandar o print."
-        )
     if acao == "mensagem":
-        passo = (
-            "Proponha montar um rascunho gratuito da página e mandar o print, em forma de pergunta. Não diga que "
-            "o rascunho já existe." if site_exemplo is None else
-            "Conte que já montou um rascunho de página para a empresa, envie o link e faça uma pergunta fácil sobre "
-            "o que o dono vai ver." if site_exemplo else
-            "Conte que já montou um rascunho de página para a empresa e pergunte se pode mandar o print."
-        )
         pedido = f"""Escreva a primeira abordagem para essa empresa, cada versão com até 600 caracteres. O objetivo é só \
 conseguir uma resposta, não vender. A mensagem leva 1 elogio real, 1 problema concreto e 1 oportunidade:
 1. Cumprimente pelo nome do negócio (use o nome curto, sem descrições do Google) e apresente o profissional em uma frase.
@@ -82,7 +54,7 @@ empresa para conhecer; só rede social = o link leva para a rede social, sem pá
 problemas = cite até 2 dos problemas encontrados e o que o cliente sente no celular.
 4. Oportunidade, com um benefício específico desse segmento (ex.: barbearia e salão = agendar pelo WhatsApp; \
 restaurante = cardápio e pedidos; clínica e consultório = passar confiança e marcar consulta).
-5. {passo}
+5. Desperte a curiosidade: ofereça mandar uma prévia de como ficaria o site da empresa, sem compromisso, em forma de pergunta. Não diga que ela já existe.
 Nunca escreva abordagem genérica como "somos uma agência e criamos sites, tem interesse?".
 Não cite preço nem prazo nesta primeira mensagem, mesmo que estejam no perfil: primeiro desperte o interesse.""" + VERSOES
     elif acao == "analise":
@@ -111,7 +83,7 @@ status atual: {status_lead}) e precisa de um follow-up porque ainda não respond
 Escreva um follow-up curto e natural (até 350 caracteres):
 - A conversa já começou: não se apresente do zero nem repita a primeira mensagem inteira.
 - Nunca cobre nem dê bronca por não ter respondido ("vi que visualizou", "só confirmando se recebeu").
-- Retome com leveza, traga 1 benefício prático ou o exemplo grátis e termine com 1 pergunta simples de responder.
+- Retome com leveza, traga 1 benefício prático ou ofereça a prévia do site e termine com 1 pergunta simples de responder.
 - Se houver observação extra do vendedor, considere: {extra or "nenhuma"}.""" + VERSOES
     else:
         pedido = f"""O cliente respondeu no WhatsApp:
@@ -139,7 +111,7 @@ transformar visita em mensagem no WhatsApp.
 - Aceitou fechar: confirme e diga o próximo passo (contrato, entrada de 50% antes de começar e conversa de briefing).
 - Recusa clara ou sem interesse: respeite e encerre com cordialidade, em no máximo 2 frases, sem dizer seu nome de novo. Agradeça e diga que \
 fica à disposição se mudarem de ideia. Não repita a oferta, não cite preço e não argumente.
-- Interesse: proponha o próximo passo concreto (ex.: mandar o exemplo, pedir logo e fotos ou marcar uma ligação).""" + VERSOES
+- Interesse: proponha o próximo passo concreto (ex.: mandar a prévia, pedir logo e fotos ou marcar uma ligação).""" + VERSOES
     return [{"role": "system", "content": SISTEMA_IA}, {"role": "user", "content": ficha + "\n\n" + pedido}]
 
 
@@ -177,7 +149,7 @@ Escolha UMA situação para a última fala do cliente:
 - "robo": pergunta se está falando com robô, IA ou mensagem automática.
 - "insistir": o dono (ou alguém que não disse ser funcionário) disse com calma que não quer, não precisa ou não tem interesse, ou deu um motivo para não querer ("já tenho Instagram", "já tenho site", "meu sobrinho faz", "sem tempo agora", "agora não", "vou pensar"), e a ficha diz "Já insistiu: não". Vale só o que a ficha diz: ter oferecido a prévia antes, mesmo mais de uma vez, não é ter insistido. Se ele xingou, use "outro".
 - "recusa": o mesmo "não", mas a ficha diz "Já insistiu: sim", ou quem disse foi um funcionário. Se é o dono e a ficha diz "Já insistiu: não", é "insistir", nunca "recusa". Nunca pedido para parar de receber mensagem: isso é "outro".
-- "pediu_exemplo": aceitou ver ou pediu o exemplo, a prévia, o rascunho ou mais material.
+- "pediu_exemplo": aceitou ("pode", "manda", "quero ver", "como ficaria?") ou pediu o exemplo, a prévia, o rascunho ou mais material.
 - "preco": pergunta valor, se é de graça ou se vai pagar algo, propõe um valor, pergunta prazo, forma de pagamento ou desconto.
 - "fechar": quer contratar, marcar horário, ligação ou reunião.
 - "automatica": mensagem automática da empresa (saudação padrão, menu de opções, horário de funcionamento, "já vamos te atender").

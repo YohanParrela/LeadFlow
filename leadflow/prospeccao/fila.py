@@ -9,7 +9,7 @@ from typing import Callable
 
 from leadflow import relogio
 from leadflow.prospeccao import config as cfg_prosp
-from leadflow.prospeccao import modelos, previa
+from leadflow.prospeccao import modelos
 from leadflow.prospeccao.erros import (
     CampanhaInexistente,
     ConflitoProspeccao,
@@ -79,7 +79,7 @@ def ficha_lead(lead, normalizar: Callable) -> dict:
     zap = normalizar(lead["telefone"])
     ficha = dict(lead)
     ficha["descadastrado"] = bool(ficha.get("descadastrado", ficha.get("contato") == "negada"))
-    return ficha | {"whatsapp": zap, "prioridade": prioridade(lead, zap), "previa": previa.link(ficha)}
+    return ficha | {"whatsapp": zap, "prioridade": prioridade(lead, zap)}
 
 
 def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: str,

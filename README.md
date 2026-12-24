@@ -15,7 +15,6 @@ Outras ajudas:
 - **Qual mensagem responde mais:** na Biblioteca, cada tipo de primeira mensagem mostra quantas empresas receberam e quantas responderam.
 - **Nota acima de 4,5:** a lista, a fila e o CSV vêm só com essas empresas, com as estrelas ao lado do nome. Desmarque a opção para ver todas. A tela "Para hoje" mostra os retornos com qualquer nota.
 - **Vendas:** ao marcar um lead como Vendido, o app pergunta o valor do site e a mensalidade (se tiver). O cartão **Ganho este mês** e a tela **Vendas** (botão no topo de **Conversas**) mostram quanto entrou no mês, o total e as mensalidades ativas. A mensalidade conta todo mês, a partir do mês seguinte à venda, até você clicar em **Encerrar mensalidade**.
-- **Exemplo grátis:** nos detalhes do lead, abre um site de demonstração com o nome, a nota, o telefone e o mapa da empresa. Tire um print e mande. Com a IA ligada, "Textos do exemplo com IA" escreve a frase de destaque e os cartões para aquele segmento.
 
 Tudo roda no seu computador. Os dados ficam na pasta `dados/` do projeto (banco `leads.db`, áudios e backups).
 
@@ -75,7 +74,7 @@ Para fechar o app, aperte **Ctrl+C** no terminal.
 
 Em **Buscar**, clique em **Abrir** na empresa. O botão **WhatsApp** abre a conversa com a mensagem marcada como **No botão WhatsApp** em **Ajustes → Textos**. O botão **Assistente IA** abre o assistente, que escreve a primeira mensagem em 3 versões para você escolher, analisa o site ruim e sugere respostas para o cliente. Sem a chave, o resto do app funciona e o botão WhatsApp continua usando a mensagem da Biblioteca. Ele usa a API da River, que é compatível com a da OpenAI.
 
-A IA segue um roteiro de vendas (diagnóstico antes do preço, uma pergunta por mensagem, quebra de objeções). Se você já montou um site exemplo para a empresa, marque **Já tenho um site exemplo pronto** no assistente, cole o link público (ou deixe vazio para só oferecer o print) e clique de novo no botão de escrever. A escolha fica salva neste navegador, por empresa.
+A IA segue um roteiro de vendas (diagnóstico antes do preço, uma pergunta por mensagem, quebra de objeções).
 
 Para ativar, guarde a chave:
 

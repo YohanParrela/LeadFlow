@@ -14,17 +14,17 @@ const CONTEXTOS_RETORNO = {
   proposta: "Proposta enviada",
 };
 const DIAS_RETORNO_PRESETS = [3, 5, 7, 15, 30];
-const VARIAVEIS = ["empresa", "nome", "segmento", "cidade", "nota", "avaliacoes", "previa"];
+const VARIAVEIS = ["empresa", "nome", "segmento", "cidade", "nota", "avaliacoes"];
 
 let cfgProsp = {limite_global: 30, auto_dias: "1-5", auto_janelas: "09:00-12:00,14:00-17:00", abrir_em: "desktop"};
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
-// mesmo preenchimento do servidor (leadflow.prospeccao.modelos.renderizar), só para as prévias
+// mesmo preenchimento do servidor (leadflow.prospeccao.modelos.renderizar), só para mostrar o texto pronto
 function preencher(texto, l) {
   const nota = l?.nota == null ? null : (Number.isInteger(l.nota) ? l.nota.toFixed(1) : String(l.nota)).replace(".", ",");
   const valores = {
     empresa: l?.nome, nome: l?.nome, segmento: (l?.segmento || "").toLowerCase(),
-    cidade: l?.cidade, nota, avaliacoes: l?.avaliacoes, previa: l?.previa,
+    cidade: l?.cidade, nota, avaliacoes: l?.avaliacoes,
   };
   const faltando = [], desconhecidas = [];
   const pronto = texto.replace(/\{([^{}]*)\}/g, (campo, v) => {

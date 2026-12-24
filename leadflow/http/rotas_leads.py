@@ -1,7 +1,6 @@
-"""Rotas HTTP (porta 8000) dos domínios Leads, Busca, Hoje, Vendas, IA e Exemplo grátis."""
+"""Rotas HTTP (porta 8000) dos domínios Leads, Busca, Hoje, Vendas e IA."""
 import csv
 import io
-import json
 import re
 import threading
 import urllib.error
@@ -11,7 +10,7 @@ from contextlib import closing
 from leadflow import automacao, config, db, relogio, vendas
 from leadflow.ia import cliente as ia_cliente
 from leadflow.ia import prompts as ia_prompts
-from leadflow.leads import busca, classificacao, exemplo, hoje, repositorio
+from leadflow.leads import busca, classificacao, hoje, repositorio
 from leadflow.prospeccao import campanhas, erros, fila
 
 
@@ -75,15 +74,6 @@ def get_leads(handler, url, q: dict) -> bool:
         with closing(db.conectar()) as con:
             dados = repositorio.mensagens_do_lead(con, urllib.parse.unquote(m.group(1)))
         handler.responder(200, dados)
-        return True
-    m = re.fullmatch(r"/exemplo/([^/]+)", url.path)
-    if m:
-        with closing(db.conectar()) as con:
-            lead = con.execute("SELECT * FROM leads WHERE place_id=?", (urllib.parse.unquote(m.group(1)),)).fetchone()
-        if not lead:
-            handler.erro(404, "lead_inexistente", "Lead não encontrado.")
-            return True
-        handler.responder(200, exemplo.pagina_exemplo(lead).encode(), "text/html; charset=utf-8")
         return True
     if url.path == "/api/export.csv":
         with closing(db.conectar()) as con:
@@ -153,7 +143,7 @@ def _post_ia(handler) -> None:
     if not config.chave("RIVER_API_KEY"):
         return handler.erro(400, "ia_sem_chave", "Configure a variável RIVER_API_KEY (veja o README).")
     acao = d.get("acao")
-    if acao not in ("mensagem", "analise", "resposta", "followup", "exemplo"):
+    if acao not in ("mensagem", "analise", "resposta", "followup"):
         return handler.erro(400, "acao_invalida", "Ação inválida.")
     place_id = str(d.get("place_id"))
     with closing(db.conectar()) as con:
@@ -169,9 +159,7 @@ def _post_ia(handler) -> None:
         extra = str(d.get("texto", ""))[:2000].strip()
         if acao == "resposta" and not extra:
             return handler.erro(400, "sem_resposta", "Cole a mensagem que o cliente mandou.")
-    site = d.get("site_exemplo")
-    site = site.strip()[:300] if isinstance(site, str) else None
-    prompt = ia_prompts.montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600], historico, site)
+    prompt = ia_prompts.montar_prompt(lead, acao, extra, str(d.get("vendedor", ""))[:600], historico)
     try:
         texto = ia_cliente.perguntar_ia(prompt)
     except urllib.error.HTTPError as e:
@@ -182,17 +170,6 @@ def _post_ia(handler) -> None:
         )
     except (urllib.error.URLError, TimeoutError):
         return handler.erro(502, "ia_sem_resposta", "A IA não respondeu. Tente de novo.")
-    if acao == "exemplo":  # guarda por lead: cada print do exemplo não gasta chamada nova
-        try:
-            dados = ia_cliente.textos_exemplo(texto)
-        except ValueError as e:
-            return handler.erro(502, "ia_formato", str(e))
-        with closing(db.conectar()) as con, con:
-            con.execute(
-                "UPDATE leads SET exemplo=? WHERE place_id=?",
-                (json.dumps(dados, ensure_ascii=False), lead["place_id"]),
-            )
-        return handler.responder(200, {"exemplo": dados})
     if acao == "analise":
         return handler.responder(200, {"texto": texto})
     versoes = ia_cliente.separar_versoes(texto)

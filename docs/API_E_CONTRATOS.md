@@ -26,7 +26,6 @@ Limites de payload (`leadflow/http/base.py`):
 | --- | --- | --- |
 | `GET /` | `200 text/html` | Serve `index.html` com `Cache-Control: no-store`. |
 | `GET /static/<arquivo>` | `200` conforme MIME | Apenas arquivos presentes na allowlist `ESTATICOS` (`Cache-Control: no-store`). Qualquer outro caminho ou path traversal retorna `404`. |
-| `GET /exemplo/<place_id>` | `200 text/html` | Gera site de demonstração grátis do lead (`leadflow/leads/exemplo.py`). `404 lead_inexistente`. |
 
 ### 1.2 Domínio Leads, Busca, Hoje, Vendas e IA (`rotas_leads.py`)
 
@@ -49,7 +48,7 @@ Limites de payload (`leadflow/http/base.py`):
 | `POST /api/leads/<place_id>/enviado` | `{ chave (8..64 chars [A-Za-z0-9_-]), texto, versao?, modelo_id? }` | Confirma envio manual fora da fila de campanha (idempotente por `chave`). Retorna `{ ok, proximo_contato, aviso? }`. `400 chave/texto_invalido/versao_invalida/modelo_invalido`, `404 lead_inexistente`, `409 sem_celular`. |
 | `POST /api/leads/<place_id>/site` | `{ decisao: "" \| "mandar" \| "nao_mandar", mensagem? }` | Grava revisão do site (`site_decisao`); com `mandar`, `mensagem` troca a primeira mensagem só para esse lead. `400 decisao_invalida`, `404 lead_inexistente`. |
 | `POST /api/vendas/<place_id>` | `{ valor_site?, mensalidade?, vendido_em?, mensalidade_fim? }` | Cria (exige `valor_site > 0`) ou edita parcialmente venda do lead. `vendido_em` aceita uma data `AAAA-MM-DD` até hoje, inclusive. `400 venda_sem_valor/venda_invalida`, `404 lead_inexistente`. |
-| `POST /api/ia` | `{ acao: "mensagem"\|"analise"\|"resposta"\|"followup"\|"exemplo", place_id, texto?, vendedor?, site_exemplo? }` | Chama API River (`IA_URL`). Retorna `{ exemplo }` (para `exemplo`, já salvo em `leads.exemplo`), `{ texto }` (para `analise`) ou `{ texto, versoes }`. Erros: `400 ia_sem_chave/acao_invalida/sem_site/sem_resposta`, `404 lead_inexistente`, `502 ia_recusou/ia_sem_resposta/ia_formato`. |
+| `POST /api/ia` | `{ acao: "mensagem"\|"analise"\|"resposta"\|"followup", place_id, texto?, vendedor? }` | Chama API River (`IA_URL`). Retorna `{ texto }` (para `analise`) ou `{ texto, versoes }`. Erros: `400 ia_sem_chave/acao_invalida/sem_site/sem_resposta`, `404 lead_inexistente`, `502 ia_recusou/ia_sem_resposta/ia_formato`. |
 
 A listagem de leads inclui `descadastrado`, consultado pelo número do contato.
 O endpoint `POST /api/leads/<id>/enviado` também aceita `{ chave, etapa }` para as etapas

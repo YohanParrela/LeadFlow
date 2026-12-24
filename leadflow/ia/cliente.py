@@ -24,27 +24,6 @@ def perguntar_ia(mensagens: list[dict]) -> str:
     return re.sub(r"<think>.*?</think>", "", texto, flags=re.S).strip()  # alguns modelos devolvem o raciocínio junto
 
 
-def textos_exemplo(resposta: str) -> dict:
-    """Lê o JSON que a IA devolve para o exemplo grátis; corta os tamanhos e recusa formato errado."""
-    erro = "a IA não devolveu os textos do exemplo no formato esperado. Tente de novo."
-    m = re.search(r"\{.*\}", resposta, re.S)  # o modelo às vezes embrulha em ```json ou põe texto antes
-    try:
-        d = json.loads(m.group(0)) if m else {}
-    except (ValueError, RecursionError):
-        raise ValueError(erro) from None
-    if not isinstance(d.get("cartoes"), list):
-        raise ValueError(erro)
-    cartoes = [
-        {"titulo": str(c.get("titulo", "")).strip()[:40], "texto": str(c.get("texto", "")).strip()[:160]}
-        for c in d.get("cartoes", [])
-        if isinstance(c, dict)
-    ][:3]
-    chamada = str(d.get("chamada", "")).strip()[:120]
-    if not chamada or len(cartoes) < 3 or not all(c["titulo"] and c["texto"] for c in cartoes):
-        raise ValueError(erro)
-    return {"chamada": chamada, "cartoes": cartoes}
-
-
 def decisao_conversa(resposta: str) -> dict | None:
     """Lê o JSON da IA que continua a conversa; None se veio fora do formato."""
     m = re.search(r"\{.*\}", resposta, re.S)

@@ -682,18 +682,8 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
         self.assertIn("Perfil do profissional: Sou o Lucas", ia_prompts.montar_prompt(self.lead(), "mensagem", "", " Sou o Lucas ")[1]["content"])
         self.assertIn("Texto do site:\nolá", ia_prompts.montar_prompt(self.lead(tipo="site_ruim"), "analise", "olá")[1]["content"])
         self.assertIn("três versões", ia_prompts.montar_prompt(self.lead(), "mensagem")[1]["content"])
+        self.assertIn("Não diga que ela já existe", ia_prompts.montar_prompt(self.lead(), "mensagem")[1]["content"])
         self.assertNotIn("três versões", ia_prompts.montar_prompt(self.lead(tipo="site_ruim"), "analise", "olá")[1]["content"])
-
-    def test_prompt_com_site_exemplo(self):
-        pedir = lambda acao, **kw: ia_prompts.montar_prompt(self.lead(), acao, "quanto custa?", **kw)[1]["content"]
-        self.assertNotIn("JÁ MONTOU", pedir("mensagem"))
-        self.assertIn("Não diga que o rascunho já existe", pedir("mensagem"))
-        com_link = pedir("mensagem", site_exemplo="https://ex.com/x")
-        self.assertIn("Link: https://ex.com/x", com_link)
-        self.assertIn("envie o link", com_link)
-        self.assertIn("pergunte se pode mandar o print", pedir("mensagem", site_exemplo=""))
-        self.assertIn("JÁ MONTOU", pedir("resposta", site_exemplo=""))
-        self.assertNotIn("JÁ MONTOU", pedir("analise", site_exemplo="https://ex.com/x"))
 
     def test_historico_versoes_e_backup(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "DB", Path(d) / "t.db"):
@@ -740,7 +730,7 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
             self.assertEqual(copia.execute("SELECT COUNT(*) FROM mensagens").fetchone()[0], 7)
             copia.close()
 
-    def test_servidor_bloqueia_outros_sites_e_mostra_exemplo(self):
+    def test_servidor_bloqueia_outros_sites(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "DB", Path(d) / "t.db"):
             con = db.conectar()
             con.execute("INSERT INTO leads (place_id, nome, segmento, cidade, uf, telefone, nota, avaliacoes, endereco) "
@@ -767,14 +757,7 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
                 self.assertEqual(pedir("POST", "/api/leads/p1", corpo, Origin=f"http://localhost:{porta}")[0], 200)
                 status, leads = pedir("GET", "/api/leads")
                 self.assertEqual(json.loads(leads)[0]["status"], "vendido")
-                status, pagina = pedir("GET", "/exemplo/p1")
-                self.assertEqual(status, 200)
-                self.assertIn("Studio &lt;b&gt;Ana&lt;/b&gt;", pagina)
-                self.assertNotIn("<b>Ana</b>", pagina)
-                self.assertIn("https://wa.me/5514999990000", pagina)
-                self.assertIn("4,7 no Google", pagina)
-                self.assertIn("Agende pelo WhatsApp", pagina)
-                self.assertEqual(pedir("GET", "/exemplo/nao-existe")[0], 404)
+                self.assertEqual(pedir("GET", "/exemplo/p1")[0], 404)
                 status, previsao = pedir("GET", "/api/leads/p1/followup")
                 self.assertEqual((status, json.loads(previsao)["motivo"]), (200, "vendido"))
                 self.assertEqual(pedir("GET", "/api/leads/nao-existe/followup")[0], 404)
@@ -783,31 +766,9 @@ class TesteFollowupPrioridadeIA(unittest.TestCase):
                 self.assertEqual({k: json.loads(painel)[k] for k in ("proximos", "atencao", "ativo")},
                                  {"proximos": [], "atencao": [], "ativo": False})
 
-                resposta = ('```json\n{"chamada": "Unhas <script>x</script> lindas", "cartoes": ['
-                            '{"titulo": "Marque fácil", "texto": "Chame no WhatsApp."}, {"titulo": "B", "texto": "b"}, '
-                            '{"titulo": "C", "texto": "c"}]}\n```')
-                with mock.patch.object(ia_cliente, "perguntar_ia", lambda m: resposta), \
-                        mock.patch.dict(os.environ, {"RIVER_API_KEY": "x"}):
-                    status, d = pedir("POST", "/api/ia", json.dumps({"place_id": "p1", "acao": "exemplo"}))
-                self.assertEqual(status, 200)
-                self.assertEqual(json.loads(d)["exemplo"]["cartoes"][0]["titulo"], "Marque fácil")
-                pagina = pedir("GET", "/exemplo/p1")[1]
-                self.assertIn("Unhas &lt;script&gt;x&lt;/script&gt; lindas", pagina)
-                self.assertIn("<b>Marque fácil</b>Chame no WhatsApp.", pagina)
-                self.assertNotIn("Agende pelo WhatsApp", pagina)
             finally:
                 srv.shutdown()
                 srv.server_close()
-
-    def test_textos_exemplo(self):
-        bom = '{"chamada": "' + "x" * 300 + '", "cartoes": [{"titulo": "a", "texto": "b"}, {"titulo": "c", "texto": "d"}, ' \
-              '{"titulo": "e", "texto": "f"}, {"titulo": "g", "texto": "h"}]}'
-        d = ia_cliente.textos_exemplo("Aqui está:\n" + bom)
-        self.assertEqual(len(d["chamada"]), 120)
-        self.assertEqual(len(d["cartoes"]), 3)
-        for ruim in ("sem json", '{"chamada": "oi", "cartoes": []}', '{"chamada": "", "cartoes": "abc"}', "[1, 2]"):
-            with self.assertRaises(ValueError):
-                ia_cliente.textos_exemplo(ruim)
 
     def test_separar_versoes(self):
         self.assertEqual(
