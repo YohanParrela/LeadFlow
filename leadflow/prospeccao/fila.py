@@ -168,7 +168,8 @@ def confirmar_envio(con: sqlite3.Connection, place_id: str, texto: str, chave: s
             # A confirmação atrasada não pode apagar uma resposta ou um novo envio.
             msg_posterior = con.execute("""
                 SELECT 1 FROM mensagens WHERE destinatario=? AND id>?
-                AND situacao IN ('enviada', 'recebida') AND etapa IS NOT 'followup_contextual' LIMIT 1
+                AND situacao IN ('enviada', 'recebida') AND followup_encerrado=0
+                AND etapa IS NOT 'followup_contextual' LIMIT 1
             """, (destinatario, followup_origem_id)).fetchone()
             retorno = lead[2] if msg_posterior else _proximo_passo_situacao(
                 con, followup_origem_id, dias_retorno, hoje_data)

@@ -1,4 +1,5 @@
 """Processamento de respostas recebidas via Evolution/n8n: promoção a Respondeu, descadastro e fila de áudio."""
+import json
 import re
 import unicodedata
 from datetime import datetime, timedelta
@@ -259,7 +260,8 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
                 novo_status = "respondeu"
                 con.execute("UPDATE leads SET status=? WHERE place_id=?", (novo_status, place_id))
                 cfg_prosp.registrar_evento(con, "status", place_id, destinatario,
-                                           detalhe={"de": status_atual, "para": novo_status, "origem": "resposta"})
+                                           detalhe={"de": status_atual, "para": novo_status, "origem": "resposta",
+                                                    "retorno": lead["proximo_contato"] or ""})
             if status_atual != "vendido" and (not lead["proximo_contato"] or lead["proximo_contato"] > hoje):
                 con.execute("UPDATE leads SET proximo_contato=? WHERE place_id=?", (hoje, place_id))
             con.execute("""
@@ -278,6 +280,38 @@ def registrar_resposta(con, telefone: str, texto: str, id_externo: str | None = 
             "descadastro": descadastro,
             "pausou": pausou,
         }
+
+
+def desfazer_resposta_automatica(con, place_id: str, mensagem_id: int) -> bool:
+    """Devolve aos retornos o lead que só teve a saudação do robô da empresa como resposta."""
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        lead = con.execute("SELECT status, destinatario FROM leads WHERE place_id=?",
+                           (place_id,)).fetchone()
+        if lead is None or lead["status"] != "respondeu" or not lead["destinatario"]:
+            return False
+        destinatario = lead["destinatario"]
+        # Um rascunho ou aviso mostra que uma pessoa já escreveu; mensagem mais nova cuida da conversa inteira.
+        if con.execute("""
+            SELECT 1 FROM rascunhos WHERE destinatario=?
+            UNION ALL SELECT 1 FROM mensagens WHERE destinatario=? AND id>? AND autor='cliente' AND situacao='recebida'
+        """, (destinatario, destinatario, mensagem_id)).fetchone():
+            return False
+        evento = con.execute("SELECT detalhe FROM eventos WHERE tipo='status' AND place_id=? ORDER BY id DESC LIMIT 1",
+                             (place_id,)).fetchone()
+        mudanca = json.loads(evento["detalhe"] or "{}") if evento else {}
+        anterior = mudanca.get("de")
+        if (mudanca.get("origem") != "resposta" or "retorno" not in mudanca
+                or anterior not in ("contatado", "sem interesse")):
+            return False
+        con.execute("UPDATE leads SET status=?, proximo_contato=? WHERE place_id=?", (anterior, mudanca["retorno"], place_id))
+        con.execute("""
+            UPDATE mensagens SET followup_encerrado=1
+            WHERE destinatario=? AND id<=? AND autor='cliente' AND situacao='recebida'
+        """, (destinatario, mensagem_id))
+        cfg_prosp.registrar_evento(con, "status", place_id, destinatario,
+                                   detalhe={"de": "respondeu", "para": anterior, "origem": "automatica"})
+        return True
 
 
 def conversa_para_classificar(con, place_id: str, mensagem_id: int, limite: int = 12) -> list[dict] | None:

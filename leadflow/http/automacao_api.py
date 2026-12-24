@@ -182,6 +182,7 @@ def continuar_conversa(place_id: str, mensagem_id: int) -> int | None:
         if classe:
             automacao.aplicar_classificacao(con, place_id, mensagem_id, classe, relogio.agora())
         if acao == "ignorar":
+            automacao.desfazer_resposta_automatica(con, place_id, mensagem_id)
             return None
         rascunho = automacao.conversa.registrar(con, place_id, mensagem_id, relogio.agora(), **d)
         cfg = cfg_prosp.ler_config(con)

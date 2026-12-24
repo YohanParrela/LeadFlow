@@ -3,7 +3,7 @@ import random
 import sqlite3
 import unittest
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest import mock
 
 from leadflow import automacao, config, db, migracoes, prospeccao, relogio
@@ -279,6 +279,81 @@ class TesteConversa(BancoCampanhas):
         saida = self.responder("5514999990001", "sair", "resp-2")
         self.assertNotIn("item", self.reservar())
         self.assertIsNone(self.continuar(saida, ia("recusa", "Ok")))
+
+    def com_retornos(self):
+        for dia in (3, 7):
+            prospeccao.criar_modelo(self.con, f"Dia {dia}", "retorno", f"Retorno {dia}d", dia)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+
+    def retornos_ate_o_dia(self, dias):
+        """Um dia por vez: o que a tela prevê para hoje é o que o disparo reserva."""
+        saiu = []
+        for dia in range(1, dias + 1):
+            self.instante += timedelta(days=1)
+            pronto = automacao.previsao_lead(self.con, "a", self.instante)["estado"] == "pronto"
+            reserva = self.reservar()
+            self.assertEqual(pronto, "item" in reserva)
+            if pronto:
+                self.confirmar(reserva, f"ret-{dia}")
+                saiu.append((dia, reserva["texto"]))
+        return saiu
+
+    def test_saudacao_automatica_nao_tira_o_lead_dos_retornos(self):
+        self.com_retornos()
+        self.continuar(self.respondeu("Olá! Já vamos te atender."), ia("automatica"))
+        self.assertEqual(tuple(self.status()), ("contatado", "2026-12-10"))
+        self.assertEqual(self.retornos_ate_o_dia(9), [(3, "Retorno 3d"), (7, "Retorno 7d")])
+
+    def test_saudacao_automatica_repetida_no_retorno(self):
+        self.com_retornos()
+        self.continuar(self.respondeu("Olá! Já vamos te atender."), ia("automatica"))
+        self.instante += timedelta(days=3)
+        self.confirmar(self.reservar(), "ret-3")
+        self.continuar(self.responder("5514999990001", "Olá! Já vamos te atender.", "resp-2"), ia("automatica"))
+        self.assertEqual(self.retornos_ate_o_dia(6), [(4, "Retorno 7d")])
+
+    def test_saudacao_automatica_com_followup_por_situacao(self):
+        for dia in (3, 7):
+            prospeccao.criar_modelo(self.con, f"Situação {dia}", "retorno", f"Retorno {dia}d",
+                                    contexto_retorno="abordagem", dias_situacao=dia)
+        prospeccao.salvar_config(self.con, {"auto_followup_ativo": True, "auto_dias": "1-7"})
+        self.continuar(self.respondeu("Olá! Já vamos te atender."), ia("automatica"))
+        enviados = []
+        for dia in range(1, 10):
+            self.instante += timedelta(days=1)
+            reserva = self.reservar()
+            if "item" in reserva:
+                item = reserva["item"]
+                self.assertEqual(automacao.revalidar_followup(self.con, item["id"], item["chave"], self.instante),
+                                 {"enviar": True})
+                self.confirmar(reserva, f"sit-{dia}")
+                enviados.append((dia, reserva["texto"]))
+        self.assertEqual(enviados, [(3, "Retorno 3d"), (7, "Retorno 7d")])
+        self.assertEqual(self.status()["proximo_contato"], "")
+
+    def test_pessoa_depois_da_saudacao_encerra_os_retornos(self):
+        self.com_retornos()
+        self.continuar(self.respondeu("Olá! Já vamos te atender."), ia("automatica"))
+        r = self.responder("5514999990001", "Oi, quem é?", "resp-2")
+        self.assertEqual(self.status()["status"], "respondeu")
+        self.continuar(r, ia("outro"))
+        self.assertEqual(self.retornos_ate_o_dia(9), [])
+
+    def test_automatica_depois_de_conversa_com_pessoa_nao_volta_aos_retornos(self):
+        self.com_retornos()
+        id = self.continuar(self.respondeu("Oi, quem é?"), ia("quem_e", "Aqui é o Yohan, falo com o responsável?"))
+        conversa.aprovar(self.con, id, self.instante)
+        self.confirmar(self.reservar(), "ia-1")
+        self.continuar(self.responder("5514999990001", "Estamos fechados.", "resp-2"), ia("automatica"))
+        self.assertEqual(self.status()["status"], "respondeu")
+        self.assertEqual(self.retornos_ate_o_dia(9), [])
+
+    def test_automatica_nao_desfaz_status_marcado_na_mao(self):
+        r = self.respondeu("Olá! Já vamos te atender.")
+        repositorio.atualizar_lead(self.con, "a", {"status": "sem interesse"})
+        repositorio.atualizar_lead(self.con, "a", {"status": "respondeu"})
+        self.continuar(r, ia("automatica"))
+        self.assertEqual(self.status()["status"], "respondeu")
 
     def test_automatica_audio_mensagem_manual_e_limite(self):
         r = self.respondeu("Olá! Já vamos te atender.")

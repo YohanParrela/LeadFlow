@@ -193,7 +193,7 @@ def _base_legado(con, hoje_iso: str, incluir_frio: bool, *, place_id=None, so_pr
               (l.status='contatado' AND NOT EXISTS (
                   SELECT 1 FROM mensagens mc
                   WHERE (mc.place_id=l.place_id OR mc.place_id IN (SELECT place_id FROM leads WHERE destinatario=l.destinatario))
-                    AND mc.autor='cliente' AND mc.situacao='recebida'
+                    AND mc.autor='cliente' AND mc.situacao='recebida' AND mc.followup_encerrado=0
               ))
               OR l.status='sem interesse'
           )
